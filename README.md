@@ -1,5 +1,11 @@
 # 1C AI Workbench
 
+<!-- product-snapshot:start -->
+> **Продукт:** локальный AI/MCP workbench для безопасного read-only анализа 1С:Предприятие 8.3 по реальным артефактам конфигурации.
+>
+> **Стадия:** pilot-ready · **Модель:** open source + B2B-пилоты · **Фокус:** evidence-first анализ, локальность данных и воспроизводимый release process.
+<!-- product-snapshot:end -->
+
 [![release](https://img.shields.io/github/v/release/timoshinoleg-eng/1c-ai-workbench?include_prereleases&sort=semver)](https://github.com/timoshinoleg-eng/1c-ai-workbench/releases)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![reuse](https://img.shields.io/badge/REUSE-compliant-brightgreen.svg)](REUSE.toml)
