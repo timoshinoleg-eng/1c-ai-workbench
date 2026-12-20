@@ -233,6 +233,16 @@ python scripts/29_score_pilot_journal.py --journal tests/fixtures/pilot-journal/
 
 Правила подсчёта: [docs/PILOT_JOURNAL_SCORE.md](docs/PILOT_JOURNAL_SCORE.md).
 
+Сбор журнала в PowerShell. Манифест реального прогона передаётся явно; синтетический файл подставлять вместо него нельзя. Без `--manifest` агрегатор по-прежнему читает только зафиксированный синтетический манифест.
+
+```powershell
+python scripts\30_collect_pilot_journal.py --manifest path\to\manifest.json --template .\pilot-journal.csv
+python scripts\30_collect_pilot_journal.py --manifest path\to\manifest.json --edt-template .\pilot-edt.csv
+python scripts\30_collect_pilot_journal.py --manifest path\to\manifest.json --csv .\pilot-journal.csv --status
+python scripts\30_collect_pilot_journal.py --manifest path\to\manifest.json --csv .\pilot-journal.csv --export .\pilot-journal.json
+python scripts\29_score_pilot_journal.py --journal .\pilot-journal.json --manifest path\to\manifest.json
+```
+
 ## Демо
 
 ```powershell
