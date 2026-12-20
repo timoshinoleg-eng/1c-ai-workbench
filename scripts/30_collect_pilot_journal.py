@@ -18,6 +18,7 @@ import json
 import math
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -80,7 +81,7 @@ def edt_template_rows(edt_ids: list[str]) -> list[dict[str, str]]:
 
 def write_csv(path: Path, columns: tuple[str, ...], rows: list[dict[str, str]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+    with path.open("x", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=columns, lineterminator="\r\n")
         writer.writeheader()
         writer.writerows(rows)
@@ -254,12 +255,17 @@ def _refuse_existing(path: Path, label: str) -> int | None:
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    if path.exists():
-        raise FileExistsError(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".partial")
-    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(path)
+    # Stage privately on the same filesystem; publish without replacing a destination.
+    with tempfile.TemporaryDirectory(prefix=".pilot-journal-", dir=path.parent) as directory:
+        temporary = Path(directory) / "journal.json"
+        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if os.name == "nt":
+            # Windows rename fails if the destination exists.
+            temporary.rename(path)
+        else:
+            # POSIX rename would overwrite an existing destination.
+            os.link(temporary, path)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -329,8 +335,11 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write("Журнал не готов, файл не записан.\n")
         sys.stderr.write("\n".join(exc.errors) + "\n")
         return 1
+    except FileExistsError as exc:
+        sys.stderr.write(f"Файл уже существует и не изменён: {exc.filename or exc}\n")
+        return 2
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        sys.stderr.write(f"Не прочитан CSV: {exc}\n")
+        sys.stderr.write(f"Ошибка чтения или записи: {exc}\n")
         return 2
     return 0
 

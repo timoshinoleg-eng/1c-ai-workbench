@@ -132,6 +132,7 @@ class TestPilotJournalCollect(unittest.TestCase):
 
             rows[2]["search_seconds"] = "20"
             rows.append(dict(rows[0]))
+            filled_path.unlink()
             collect.write_csv(filled_path, collect.COLUMNS, rows)
             duplicate = collect.main(["--manifest", str(MANIFEST), "--csv", str(filled_path), "--export", str(exported)])
             self.assertEqual(duplicate, 1)
@@ -139,6 +140,7 @@ class TestPilotJournalCollect(unittest.TestCase):
 
             rows.pop()
             rows[0]["question_id"] = "q99"
+            filled_path.unlink()
             collect.write_csv(filled_path, collect.COLUMNS, rows)
             unknown = collect.main(["--manifest", str(MANIFEST), "--csv", str(filled_path), "--export", str(exported)])
             self.assertEqual(unknown, 1)
@@ -247,6 +249,22 @@ def _run_cli(args: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 class TestCollectorCliDoesNotOverwrite(unittest.TestCase):
+    def test_export_keeps_csv_named_like_old_temporary_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "journal.json"
+            filled = target.with_suffix(".json.partial")
+            question_ids = [f"q{number:02d}" for number in range(1, 21)]
+            rows = _fill_honest(collect.template_rows(question_ids, ("rg", "workbench", "regsorm")))
+            collect.write_csv(filled, collect.COLUMNS, rows)
+            before = filled.read_bytes()
+            result = _run_cli(
+                ["--manifest", str(MANIFEST), "--csv", str(filled), "--export", str(target), "--synthetic"]
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(filled.exists(), "export must preserve its input")
+            self.assertEqual(filled.read_bytes(), before)
+            self.assertEqual(len(json.loads(target.read_bytes())["answers"]), 60)
+
     def test_existing_template_edt_template_and_export_stay_byte_for_byte(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
