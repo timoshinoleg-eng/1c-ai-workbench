@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE_PATH = ROOT / "scripts" / "29_render_document_passport.py"
 FIXTURE = ROOT / "tests" / "fixtures" / "document-passport" / "prihod-tovara.findings.json"
+EXAMPLE = FIXTURE.with_name("prihod-tovara.passport.md")
 
 spec = importlib.util.spec_from_file_location("document_passport", MODULE_PATH)
 assert spec and spec.loader
@@ -44,6 +47,7 @@ def test_same_input_renders_same_markdown() -> None:
     assert "synthetic-prihod-2026-12-20" in first
     assert "2026-12-20" in first
     assert "Document.ПриходТовара" in first
+    assert EXAMPLE.read_bytes() == first.encode("utf-8")
 
 
 def test_base_and_extension_stay_separate() -> None:
@@ -163,3 +167,47 @@ def test_cli_writes_lf_markdown(tmp_path: Path) -> None:
     blob = destination.read_bytes()
     assert b"\r" not in blob
     assert blob.decode("utf-8") == passport.render_passport(load_fixture())
+
+
+def test_cli_refuses_output_that_matches_input(tmp_path: Path, capsys: Any) -> None:
+    source = tmp_path / "findings.json"
+    original = FIXTURE.read_bytes()
+    source.write_bytes(original)
+    dotted = os.path.join(str(source.parent), ".", source.name)
+    assert os.path.normcase(os.path.abspath(dotted)) == os.path.normcase(os.path.abspath(source))
+    assert dotted != str(source)
+    for output in (str(source), dotted):
+        exit_code = passport.main([str(source), "--output", output])
+        captured = capsys.readouterr()
+        assert exit_code != 0
+        assert source.read_bytes() == original
+        assert captured.out == ""
+        assert "совпадает" in captured.err
+        assert "не изменён" in captured.err
+
+
+def test_cli_refuses_existing_output(tmp_path: Path, capsys: Any) -> None:
+    source = tmp_path / "findings.json"
+    destination = tmp_path / "passport.md"
+    source.write_bytes(FIXTURE.read_bytes())
+    original = b"KEEP-EXISTING-PASSPORT\x00\n"
+    destination.write_bytes(original)
+    exit_code = passport.main([str(source), "--output", str(destination)])
+    captured = capsys.readouterr()
+    assert exit_code != 0
+    assert destination.read_bytes() == original
+    assert source.read_bytes() == FIXTURE.read_bytes()
+    assert captured.out == ""
+    assert "уже существует" in captured.err
+    assert "не изменён" in captured.err
+
+
+def test_cli_writes_a_new_output_path(tmp_path: Path) -> None:
+    source = tmp_path / "findings.json"
+    destination = tmp_path / "nested" / "passport.md"
+    source.write_bytes(FIXTURE.read_bytes())
+    assert not destination.exists()
+    exit_code = passport.main([str(source), "--output", str(destination)])
+    assert exit_code == 0
+    assert destination.read_bytes() == passport.render_passport(load_fixture()).encode("utf-8")
+    assert source.read_bytes() == FIXTURE.read_bytes()

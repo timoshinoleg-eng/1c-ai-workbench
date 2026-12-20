@@ -7,6 +7,11 @@
 python scripts/29_render_document_passport.py path/to/findings.json --output passport.md
 ```
 
+Без `--output` Markdown печатается в stdout. `--output` создаёт только новый файл:
+если путь совпадает со входом или файл уже есть, команда завершается с ненулевым
+кодом и не меняет ни одного байта. Готовый синтетический отчёт:
+`tests/fixtures/document-passport/prihod-tovara.passport.md`.
+
 Синтетический пример: `tests/fixtures/document-passport/prihod-tovara.findings.json`.
 В нём есть прямая запись движения, то же имя `ОбработкаПроведения` в базе и в
 расширении `Расш_Склад`, объявление регистра отдельно от записи и одна

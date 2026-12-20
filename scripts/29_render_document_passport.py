@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from collections import defaultdict
@@ -118,9 +119,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--output",
         type=Path,
-        help="Куда записать Markdown (байтово, с LF). Без флага — в stdout.",
+        help=(
+            "Куда записать новый Markdown-файл (байтово, с LF). "
+            "Отказ, если путь совпадает со входом или файл уже есть. Без флага — в stdout."
+        ),
     )
     args = parser.parse_args(argv)
+    if args.output is not None and _same_path(args.findings, args.output):
+        print(
+            "Отказ: --output совпадает со входным файлом. "
+            f"Исходный файл не изменён: {args.findings}. Укажите другой путь.",
+            file=sys.stderr,
+        )
+        return 1
     try:
         raw = args.findings.read_text(encoding="utf-8")
     except OSError as exc:
@@ -142,10 +153,59 @@ def main(argv: list[str] | None = None) -> int:
     if args.output is None:
         sys.stdout.reconfigure(newline="\n")
         sys.stdout.write(report)
-    else:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_bytes(report.encode("utf-8"))
+        return 0
+    try:
+        _create_new_file(args.output, report.encode("utf-8"))
+    except FileExistsError:
+        print(
+            "Отказ: выходной файл уже существует. " f"Ни один байт не изменён: {args.output}. Укажите новый путь.",
+            file=sys.stderr,
+        )
+        return 1
+    except OSError as exc:
+        print(f"Не удалось записать файл: {exc}", file=sys.stderr)
+        return 1
     return 0
+
+
+def _same_path(left: Path, right: Path) -> bool:
+    left_key = os.path.normcase(os.path.abspath(os.fspath(left)))
+    right_key = os.path.normcase(os.path.abspath(os.fspath(right)))
+    if left_key == right_key:
+        return True
+    try:
+        return os.path.samefile(left, right)
+    except OSError:
+        return False
+
+
+def _create_new_file(destination: Path, data: bytes) -> None:
+    """Create ``destination`` exclusively and write ``data``.
+
+    ``O_CREAT | O_EXCL`` fails without truncating when the path already exists.
+    A prior ``exists()`` check is not used.
+    """
+
+    parent = destination.parent
+    if parent.parts and not parent.exists():
+        parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    descriptor = os.open(os.fspath(destination), flags, 0o644)
+    try:
+        view = memoryview(data)
+        while view:
+            written = os.write(descriptor, view)
+            if written == 0:
+                raise OSError(f"Запись в {destination} не продвинулась")
+            view = view[written:]
+    except Exception:
+        os.close(descriptor)
+        os.unlink(destination)
+        raise
+    else:
+        os.close(descriptor)
 
 
 def _parse_envelope(payload: dict[str, Any]) -> Envelope:
