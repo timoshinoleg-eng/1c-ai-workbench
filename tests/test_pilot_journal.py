@@ -339,8 +339,89 @@ class TestPilotJournal(unittest.TestCase):
 
         payload["edt_cases"][0]["search_seconds"] = -1
         invalid = journal.score_journal(payload)
-        self.assertEqual(invalid["verdict"], "INVALID_INPUT")
-        self.assertNotEqual(invalid["verdict"], "PASS")
+        self.assertEqual(invalid["verdict"], "PASS")
+        self.assertEqual(invalid["modes"]["workbench"]["full_seconds"], 630)
+        self.assertEqual(invalid["edt_cases"], [])
+        self.assertEqual(invalid["edt_assessment"]["verdict"], "INVALID_INPUT")
+        self.assertFalse(invalid["edt_assessment"]["affects_configurator"])
+        self.assertTrue(invalid["counts_as_configurator_threshold"])
+
+    def test_journal_list_cannot_replace_the_fixed_manifest(self) -> None:
+        manifest = json.loads(
+            (ROOT / "tests" / "fixtures" / "pilot-journal" / "question-manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["question_ids"], [f"q{number:02d}" for number in range(1, 21)])
+        payload = _copy(self.honest)
+        payload["question_ids"] = ["q21" if question_id == "q20" else question_id for question_id in payload["question_ids"]]
+        for answer in payload["answers"]:
+            if answer["question_id"] == "q20":
+                answer["question_id"] = "q21"
+        self.assertEqual(payload["question_ids"][-1], "q21")
+        self.assertEqual(
+            [answer["question_id"] for answer in payload["answers"] if answer["mode"] == "rg"],
+            payload["question_ids"],
+        )
+        report = journal.score_journal(payload)
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
+        self.assertIn("manifest_mismatch", report["gate_reasons"])
+        self.assertEqual(report["manifest_missing_ids"], ["q20"])
+        self.assertEqual(report["manifest_extra_ids"], ["q21"])
+        self.assertFalse(report["counts_as_configurator_threshold"])
+        self.assertIsNone(report["workbench_vs_rg"]["time_savings_ratio"])
+
+    def test_no_control_call_is_not_an_agent_cause(self) -> None:
+        payload = journal._mutate_workbench(
+            self.honest,
+            "q01",
+            observation={
+                "indexer_called": False,
+                "indexer_found": False,
+                "agent_called_indexer": False,
+                "agent_distorted": False,
+            },
+        )
+        report = journal.score_journal(payload)
+        attribution = report["attributions"]["workbench"]["q01"]
+        self.assertEqual(attribution["label"], "insufficient_data")
+        self.assertFalse(attribution["control_called"])
+        self.assertFalse(attribution["agent_called_indexer"])
+        rendered = journal.render_markdown(report)
+        self.assertIn("данных недостаточно", rendered)
+        self.assertIn("причиной не считается", rendered)
+        self.assertNotIn("агент не вызвал", rendered)
+
+    def test_duplicate_edt_id_is_not_counted_three_times(self) -> None:
+        payload = _copy(self.honest)
+        payload["edt_cases"] = [
+            _edt_case("edt-1", correct=True, critical=False, search=1),
+            _edt_case("edt-1", correct=True, critical=False, search=2),
+            _edt_case("edt-1", correct=False, critical=True, search=3),
+        ]
+        report = journal.score_journal(payload)
+        self.assertEqual(report["verdict"], "PASS")
+        self.assertEqual(report["modes"]["workbench"]["correct"], 18)
+        self.assertEqual(report["modes"]["workbench"]["full_seconds"], 630)
+        self.assertEqual(report["edt_cases"], [])
+        self.assertEqual(report["edt_assessment"]["verdict"], "INVALID_INPUT")
+        self.assertEqual(report["edt_assessment"]["duplicate_ids"], ["edt-1"])
+        self.assertEqual(report["edt_assessment"]["unique_ids"], ["edt-1"])
+        self.assertEqual(report["edt_assessment"]["expected_ids"], ["edt-1", "edt-2", "edt-3"])
+        self.assertFalse(report["edt_assessment"]["affects_configurator"])
+        self.assertTrue(report["counts_as_configurator_threshold"])
+        rendered = journal.render_markdown(report)
+        self.assertIn("не меняет оценку Конфигуратора", rendered)
+        self.assertIn("не засчитан трижды", rendered)
+
+        payload["edt_cases"] = [
+            _edt_case("edt-4", correct=True, critical=False, search=1),
+            _edt_case("edt-5", correct=True, critical=False, search=1),
+            _edt_case("edt-6", correct=True, critical=False, search=1),
+        ]
+        unexpected = journal.score_journal(payload)
+        self.assertEqual(unexpected["verdict"], "PASS")
+        self.assertEqual(unexpected["edt_cases"], [])
+        self.assertEqual(unexpected["edt_assessment"]["defect"], "unexpected_ids")
+        self.assertEqual(unexpected["edt_assessment"]["verdict"], "INVALID_INPUT")
 
     def test_missing_trace_says_cause_unknown(self) -> None:
         rendered = journal.render_markdown(journal.score_journal(self.honest))

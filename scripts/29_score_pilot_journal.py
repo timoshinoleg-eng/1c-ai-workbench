@@ -21,6 +21,7 @@ MIN_SAVINGS = 0.30
 MODES = ("rg", "workbench", "regsorm")
 SOURCE_FORMATS = ("configurator", "edt")
 TIME_FIELDS = ("search_seconds", "review_seconds", "fix_seconds")
+MANIFEST_PATH = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "pilot-journal" / "question-manifest.json"
 
 REASON_TEXT = {
     "invalid_format": "некорректный формат",
@@ -34,7 +35,8 @@ REASON_TEXT = {
     "negative_time": "отрицательное время",
     "non_numeric_time": "нечисловое время",
     "recovery_unmeasured": "время восстановления не измерено",
-    "undeclared_question": "ответ вне заявленного набора",
+    "undeclared_question": "ответ вне заявленного манифеста",
+    "manifest_mismatch": "список журнала не совпал с зафиксированным манифестом",
     "baseline_time": "полное время rg нулевое или неполное",
     "not_configurator": "это не выгрузка Конфигуратора и не порог 20 вопросов",
     "invalid_edt": "EDT должен быть тремя отдельными кейсами",
@@ -56,9 +58,9 @@ INVALID_REASONS = {
     "non_numeric_time",
     "recovery_unmeasured",
     "undeclared_question",
+    "manifest_mismatch",
     "baseline_time",
     "not_configurator",
-    "invalid_edt",
 }
 
 ATTRIBUTION_TEXT = {
@@ -136,36 +138,83 @@ def _whole(value: float) -> int | float:
     return value
 
 
-def classify_observation(observation: object) -> dict[str, Any]:
-    """Classify a trace only when the journal actually recorded one.
+def load_protocol_manifest() -> dict[str, list[str]]:
+    """Fixed question and EDT ids. The journal list is not this manifest."""
+    payload = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    question_ids = payload.get("question_ids")
+    edt_ids = payload.get("edt_ids")
+    if (
+        payload.get("schema_version") != 1
+        or not isinstance(question_ids, list)
+        or len(question_ids) != PROTOCOL_QUESTIONS
+        or len(set(question_ids)) != PROTOCOL_QUESTIONS
+        or not all(isinstance(question_id, str) and question_id for question_id in question_ids)
+        or not isinstance(edt_ids, list)
+        or len(edt_ids) != 3
+        or len(set(edt_ids)) != 3
+        or not all(isinstance(edt_id, str) and edt_id for edt_id in edt_ids)
+    ):
+        raise ValueError(f"pilot manifest is not the fixed protocol: {MANIFEST_PATH}")
+    return {"question_ids": list(question_ids), "edt_ids": list(edt_ids)}
 
-    A successful ``rg`` fallback never clears an indexer miss. Missing fields
-    stay ``insufficient_data`` instead of becoming a guessed cause.
+
+def classify_observation(observation: object) -> dict[str, Any]:
+    """Classify a trace only when a control call was actually recorded.
+
+    A successful ``rg`` fallback never clears an indexer miss. Without a
+    control call the cause stays ``insufficient_data``; a missing agent call
+    is recorded beside that cause and is not itself the cause.
     """
     if observation is None:
-        return {"label": "not_recorded", "rg_fallback_hit": None, "fallback_clears_miss": False}
+        return _observation("not_recorded", None, agent_called_indexer=None, control_called=None)
     if not isinstance(observation, dict):
-        return {"label": "insufficient_data", "rg_fallback_hit": None, "fallback_clears_miss": False}
+        return _observation("insufficient_data", None, agent_called_indexer=None, control_called=None)
 
     required = ("indexer_called", "indexer_found", "agent_called_indexer", "agent_distorted")
-    if any(key not in observation or not isinstance(observation[key], bool) for key in required):
-        fallback = observation.get("rg_fallback_hit")
-        fallback_hit = fallback if isinstance(fallback, bool) else None
-        return {"label": "insufficient_data", "rg_fallback_hit": fallback_hit, "fallback_clears_miss": False}
-
     fallback = observation.get("rg_fallback_hit")
     fallback_hit = fallback if isinstance(fallback, bool) else None
-    if observation["indexer_called"] and not observation["indexer_found"]:
+    if any(key not in observation or not isinstance(observation[key], bool) for key in required):
+        agent_called = observation.get("agent_called_indexer")
+        control_called = observation.get("indexer_called")
+        return _observation(
+            "insufficient_data",
+            fallback_hit,
+            agent_called_indexer=agent_called if isinstance(agent_called, bool) else None,
+            control_called=control_called if isinstance(control_called, bool) else None,
+        )
+
+    if not observation["indexer_called"]:
+        label = "insufficient_data"
+    elif not observation["indexer_found"]:
         label = "index_miss"
     elif not observation["agent_called_indexer"]:
         label = "agent_did_not_call"
     elif observation["agent_distorted"]:
         label = "agent_distorted"
-    elif observation["indexer_called"] and observation["indexer_found"]:
-        label = "no_fault"
     else:
-        label = "insufficient_data"
-    return {"label": label, "rg_fallback_hit": fallback_hit, "fallback_clears_miss": False}
+        label = "no_fault"
+    return _observation(
+        label,
+        fallback_hit,
+        agent_called_indexer=observation["agent_called_indexer"],
+        control_called=observation["indexer_called"],
+    )
+
+
+def _observation(
+    label: str,
+    fallback_hit: bool | None,
+    *,
+    agent_called_indexer: bool | None,
+    control_called: bool | None,
+) -> dict[str, Any]:
+    return {
+        "label": label,
+        "rg_fallback_hit": fallback_hit,
+        "fallback_clears_miss": False,
+        "agent_called_indexer": agent_called_indexer,
+        "control_called": control_called,
+    }
 
 
 def score_journal(journal: object) -> dict[str, Any]:
@@ -194,15 +243,22 @@ def score_journal(journal: object) -> dict[str, Any]:
 
     if source_format != "configurator":
         reasons.append("not_configurator")
+    manifest = load_protocol_manifest()
+    manifest_ids = manifest["question_ids"]
+    manifest_set = set(manifest_ids)
     declared = [question_id for question_id in question_ids if isinstance(question_id, str)]
     declared_set = set(declared)
+    manifest_missing = [question_id for question_id in manifest_ids if question_id not in declared_set]
+    manifest_extra = [question_id for question_id in declared if question_id not in manifest_set]
+    if manifest_missing or manifest_extra or len(declared) != len(manifest_ids) or len(declared) != len(declared_set):
+        reasons.append("manifest_mismatch")
     parsed: dict[str, dict[str, dict[str, Any]]] = {mode: {} for mode in MODES}
     duplicates: dict[str, list[str]] = {mode: [] for mode in MODES}
     attributions: dict[str, dict[str, dict[str, Any]]] = {mode: {} for mode in MODES}
     extra_ids: list[str] = []
 
     for answer in answers:
-        parsed_row = _parse_answer(answer, source_format, declared_set, reasons, extra_ids)
+        parsed_row = _parse_answer(answer, source_format, manifest_set, reasons, extra_ids)
         if parsed_row is None:
             continue
         mode = parsed_row["mode"]
@@ -213,10 +269,13 @@ def score_journal(journal: object) -> dict[str, Any]:
         parsed[mode][question_id] = parsed_row
         attributions[mode][question_id] = parsed_row["attribution"]
 
-    edt_cases = _parse_edt_cases(journal.get("edt_cases") if "edt_cases" in journal else None, reasons)
+    edt_assessment = _parse_edt_cases(
+        journal.get("edt_cases") if "edt_cases" in journal else None,
+        manifest["edt_ids"],
+    )
     modes: dict[str, Any] = {}
     for mode in MODES:
-        modes[mode] = _mode_stats(declared, parsed[mode], duplicates[mode], reasons)
+        modes[mode] = _mode_stats(manifest_ids, parsed[mode], duplicates[mode], reasons)
 
     structural = {
         "invalid_format",
@@ -231,7 +290,7 @@ def score_journal(journal: object) -> dict[str, Any]:
         "non_numeric_time",
         "recovery_unmeasured",
         "undeclared_question",
-        "invalid_edt",
+        "manifest_mismatch",
         "not_configurator",
     }
     structurally_sound = not any(reason in reasons for reason in structural)
@@ -265,7 +324,11 @@ def score_journal(journal: object) -> dict[str, Any]:
         threshold_met=threshold_met,
         data_valid=data_valid,
         extra_ids=list(dict.fromkeys(extra_ids)),
-        edt_cases=edt_cases,
+        edt_cases=edt_assessment["cases"],
+        edt_assessment=edt_assessment,
+        manifest_ids=manifest_ids,
+        manifest_missing_ids=manifest_missing,
+        manifest_extra_ids=manifest_extra,
         comparison_complete=data_valid,
     )
 
@@ -324,46 +387,82 @@ def _parse_answer(
     }
 
 
-def _parse_edt_cases(raw: object, reasons: list[str]) -> list[dict[str, Any]]:
-    """Three EDT rows are reported beside the threshold and never added into it."""
+def _parse_edt_cases(raw: object, expected_ids: list[str]) -> dict[str, Any]:
+    """Accept only the three expected EDT ids. Defects stay outside the threshold."""
+    assessment: dict[str, Any] = {
+        "cases": [],
+        "verdict": "ABSENT",
+        "defect": None,
+        "duplicate_ids": [],
+        "unique_ids": [],
+        "submitted_ids": [],
+        "expected_ids": expected_ids,
+        "affects_configurator": False,
+    }
     if raw is None:
-        return []
-    if not isinstance(raw, list) or len(raw) != 3:
-        reasons.append("invalid_edt")
-        return []
+        return assessment
+    if not isinstance(raw, list):
+        assessment["verdict"] = "INVALID_INPUT"
+        assessment["defect"] = "invalid_edt"
+        return assessment
     parsed: list[dict[str, Any]] = []
+    submitted: list[str] = []
+    duplicates: list[str] = []
     for case in raw:
-        if not isinstance(case, dict):
-            reasons.append("invalid_edt")
-            return []
-        case_id = case.get("id")
-        correct = case.get("correct")
-        critical = case.get("critical")
-        if (
-            not isinstance(case_id, str)
-            or not case_id
-            or not isinstance(correct, bool)
-            or not isinstance(critical, bool)
-            or (correct and critical)
-        ):
-            reasons.append("invalid_edt")
-            return []
-        values: list[int | float] = []
-        for field in TIME_FIELDS:
-            value = case.get(field, None)
-            if field not in case or value is None or _time_problem(value):
-                reasons.append("invalid_edt")
-                return []
-            values.append(value)
-        parsed.append(
-            {
-                "id": case_id,
-                "correct": correct,
-                "critical": critical,
-                "full_seconds": _whole(sum(float(value) for value in values)),
-            }
-        )
-    return parsed
+        parsed_case = _parse_one_edt_case(case)
+        if parsed_case is None:
+            assessment["verdict"] = "INVALID_INPUT"
+            assessment["defect"] = "invalid_edt"
+            assessment["submitted_ids"] = submitted
+            return assessment
+        if parsed_case["id"] in submitted:
+            duplicates.append(parsed_case["id"])
+        submitted.append(parsed_case["id"])
+        parsed.append(parsed_case)
+    unique_ids = list(dict.fromkeys(submitted))
+    assessment["submitted_ids"] = submitted
+    assessment["unique_ids"] = unique_ids
+    assessment["duplicate_ids"] = list(dict.fromkeys(duplicates))
+    if (
+        duplicates
+        or len(raw) != len(expected_ids)
+        or len(unique_ids) != len(expected_ids)
+        or set(unique_ids) != set(expected_ids)
+    ):
+        assessment["verdict"] = "INVALID_INPUT"
+        assessment["defect"] = "duplicate_id" if duplicates else "unexpected_ids"
+        return assessment
+    assessment["cases"] = parsed
+    assessment["verdict"] = "OK"
+    return assessment
+
+
+def _parse_one_edt_case(case: object) -> dict[str, Any] | None:
+    if not isinstance(case, dict):
+        return None
+    case_id = case.get("id")
+    correct = case.get("correct")
+    critical = case.get("critical")
+    if (
+        not isinstance(case_id, str)
+        or not case_id
+        or not isinstance(correct, bool)
+        or not isinstance(critical, bool)
+        or (correct and critical)
+    ):
+        return None
+    values: list[int | float] = []
+    for field in TIME_FIELDS:
+        value = case.get(field, None)
+        if field not in case or value is None or _time_problem(value):
+            return None
+        values.append(value)
+    return {
+        "id": case_id,
+        "correct": correct,
+        "critical": critical,
+        "full_seconds": _whole(sum(float(value) for value in values)),
+    }
 
 
 def _mode_stats(
@@ -422,6 +521,10 @@ def _report(
     data_valid: bool = False,
     extra_ids: list[str] | None = None,
     edt_cases: list[dict[str, Any]] | None = None,
+    edt_assessment: dict[str, Any] | None = None,
+    manifest_ids: list[str] | None = None,
+    manifest_missing_ids: list[str] | None = None,
+    manifest_extra_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     empty_mode = {
         "correct": None,
@@ -456,9 +559,23 @@ def _report(
         "question_ids": question_ids,
         "question_count": len(question_ids),
         "extra_ids": extra_ids or [],
+        "manifest_ids": manifest_ids or [],
+        "manifest_missing_ids": manifest_missing_ids or [],
+        "manifest_extra_ids": manifest_extra_ids or [],
         "modes": mode_report,
         "attributions": attributions or {mode: {} for mode in MODES},
         "edt_cases": edt_cases or [],
+        "edt_assessment": edt_assessment
+        or {
+            "cases": [],
+            "verdict": "ABSENT",
+            "defect": None,
+            "duplicate_ids": [],
+            "unique_ids": [],
+            "submitted_ids": [],
+            "expected_ids": [],
+            "affects_configurator": False,
+        },
         "edt_included_in_threshold": False,
         "workbench_vs_rg": {
             "correct": None if modes is None else modes["workbench"]["correct"],
@@ -541,7 +658,12 @@ def render_markdown(report: dict[str, Any]) -> str:
         translated = ", ".join(REASON_TEXT[reason] for reason in report["gate_reasons"])
         lines.append(f"Почему не зелёный: {translated}.")
     lines.extend(["", "## EDT", "", "Три отдельных EDT-кейса не входят в порог 20 вопросов."])
-    if report["edt_cases"]:
+    assessment = report["edt_assessment"]
+    if assessment["verdict"] == "INVALID_INPUT":
+        lines.append("EDT: INVALID_INPUT. Дефект EDT не меняет оценку Конфигуратора.")
+        if assessment["duplicate_ids"]:
+            lines.append(f"Повтор ID не засчитан трижды: {', '.join(assessment['duplicate_ids'])}.")
+    elif report["edt_cases"]:
         lines.extend(
             [
                 "",
@@ -583,7 +705,14 @@ def _trace_lines(report: dict[str, Any]) -> list[str]:
             fallback = ""
             if label == "index_miss" and item["rg_fallback_hit"] is True:
                 fallback = "; запасной rg пропуск индексатора не отменяет"
-            lines.append(f"- {mode} {question_id}: {ATTRIBUTION_TEXT[label]}{fallback}.")
+            fact = ""
+            if (
+                label == "insufficient_data"
+                and item.get("control_called") is False
+                and item.get("agent_called_indexer") is False
+            ):
+                fact = "; факт отсутствия вызова записан отдельно и причиной не считается"
+            lines.append(f"- {mode} {question_id}: {ATTRIBUTION_TEXT[label]}{fallback}{fact}.")
     if not recorded:
         lines.append("Без трассы: причина неизвестна. Причину пропуска не выдумываем.")
         return lines
