@@ -4,8 +4,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Поиск кода 1С — прототип</title>
+  <script>
+    (function () {
+      var theme = "light";
+      try {
+        var saved = localStorage.getItem("workbench-desktop-theme");
+        var query = new URLSearchParams(location.search).get("theme");
+        if (query === "dark" || query === "light") theme = query;
+        else if (saved === "dark") theme = "dark";
+      } catch (err) { /* оставляем светлую */ }
+      document.documentElement.setAttribute("data-theme", theme);
+    }());
+  </script>
   <style>
     :root {
+      color-scheme: light;
       --ink: #1d1a16;
       --muted: #5e584f;
       --paper: #f3efe6;
@@ -26,9 +39,80 @@
       --code-bg: #241f1a;
       --code-fg: #f6efe2;
       --title: #2a2622;
+      --desk: #cfc8bb;
+      --sim-bg: #efe6d2;
+      --sim-ink: #4d4332;
+      --title-fg: #f6f1e8;
+      --pill-border: #6a6258;
+      --pill-ink: #f0c014;
+      --on-yellow: #1d1a16;
+      --lead: #3c3832;
+      --hover: #fff;
+      --yellow-hover: #e6b60d;
+      --bar: #ddd4c6;
+      --field-border: #b7ad9e;
+      --field-bg: #fff;
+      --chip-on: #f6f1e8;
+      --hint-border: #c9bfb0;
+      --hint-bg: rgba(255, 253, 248, 0.6);
+      --meta: #3f3a33;
+      --selected: #1d1a16;
+      --footer-bg: #efeae1;
+      --kbd-border: #c9bfb0;
+      --kbd-bg: #fff;
+      --folder-bg: #fff;
+      --backdrop: rgba(29, 26, 22, 0.46);
       --shadow: 0 18px 40px rgba(40, 32, 18, 0.18);
       --sans: "Segoe UI", "Liberation Sans", "DejaVu Sans", sans-serif;
       --mono: Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --ink: #f4efe6;
+      --muted: #c4b8a8;
+      --paper: #1b1815;
+      --panel: #26211c;
+      --card: #312b26;
+      --line: #4a433b;
+      --yellow: #f0c014;
+      --yellow-edge: #c49a09;
+      --stale-bg: #3d3118;
+      --stale-ink: #f3ddb0;
+      --err-bg: #3d2622;
+      --err-ink: #f6cdc4;
+      --ok: #9ed7b4;
+      --base-bg: #1c3348;
+      --base-ink: #d7ebf8;
+      --ext-bg: #3f2e1e;
+      --ext-ink: #f6dcc0;
+      --code-bg: #120f0d;
+      --code-fg: #f6efe2;
+      --title: #120f0d;
+      --desk: #0e0c0a;
+      --sim-bg: #2c261c;
+      --sim-ink: #eadcc0;
+      --title-fg: #f6f1e8;
+      --pill-border: #6a6258;
+      --pill-ink: #f0c014;
+      --on-yellow: #1d1a16;
+      --lead: #ddd4c6;
+      --hover: #3c352e;
+      --yellow-hover: #e6b60d;
+      --bar: #3a342c;
+      --field-border: #6d6256;
+      --field-bg: #141210;
+      --chip-on: #1d1a16;
+      --hint-border: #5e564c;
+      --hint-bg: rgba(49, 43, 38, 0.72);
+      --meta: #ddd4c6;
+      --selected: #f0c014;
+      --footer-bg: #141210;
+      --kbd-border: #5e564c;
+      --kbd-bg: #2a261f;
+      --folder-bg: #3c352e;
+      --backdrop: rgba(0, 0, 0, 0.62);
+      --shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
     }
 
     * { box-sizing: border-box; }
@@ -38,7 +122,7 @@
       height: 100%;
       margin: 0;
       overflow: hidden;
-      background: #cfc8bb;
+      background: var(--desk);
       color: var(--ink);
       font-family: var(--sans);
       font-size: 15px;
@@ -71,7 +155,7 @@
       gap: 10px;
       padding: 0 12px 0 14px;
       background: var(--title);
-      color: #f6f1e8;
+      color: var(--title-fg);
     }
 
     .dots { display: flex; gap: 6px; }
@@ -95,13 +179,30 @@
 
     .pill {
       margin-left: auto;
-      border: 1px solid #6a6258;
-      color: #f0c014;
+      border: 1px solid var(--pill-border);
+      color: var(--pill-ink);
       border-radius: 999px;
       padding: 2px 8px;
       font-size: 12px;
       font-weight: 600;
     }
+
+    .theme-toggle {
+      border: 1px solid var(--pill-border);
+      background: transparent;
+      color: var(--title-fg);
+      border-radius: 999px;
+      padding: 2px 10px;
+      min-height: 26px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .theme-toggle[aria-pressed="true"] {
+      background: var(--yellow);
+      color: var(--on-yellow);
+      border-color: var(--yellow-edge);
+    }
+    .titlebar :focus-visible { outline-color: var(--yellow); }
 
     .sim {
       flex: none;
@@ -109,8 +210,8 @@
       display: flex;
       align-items: center;
       padding: 0 14px;
-      background: #efe6d2;
-      color: #4d4332;
+      background: var(--sim-bg);
+      color: var(--sim-ink);
       border-bottom: 1px solid var(--line);
       font-size: 13px;
     }
@@ -219,7 +320,7 @@
       margin: 0 0 20px;
       max-width: 62ch;
       font-size: 17px;
-      color: #3c3832;
+      color: var(--lead);
     }
 
     .actions { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -233,13 +334,14 @@
       text-align: left;
     }
 
-    .btn:hover { background: #fff; }
+    .btn:hover { background: var(--hover); }
     .btn-primary {
       background: var(--yellow);
       border-color: var(--yellow-edge);
+      color: var(--on-yellow);
       font-weight: 700;
     }
-    .btn-primary:hover { background: #e6b60d; }
+    .btn-primary:hover { background: var(--yellow-hover); color: var(--on-yellow); }
     .btn-primary.lg, .btn.lg { min-height: 48px; padding: 12px 16px; font-size: 16px; }
 
     .steps {
@@ -316,7 +418,7 @@
       width: min(560px, 100%);
       height: 8px;
       border-radius: 99px;
-      background: #ddd4c6;
+      background: var(--bar);
       margin-top: 18px;
       overflow: hidden;
     }
@@ -351,11 +453,11 @@
       width: 100%;
       height: 42px;
       border-radius: 8px;
-      border: 1px solid #b7ad9e;
-      background: #fff;
+      border: 1px solid var(--field-border);
+      background: var(--field-bg);
       padding: 0 12px 0 36px;
     }
-    #search:focus-visible { outline-offset: 0; }
+    #search::placeholder { color: var(--muted); }
 
     .chips { display: flex; flex-wrap: wrap; gap: 8px; }
     .chip {
@@ -368,7 +470,7 @@
     }
     .chip[aria-pressed="true"] {
       background: var(--ink);
-      color: #f6f1e8;
+      color: var(--chip-on);
       border-color: var(--ink);
     }
 
@@ -385,10 +487,10 @@
     .banner strong { font-weight: 750; }
 
     .hint, .empty {
-      border: 1px dashed #c9bfb0;
+      border: 1px dashed var(--hint-border);
       border-radius: 12px;
       padding: 18px;
-      background: rgba(255, 253, 248, 0.6);
+      background: var(--hint-bg);
     }
     .hint h2, .empty h2, #error-view .lead-title {
       text-transform: none;
@@ -422,7 +524,7 @@
       scroll-margin: 8px;
     }
     .card[aria-selected="true"] {
-      border-color: #1d1a16;
+      border-color: var(--selected);
       box-shadow: inset 3px 0 0 var(--yellow);
     }
     .card h3 {
@@ -441,7 +543,7 @@
     }
     .badge.base { background: var(--base-bg); color: var(--base-ink); }
     .badge.ext { background: var(--ext-bg); color: var(--ext-ink); }
-    .meta { grid-column: 1 / -1; margin: 0; color: #3f3a33; }
+    .meta { grid-column: 1 / -1; margin: 0; color: var(--meta); }
     .card .path { grid-column: 1 / -1; color: var(--ink); }
     .card-foot {
       grid-column: 1 / -1;
@@ -495,16 +597,16 @@
       border-top: 1px solid var(--line);
       color: var(--muted);
       font-size: 12.5px;
-      background: #efeae1;
+      background: var(--footer-bg);
     }
     kbd {
       font-family: var(--sans);
       font-size: 12px;
-      border: 1px solid #c9bfb0;
+      border: 1px solid var(--kbd-border);
       border-bottom-width: 2px;
       border-radius: 4px;
       padding: 0 4px;
-      background: #fff;
+      background: var(--kbd-bg);
       color: var(--ink);
     }
 
@@ -517,7 +619,7 @@
       color: var(--ink);
       box-shadow: var(--shadow);
     }
-    dialog::backdrop { background: rgba(29, 26, 22, 0.46); }
+    dialog::backdrop { background: var(--backdrop); }
     .dlg-h, .dlg-f { padding: 14px 16px; }
     .dlg-h { border-bottom: 1px solid var(--line); }
     .dlg-h h2 {
@@ -537,7 +639,7 @@
       padding: 8px 10px;
     }
     .folder[aria-selected="true"] {
-      background: #fff;
+      background: var(--folder-bg);
       border-color: var(--ink);
       box-shadow: inset 3px 0 0 var(--yellow);
     }
@@ -573,6 +675,7 @@
       <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
       <h1>Поиск кода 1С</h1>
       <span class="pill">Имитация</span>
+      <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false">Тёмная тема</button>
     </header>
     <div class="sim" role="note">Это имитация на синтетических данных. Окно не запускает 1С, не читает диск, не ходит в сеть и не вызывает модели.</div>
     <div class="body">
@@ -1418,6 +1521,22 @@
       }
 
       render();
+      (function () {
+        var toggle = document.getElementById("theme-toggle");
+        function syncThemeButton() {
+          var dark = document.documentElement.getAttribute("data-theme") === "dark";
+          toggle.setAttribute("aria-pressed", dark ? "true" : "false");
+          toggle.textContent = dark ? "Светлая тема" : "Тёмная тема";
+        }
+        syncThemeButton();
+        toggle.addEventListener("click", function () {
+          var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+          document.documentElement.setAttribute("data-theme", next);
+          try { localStorage.setItem("workbench-desktop-theme", next); } catch (err) { /* прототип без хранилища */ }
+          syncThemeButton();
+          announce(next === "dark" ? "Включена тёмная тема." : "Включена светлая тема.");
+        });
+      }());
       document.getElementById("try-example").focus();
       applyHash();
       window.__protoReady = true;
