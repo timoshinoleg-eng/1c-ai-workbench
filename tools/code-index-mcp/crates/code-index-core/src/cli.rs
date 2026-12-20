@@ -785,24 +785,30 @@ pub async fn run(registry: ProcessorRegistry) -> anyhow::Result<()> {
             }
 
             // Моно-режим (rc5-совместимый): нет serve.toml или явно указан --path.
+            let path_override = !path.is_empty();
             let entries = build_repo_entries(path, config.as_deref())?;
             let aliases: Vec<&str> = entries.iter().map(|(a, _, _)| a.as_str()).collect();
             tracing::info!("MCP read-only ({}), репо: {:?}", transport, aliases);
 
-            // Если передан реестр — собираем сервер сразу с ним. Если конфига
-            // нет (`--path`-режим), language ещё не известен — extension_tools
-            // окажутся пусты, file-watch их не активирует (нечему watch'ить),
-            // но это разумно: в `--path`-режиме оператор обычно знает что
-            // подключает (моно-репо без 1С-специфики).
-            // Если конфиг есть — daemon уже отработал auto-detect и записал
-            // language обратно в TOML; build_repo_entries прочитал свежий
-            // TOML, передал repos с пустым `language` (моно-конструктор не
-            // подцепляет language из конфига), но file-watch в spawn_watch
-            // ниже подхватит и сделает первый rebuild.
+            // Load configured repo languages before accepting connections.
+            // The async watcher handles later edits, not first-list readiness.
+            let local_languages: std::collections::BTreeMap<String, String> =
+                if path_override {
+                    Default::default()
+                } else if let Some(cfg_path) = config.as_deref() {
+                    crate::daemon_core::config::load_from(cfg_path)?
+                        .paths
+                        .into_iter()
+                        .filter_map(|p| Some((p.effective_alias(), p.language?)))
+                        .collect()
+                } else {
+                    Default::default()
+                };
             let server = match registry {
                 Some(reg) => {
                     let mut map = std::collections::BTreeMap::new();
                     for (alias, root_path, db_path) in entries {
+                        let language = local_languages.get(&alias).cloned();
                         let storage = crate::storage::StoragePool::open_file_readonly(
                             &db_path,
                             crate::storage::PoolConfig::default(),
@@ -815,7 +821,7 @@ pub async fn run(registry: ProcessorRegistry) -> anyhow::Result<()> {
                                 ip: "127.0.0.1".to_string(),
                                 port: crate::federation::client::DEFAULT_REMOTE_PORT,
                                 is_local: true,
-                                language: None,
+                                language,
                             },
                         );
                     }
