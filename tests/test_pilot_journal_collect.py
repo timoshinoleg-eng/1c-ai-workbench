@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -233,6 +235,75 @@ class TestPilotJournalCollect(unittest.TestCase):
             )
             self.assertEqual(code, 1)
             self.assertFalse(exported.exists())
+
+
+def _run_cli(args: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(COLLECT_PATH), *args],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+class TestCollectorCliDoesNotOverwrite(unittest.TestCase):
+    def test_existing_template_edt_template_and_export_stay_byte_for_byte(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = root / "real-manifest.json"
+            question_ids = [f"task-{number:02d}" for number in range(1, 21)]
+            manifest.write_text(
+                json.dumps({"schema_version": 1, "question_ids": question_ids, "edt_ids": ["e1", "e2", "e3"]}),
+                encoding="utf-8",
+            )
+            filled = root / "filled.csv"
+            blank = root / "blank.csv"
+            self.assertEqual(_run_cli(["--manifest", str(manifest), "--template", str(blank)]).returncode, 0)
+            rows = _fill_honest(collect.read_csv(blank, collect.COLUMNS))
+            rows[1]["correct"] = "false"
+            rows[1]["fix_seconds"] = "45"
+            collect.write_csv(filled, collect.COLUMNS, rows)
+            filled_bytes = filled.read_bytes()
+            again = _run_cli(["--manifest", str(manifest), "--template", str(filled)])
+            self.assertEqual(again.returncode, 2, again.stderr)
+            self.assertEqual(filled.read_bytes(), filled_bytes)
+            self.assertIn("не изменён", again.stderr)
+
+            edt = root / "edt.csv"
+            edt.write_bytes(
+                b"id,correct,critical,search_seconds,review_seconds,fix_seconds\r\ne1,false,true,9,8,7\r\n"
+            )
+            edt_bytes = edt.read_bytes()
+            edt_again = _run_cli(["--manifest", str(manifest), "--edt-template", str(edt)])
+            self.assertEqual(edt_again.returncode, 2, edt_again.stderr)
+            self.assertEqual(edt.read_bytes(), edt_bytes)
+
+            exported = root / "journal.json"
+            first = _run_cli(["--manifest", str(manifest), "--csv", str(filled), "--export", str(exported), "--synthetic"])
+            self.assertEqual(first.returncode, 0, first.stderr)
+            exported_bytes = exported.read_bytes()
+            payload = json.loads(exported_bytes)
+            workbench = next(
+                answer
+                for answer in payload["answers"]
+                if answer["question_id"] == question_ids[0] and answer["mode"] == "workbench"
+            )
+            self.assertFalse(workbench["correct"])
+            self.assertEqual(workbench["fix_seconds"], 45)
+            second = _run_cli(["--manifest", str(manifest), "--csv", str(filled), "--export", str(exported), "--synthetic"])
+            self.assertEqual(second.returncode, 2, second.stderr)
+            self.assertEqual(exported.read_bytes(), exported_bytes)
+
+            onto_csv = _run_cli(["--manifest", str(manifest), "--csv", str(filled), "--export", str(filled)])
+            self.assertEqual(onto_csv.returncode, 2, onto_csv.stderr)
+            self.assertEqual(filled.read_bytes(), filled_bytes)
+            self.assertIn("совпадает", onto_csv.stderr)
+
+            manifest_bytes = manifest.read_bytes()
+            onto_manifest = _run_cli(["--manifest", str(manifest), "--csv", str(filled), "--export", str(manifest)])
+            self.assertEqual(onto_manifest.returncode, 2, onto_manifest.stderr)
+            self.assertEqual(manifest.read_bytes(), manifest_bytes)
+            self.assertIn("совпадает", onto_manifest.stderr)
 
 
 if __name__ == "__main__":

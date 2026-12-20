@@ -16,6 +16,7 @@ import csv
 import importlib.util
 import json
 import math
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -241,7 +242,20 @@ def edt_cases(rows: list[dict[str, str]], edt_ids: list[str]) -> list[dict[str, 
     return cases
 
 
+def _same_path(left: Path, right: Path) -> bool:
+    return os.path.normcase(str(left.resolve())) == os.path.normcase(str(right.resolve()))
+
+
+def _refuse_existing(path: Path, label: str) -> int | None:
+    if not path.exists():
+        return None
+    sys.stderr.write(f"{label} уже существует и не изменён: {path}\n")
+    return 2
+
+
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    if path.exists():
+        raise FileExistsError(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".partial")
     temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -272,14 +286,23 @@ def main(argv: list[str] | None = None) -> int:
     modes = tuple(_scorer().MODES)
     try:
         if args.template:
+            if (blocked := _refuse_existing(args.template, "Шаблон")) is not None:
+                return blocked
             write_csv(args.template, COLUMNS, template_rows(manifest["question_ids"], modes))
             return 0
         if args.edt_template:
+            if (blocked := _refuse_existing(args.edt_template, "Шаблон EDT")) is not None:
+                return blocked
             write_csv(args.edt_template, EDT_COLUMNS, edt_template_rows(manifest["edt_ids"]))
             return 0
         if args.csv is None:
             sys.stderr.write("Нужен --csv.\n")
             return 2
+        if args.export is not None:
+            for other, label in ((args.csv, "CSV"), (args.edt_csv, "CSV"), (args.manifest, "манифестом")):
+                if other is not None and _same_path(args.export, other):
+                    sys.stderr.write(f"Путь --export совпадает с {label} и не записан: {args.export}\n")
+                    return 2
         rows = read_csv(args.csv, COLUMNS)
         errors = validate_configurator(rows, manifest["question_ids"], modes)
         edt_rows = None
@@ -299,6 +322,8 @@ def main(argv: list[str] | None = None) -> int:
         payload = configurator_journal(rows, manifest["question_ids"], modes, synthetic=args.synthetic)
         if edt_rows is not None:
             payload["edt_cases"] = edt_cases(edt_rows, manifest["edt_ids"])
+        if (blocked := _refuse_existing(args.export, "JSON")) is not None:
+            return blocked
         _write_json(args.export, payload)
     except JournalNotReadyError as exc:
         sys.stderr.write("Журнал не готов, файл не записан.\n")
