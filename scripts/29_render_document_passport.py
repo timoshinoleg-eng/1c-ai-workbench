@@ -45,6 +45,7 @@ from typing import Any
 SCHEMA = "1c-document-passport-findings"
 SCHEMA_VERSION = 1
 PROVENANCE = "operator-reviewed-findings"
+PROVENANCE_IMPORT = "imported-unreviewed"
 DIRECT_WRITE = "direct_write"
 REGISTER_DECLARATION = "register_declaration"
 CONFIRMED_KINDS = (DIRECT_WRITE, REGISTER_DECLARATION)
@@ -97,6 +98,7 @@ class Envelope:
     closed_modules: tuple[dict[str, Any], ...]
     source_gaps: tuple[dict[str, Any], ...]
     configurator_steps: tuple[str, ...]
+    imported: bool
 
 
 def render_passport(payload: dict[str, Any]) -> str:
@@ -221,11 +223,14 @@ def _parse_envelope(payload: dict[str, Any]) -> Envelope:
             f"Ожидается schema={SCHEMA!r} и schema_version={SCHEMA_VERSION}. "
             "Это версия находок оператора, а не формат ответа MCP."
         )
-    if payload.get("provenance") != PROVENANCE:
+    provenance = payload.get("provenance")
+    if provenance not in {PROVENANCE, PROVENANCE_IMPORT}:
         raise PassportError(
-            f"Поле provenance должно быть {PROVENANCE!r}: файл фиксирует, что "
-            "находки проверил оператор, и не является экспортом MCP."
+            f"Поле provenance должно быть {PROVENANCE!r} или {PROVENANCE_IMPORT!r}. "
+            "Второе значение — черновик импорта: импортёр не имеет права ставить "
+            "проверку оператора. Это не экспорт MCP."
         )
+    imported = provenance == PROVENANCE_IMPORT
     snapshot = _object(payload.get("snapshot"), "snapshot")
     snapshot_id = _token(snapshot.get("id"), "snapshot.id")
     if not _SNAPSHOT_ID.fullmatch(snapshot_id):
@@ -265,6 +270,7 @@ def _parse_envelope(payload: dict[str, Any]) -> Envelope:
             for index, item in enumerate(_array(limits.get("source_gaps"), "limits.source_gaps"))
         ),
         configurator_steps=_steps(limits.get("configurator_steps")),
+        imported=imported,
     )
 
 
@@ -518,19 +524,27 @@ def _date(value: object, label: str) -> str:
 def _render(envelope: Envelope) -> str:
     lines: list[str] = []
     title = f"# Паспорт документа: `{envelope.full_name}`"
-    lines.extend(
-        [
-            title,
-            "",
-            "Отчёт показывает, какие данные оператор проверил по одному документу.",
-            "Генератор не открывал исходники, не вызывал MCP, не выходил в сеть и не подключался к живой 1С.",
-            "Содержимое цитат генератор с файлами не сверял: он лишь проверил, что у подтверждённого пункта есть относительный путь, непустая цитата и корректный диапазон строк.",
-            "Источник — схема `1c-document-passport-findings` версии 1 (находки оператора). Это не прямой экспорт MCP.",
-            "",
-            "## Метаданные",
-            "",
-        ]
-    )
+    lines.extend([title, ""])
+    if envelope.imported:
+        lines.extend(
+            [
+                "Это черновик импорта локальных JSON, а не проверка оператора.",
+                "Импорт не ставил признак проверки. В подтверждённый раздел попадает только пункт, которому человек сам поставил status confirmed и оставил полную ссылку.",
+                "Генератор не открывал исходники, не вызывал MCP, не выходил в сеть и не подключался к живой 1С.",
+                "Содержимое цитат генератор с файлами не сверял.",
+                "Источник — схема `1c-document-passport-findings` версии 1, provenance `imported-unreviewed`. Это не прямой экспорт MCP.",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "Отчёт показывает, какие данные оператор проверил по одному документу.",
+                "Генератор не открывал исходники, не вызывал MCP, не выходил в сеть и не подключался к живой 1С.",
+                "Содержимое цитат генератор с файлами не сверял: он лишь проверил, что у подтверждённого пункта есть относительный путь, непустая цитата и корректный диапазон строк.",
+                "Источник — схема `1c-document-passport-findings` версии 1 (находки оператора). Это не прямой экспорт MCP.",
+            ]
+        )
+    lines.extend(["", "## Метаданные", ""])
     if envelope.synonym:
         lines.append(f"- Объект: `{envelope.full_name}` ({envelope.synonym})")
     else:
@@ -542,7 +556,12 @@ def _render(envelope: Envelope) -> str:
             where = _owner_phrase(register.owner, register.extension_name)
             lines.append(f"- Объявленный регистр: `{register.name}` — {where}. Это состав движений, не запись в коде.")
     else:
-        lines.append("- Объявленные регистры: оператор не записал ни одного в этот срез.")
+        if envelope.imported:
+            lines.append(
+                "- Объявленные регистры с владельцем: импорт не записал. Регистр без владельца остаётся заметкой, а не доказательством записи."
+            )
+        else:
+            lines.append("- Объявленные регистры: оператор не записал ни одного в этот срез.")
     if envelope.extensions:
         for name in envelope.extensions:
             lines.append(f"- Расширение в срезе: `{name}`")
@@ -593,11 +612,17 @@ def _render(envelope: Envelope) -> str:
         lines.append("")
     else:
         lines.extend(["Таких пунктов нет.", ""])
+    note_label = "Заметка импорта" if envelope.imported else "Пометка оператора"
+    manual_lead = (
+        "Генератор код не запускал. Динамический вызов, закрытый модуль и пробел в источниках ниже — заметки импорта, а не результат выполнения."
+        if envelope.imported
+        else "Генератор код не запускал. Динамический вызов, закрытый модуль и пробел в источниках ниже — пометки оператора, а не результат выполнения."
+    )
     lines.extend(
         [
             "## Ручная проверка",
             "",
-            "Генератор код не запускал. Динамический вызов, закрытый модуль и пробел в источниках ниже — пометки оператора, а не результат выполнения.",
+            manual_lead,
             "Пустой результат просмотра индекса или среза не является утверждением, что объекта нет в конфигурации.",
             "",
             "### Динамические вызовы",
@@ -608,29 +633,27 @@ def _render(envelope: Envelope) -> str:
         lines.append("Оператор увидел вызов, цель которого по срезу не подтверждена.")
         lines.append("")
         for call in envelope.dynamic_calls:
-            lines.extend(_limit_block(call))
+            lines.extend(_limit_block(call, note_label))
     else:
         lines.extend(["Оператор не отметил динамических вызовов в этом срезе.", ""])
     lines.extend(["### Закрытые модули", ""])
     if envelope.closed_modules:
         for module in envelope.closed_modules:
-            lines.extend(_limit_block(module))
+            lines.extend(_limit_block(module, note_label))
     else:
         lines.extend(["Оператор не отметил закрытых модулей в этом срезе.", ""])
     lines.extend(["### Пробелы в источниках", ""])
     if envelope.source_gaps:
         for gap in envelope.source_gaps:
-            lines.extend(_limit_block(gap))
+            lines.extend(_limit_block(gap, note_label))
     else:
         lines.extend(["Оператор не отметил пробелов в просмотренных источниках.", ""])
-    lines.extend(
-        [
-            "### Шаги в Конфигураторе",
-            "",
-            "Шаги записал оператор. Генератор их не выполнял.",
-            "",
-        ]
+    step_intro = (
+        "Шаг ниже — напоминание импорта. Генератор его не выполнял и проверку оператора не ставил."
+        if envelope.imported
+        else "Шаги записал оператор. Генератор их не выполнял."
     )
+    lines.extend(["### Шаги в Конфигураторе", "", step_intro, ""])
     for index, step in enumerate(envelope.configurator_steps, start=1):
         lines.append(f"{index}. {step}")
     lines.append("")
@@ -697,7 +720,7 @@ def _citation_block(item: ClassifiedFinding) -> list[str]:
     return block
 
 
-def _limit_block(item: dict[str, Any]) -> list[str]:
+def _limit_block(item: dict[str, Any], note_label: str = "Пометка оператора") -> list[str]:
     block: list[str] = []
     if "what" in item:
         block.append(f"- Что не рассмотрено: {item['what']}")
@@ -714,7 +737,7 @@ def _limit_block(item: dict[str, Any]) -> list[str]:
     if "line_start" in item and "line_end" in item:
         block.append(f"- {_format_lines(item['line_start'], item['line_end'])}")
     if "note" in item:
-        block.append(f"- Пометка оператора: {item['note']}")
+        block.append(f"- {note_label}: {item['note']}")
     if not block:
         block.append("- Пометка оператора без разобранных полей.")
     block.append("")

@@ -12,6 +12,22 @@ python scripts/29_render_document_passport.py path/to/findings.json --output pas
 кодом и не меняет ни одного байта. Готовый синтетический отчёт:
 `tests/fixtures/document-passport/prihod-tovara.passport.md`.
 
+Импорт черновика без ручного копирования строк — отдельная команда. Она читает
+только локальные JSON и не ставит `status confirmed`:
+
+```text
+python scripts/30_import_passport_draft.py --profile get_object_profile.json --grep-code grep_code.json --snapshot-id synthetic-prihod-import --snapshot-date 2026-12-20 --output draft.findings.json
+```
+
+Контракт сверен по коду этой сборки, не по живой 1С. `get_object_profile`
+описан в `tools/code-index-mcp/crates/bsl-extension/src/tools/get_object_profile.rs`
+и заворачивается в `{result, _meta}` в `tools/mod.rs`. Фрагмент BSL и номер
+строки даёт `grep_code`: `result.files` — путь и строки вида `N: текст`
+(`tools/code-index-mcp/crates/code-index-core/src/mcp/tools.rs`,
+`compact_text_matches`). Инструмента `posting_map` в сборке нет. Регистр из
+`writes_to_registers` остаётся объявлением без цитаты. Если у строки нет
+владельца, диапазона или цитаты, импорт их не достраивает.
+
 Синтетический пример: `tests/fixtures/document-passport/prihod-tovara.findings.json`.
 В нём есть прямая запись движения, то же имя `ОбработкаПроведения` в базе и в
 расширении `Расш_Склад`, объявление регистра отдельно от записи и одна
