@@ -30,4 +30,6 @@ provider profile is disabled, denies network access, requires explicit opt-in,
 and caps a future approved experiment at USD 0.20.
 
 This suite does not measure unassisted search, model responses, end-user
-navigation in 1C, or the time to verify a result.
+navigation in 1C, or the time to verify a result. A 20-question pilot journal
+is scored separately by `scripts/29_score_pilot_journal.py` (see
+`docs/PILOT_JOURNAL_SCORE.md`). Passing PRISM is not a passing pilot.

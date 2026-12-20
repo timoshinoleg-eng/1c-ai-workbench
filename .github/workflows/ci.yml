@@ -57,6 +57,9 @@ jobs:
       - name: Optional adapters remain fail-closed
         shell: pwsh
         run: python scripts/27_validate_optional_adapters.py
+      - name: Pilot journal scorer regression tests
+        shell: pwsh
+        run: python -m unittest discover -s tests -p test_pilot_journal.py
 
   rust-build:
     name: Rust build & test (bsl-indexer)
