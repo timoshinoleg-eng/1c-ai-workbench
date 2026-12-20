@@ -243,6 +243,8 @@ python scripts\30_collect_pilot_journal.py --manifest path\to\manifest.json --cs
 python scripts\29_score_pilot_journal.py --journal .\pilot-journal.json --manifest path\to\manifest.json
 ```
 
+Порядок реального прогона на HP, чтобы 30% не возникли из памяти оператора или пропущенной сверки: [docs/PILOT_HP_RUN.md](docs/PILOT_HP_RUN.md).
+
 ## Демо
 
 ```powershell
