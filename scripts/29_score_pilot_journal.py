@@ -138,9 +138,14 @@ def _whole(value: float) -> int | float:
     return value
 
 
-def load_protocol_manifest() -> dict[str, list[str]]:
-    """Fixed question and EDT ids. The journal list is not this manifest."""
-    payload = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+def load_protocol_manifest(path: Path | None = None) -> dict[str, list[str]]:
+    """Load question and EDT ids from a manifest file.
+
+    The default file is the committed synthetic protocol. A real run must pass
+    its own path; this loader does not rewrite those ids to the synthetic set.
+    """
+    manifest_path = path or MANIFEST_PATH
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
     question_ids = payload.get("question_ids")
     edt_ids = payload.get("edt_ids")
     if (
@@ -154,7 +159,7 @@ def load_protocol_manifest() -> dict[str, list[str]]:
         or len(set(edt_ids)) != 3
         or not all(isinstance(edt_id, str) and edt_id for edt_id in edt_ids)
     ):
-        raise ValueError(f"pilot manifest is not the fixed protocol: {MANIFEST_PATH}")
+        raise ValueError(f"pilot manifest is not the fixed protocol: {manifest_path}")
     return {"question_ids": list(question_ids), "edt_ids": list(edt_ids)}
 
 
@@ -217,7 +222,7 @@ def _observation(
     }
 
 
-def score_journal(journal: object) -> dict[str, Any]:
+def score_journal(journal: object, manifest_path: Path | None = None) -> dict[str, Any]:
     reasons: list[str] = []
     if not isinstance(journal, dict):
         return _report(reasons=["invalid_format"], source_format=None, synthetic=False, question_ids=[])
@@ -243,7 +248,7 @@ def score_journal(journal: object) -> dict[str, Any]:
 
     if source_format != "configurator":
         reasons.append("not_configurator")
-    manifest = load_protocol_manifest()
+    manifest = load_protocol_manifest(manifest_path)
     manifest_ids = manifest["question_ids"]
     manifest_set = set(manifest_ids)
     declared = [question_id for question_id in question_ids if isinstance(question_id, str)]
@@ -782,6 +787,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     source.add_argument("--journal", type=Path, help="Path to one journal JSON file.")
     source.add_argument("--self-check", action="store_true", help="Run the synthetic journal checks.")
     parser.add_argument("--json", action="store_true", help="Print JSON instead of Markdown.")
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        help="Protocol manifest. Omit only for the committed synthetic manifest.",
+    )
     return parser.parse_args(argv)
 
 
@@ -806,7 +816,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         sys.stderr.write(f"Не прочитан журнал: {exc}\n")
         return 2
-    report = score_journal(journal)
+    report = score_journal(journal, manifest_path=args.manifest)
     if args.json:
         sys.stdout.write(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     else:

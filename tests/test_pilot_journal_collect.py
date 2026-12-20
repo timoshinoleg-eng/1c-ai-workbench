@@ -1,0 +1,239 @@
+"""CSV to JSON collection. Synthetic only. Not a 1C run."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+COLLECT_PATH = ROOT / "scripts" / "30_collect_pilot_journal.py"
+SCORE_PATH = ROOT / "scripts" / "29_score_pilot_journal.py"
+MANIFEST = ROOT / "tests" / "fixtures" / "pilot-journal" / "question-manifest.json"
+
+
+def _load(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+collect = _load(COLLECT_PATH, "pilot_collect")
+score = _load(SCORE_PATH, "pilot_score_for_collect")
+
+
+def _fill_honest(rows: list[dict[str, str]]) -> list[dict[str, str]]:
+    order: list[str] = []
+    for row in rows:
+        if row["question_id"] not in order:
+            order.append(row["question_id"])
+    wrong = set(order[-2:])
+    filled: list[dict[str, str]] = []
+    for row in rows:
+        item = dict(row)
+        item["critical"] = "false"
+        if row["mode"] == "rg":
+            item["correct"] = "true"
+            item["search_seconds"] = "40"
+            item["review_seconds"] = "10"
+            item["fix_seconds"] = "0"
+        elif row["mode"] == "regsorm":
+            item["correct"] = "true"
+            item["search_seconds"] = "30"
+            item["review_seconds"] = "10"
+            item["fix_seconds"] = "0"
+        else:
+            bad = row["question_id"] in wrong
+            item["correct"] = "false" if bad else "true"
+            item["search_seconds"] = "40" if bad else "20"
+            item["review_seconds"] = "20" if bad else "5"
+            item["fix_seconds"] = "30" if bad else "0"
+        filled.append(item)
+    return filled
+
+
+class TestPilotJournalCollect(unittest.TestCase):
+    def test_template_has_sixty_rows_and_round_trips(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            template = root / "template.csv"
+            filled_path = root / "filled.csv"
+            exported = root / "journal.json"
+            self.assertEqual(collect.main(["--manifest", str(MANIFEST), "--template", str(template)]), 0)
+            rows = collect.read_csv(template, collect.COLUMNS)
+            self.assertEqual(len(rows), 60)
+            self.assertEqual(rows[0]["question_id"], "q01")
+            self.assertEqual(rows[0]["mode"], "rg")
+            self.assertEqual(rows[0]["search_seconds"], "")
+            self.assertNotIn("question", collect.COLUMNS)
+            collect.write_csv(filled_path, collect.COLUMNS, _fill_honest(rows))
+            self.assertEqual(
+                collect.main(
+                    [
+                        "--manifest",
+                        str(MANIFEST),
+                        "--csv",
+                        str(filled_path),
+                        "--export",
+                        str(exported),
+                        "--synthetic",
+                    ]
+                ),
+                0,
+            )
+            payload = json.loads(exported.read_text(encoding="utf-8"))
+            self.assertEqual(payload["question_ids"], [f"q{number:02d}" for number in range(1, 21)])
+            self.assertNotIn("edt_cases", payload)
+            wrong = [
+                answer
+                for answer in payload["answers"]
+                if answer["mode"] == "workbench" and answer["question_id"] in {"q19", "q20"}
+            ]
+            self.assertEqual([answer["correct"] for answer in wrong], [False, False])
+            self.assertEqual([answer["fix_seconds"] for answer in wrong], [30, 30])
+            rg_fix = next(
+                answer["fix_seconds"]
+                for answer in payload["answers"]
+                if answer["mode"] == "rg" and answer["question_id"] == "q01"
+            )
+            self.assertEqual(rg_fix, 0)
+            report = score.score_journal(payload, manifest_path=MANIFEST)
+            self.assertEqual(report["verdict"], "PASS")
+            self.assertEqual(report["modes"]["workbench"]["correct"], 18)
+            self.assertEqual(report["modes"]["workbench"]["critical"], 0)
+            self.assertEqual(report["modes"]["rg"]["full_seconds"], 1000)
+            self.assertEqual(report["modes"]["workbench"]["full_seconds"], 630)
+            self.assertEqual(report["workbench_vs_rg"]["time_savings_ratio"], 0.37)
+            self.assertEqual(report["real_1c_benchmark"], "NOT_RUN")
+            self.assertEqual(report["modes"]["workbench"]["included_incorrect_ids"], ["q19", "q20"])
+
+    def test_blank_time_duplicate_and_unknown_id_do_not_export(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            template = root / "template.csv"
+            filled_path = root / "filled.csv"
+            exported = root / "journal.json"
+            collect.main(["--manifest", str(MANIFEST), "--template", str(template)])
+            rows = _fill_honest(collect.read_csv(template, collect.COLUMNS))
+            rows[2]["search_seconds"] = ""
+            collect.write_csv(filled_path, collect.COLUMNS, rows)
+            exported.write_text("sentinel", encoding="utf-8")
+            code = collect.main(["--manifest", str(MANIFEST), "--csv", str(filled_path), "--export", str(exported)])
+            self.assertEqual(code, 1)
+            self.assertEqual(exported.read_text(encoding="utf-8"), "sentinel")
+            self.assertIsNone(collect.parse_time(""))
+            self.assertEqual(collect.parse_time("0"), 0)
+
+            rows[2]["search_seconds"] = "20"
+            rows.append(dict(rows[0]))
+            collect.write_csv(filled_path, collect.COLUMNS, rows)
+            duplicate = collect.main(["--manifest", str(MANIFEST), "--csv", str(filled_path), "--export", str(exported)])
+            self.assertEqual(duplicate, 1)
+            self.assertEqual(exported.read_text(encoding="utf-8"), "sentinel")
+
+            rows.pop()
+            rows[0]["question_id"] = "q99"
+            collect.write_csv(filled_path, collect.COLUMNS, rows)
+            unknown = collect.main(["--manifest", str(MANIFEST), "--csv", str(filled_path), "--export", str(exported)])
+            self.assertEqual(unknown, 1)
+
+    def test_real_manifest_is_not_rewritten_to_the_synthetic_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            question_ids = [f"task-{number:02d}" for number in range(1, 21)]
+            manifest = root / "real-manifest.json"
+            manifest.write_text(
+                json.dumps(
+                    {"schema_version": 1, "question_ids": question_ids, "edt_ids": ["e1", "e2", "e3"]},
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            template = root / "template.csv"
+            edt_template = root / "edt.csv"
+            self.assertEqual(collect.main(["--manifest", str(manifest), "--template", str(template)]), 0)
+            self.assertEqual(collect.main(["--manifest", str(manifest), "--edt-template", str(edt_template)]), 0)
+            rows = collect.read_csv(template, collect.COLUMNS)
+            edt_rows = collect.read_csv(edt_template, collect.EDT_COLUMNS)
+            self.assertEqual(len(rows), 60)
+            self.assertEqual(len(edt_rows), 3)
+            self.assertEqual([row["id"] for row in edt_rows], ["e1", "e2", "e3"])
+            self.assertNotIn("q01", {row["question_id"] for row in rows})
+            filled = root / "filled.csv"
+            exported = root / "journal.json"
+            collect.write_csv(filled, collect.COLUMNS, _fill_honest(rows))
+            self.assertEqual(
+                collect.main(["--manifest", str(manifest), "--csv", str(filled), "--export", str(exported), "--synthetic"]),
+                0,
+            )
+            payload = json.loads(exported.read_text(encoding="utf-8"))
+            self.assertEqual(payload["question_ids"], question_ids)
+            blocked = score.score_journal(payload)
+            self.assertEqual(blocked["verdict"], "INVALID_INPUT")
+            self.assertIn("manifest_mismatch", blocked["gate_reasons"])
+            scored = score.score_journal(payload, manifest_path=manifest)
+            self.assertEqual(scored["verdict"], "PASS")
+            self.assertEqual(scored["modes"]["workbench"]["correct"], 18)
+            self.assertEqual(scored["workbench_vs_rg"]["time_savings_ratio"], 0.37)
+
+    def test_duplicate_edt_stays_out_of_the_configurator_export(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            template = root / "template.csv"
+            filled = root / "filled.csv"
+            edt = root / "edt.csv"
+            exported = root / "journal.json"
+            collect.main(["--manifest", str(MANIFEST), "--template", str(template)])
+            collect.write_csv(filled, collect.COLUMNS, _fill_honest(collect.read_csv(template, collect.COLUMNS)))
+            collect.write_csv(
+                edt,
+                collect.EDT_COLUMNS,
+                [
+                    {
+                        "id": "edt-1",
+                        "correct": "true",
+                        "critical": "false",
+                        "search_seconds": "1",
+                        "review_seconds": "0",
+                        "fix_seconds": "0",
+                    },
+                    {
+                        "id": "edt-1",
+                        "correct": "true",
+                        "critical": "false",
+                        "search_seconds": "1",
+                        "review_seconds": "0",
+                        "fix_seconds": "0",
+                    },
+                    {
+                        "id": "edt-1",
+                        "correct": "false",
+                        "critical": "true",
+                        "search_seconds": "1",
+                        "review_seconds": "0",
+                        "fix_seconds": "0",
+                    },
+                ],
+            )
+            code = collect.main(
+                [
+                    "--manifest",
+                    str(MANIFEST),
+                    "--csv",
+                    str(filled),
+                    "--edt-csv",
+                    str(edt),
+                    "--export",
+                    str(exported),
+                ]
+            )
+            self.assertEqual(code, 1)
+            self.assertFalse(exported.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

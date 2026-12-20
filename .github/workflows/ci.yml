@@ -60,6 +60,9 @@ jobs:
       - name: Pilot journal scorer regression tests
         shell: pwsh
         run: python -m unittest discover -s tests -p test_pilot_journal.py
+      - name: Pilot journal collector regression tests
+        shell: pwsh
+        run: python -m unittest discover -s tests -p test_pilot_journal_collect.py
 
   rust-build:
     name: Rust build & test (bsl-indexer)

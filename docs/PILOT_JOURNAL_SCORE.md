@@ -8,7 +8,13 @@ launch MCP, open a dump, or verify a real 1C run.
 The official total uses the fixed manifest
 `tests/fixtures/pilot-journal/question-manifest.json`, not the ID list inside
 the journal. Replacing an ID in the journal and in every mode is
-`INVALID_INPUT`. The same number of rows is not enough: each mode must contain
+`INVALID_INPUT`. The collector `scripts/30_collect_pilot_journal.py` must be
+given that run's own manifest and will not rewrite it to the synthetic ids.
+`score_journal` and the scorer CLI accept the same file through `manifest_path`
+and `--manifest`. If `--manifest` is omitted, the scorer still uses only the
+committed synthetic manifest, so a real journal is `INVALID_INPUT` until the
+real file is passed. EDT stays in its own CSV. The same number
+of rows is not enough: each mode must contain
 exactly the manifest set. Wrong answers stay in the denominator and in the
 full time. A skip, a duplicate, an extra ID, or a different ID set is
 `INVALID_INPUT`, not a scored `FAIL`. Missing, negative, non-numeric, and
