@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -30,12 +31,34 @@ REASON_TEXT = {
     "missing_question": "пропуск вопроса",
     "missing_mode": "нет режима rg, workbench или regsorm",
     "missing_time": "отсутствует время",
+    "negative_time": "отрицательное время",
+    "non_numeric_time": "нечисловое время",
     "recovery_unmeasured": "время восстановления не измерено",
     "undeclared_question": "ответ вне заявленного набора",
+    "baseline_time": "полное время rg нулевое или неполное",
+    "not_configurator": "это не выгрузка Конфигуратора и не порог 20 вопросов",
+    "invalid_edt": "EDT должен быть тремя отдельными кейсами",
     "accuracy": "верных ответов Workbench меньше 18 из 20",
     "critical": "есть критическая ошибка Workbench",
     "time_savings": "экономия полного времени Workbench против rg меньше 30%",
-    "baseline_time": "полное время rg неполное или неположительное",
+}
+
+INVALID_REASONS = {
+    "invalid_format",
+    "mixed_source_format",
+    "question_count",
+    "duplicate_declaration",
+    "duplicate",
+    "missing_question",
+    "missing_mode",
+    "missing_time",
+    "negative_time",
+    "non_numeric_time",
+    "recovery_unmeasured",
+    "undeclared_question",
+    "baseline_time",
+    "not_configurator",
+    "invalid_edt",
 }
 
 ATTRIBUTION_TEXT = {
@@ -96,7 +119,15 @@ def _row(
 
 
 def _is_time(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+    return _time_problem(value) is None
+
+
+def _time_problem(value: object) -> str | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return "non_numeric_time"
+    if value < 0:
+        return "negative_time"
+    return None
 
 
 def _whole(value: float) -> int | float:
@@ -161,14 +192,17 @@ def score_journal(journal: object) -> dict[str, Any]:
         if len(question_ids) != len(set(question_ids)):
             reasons.append("duplicate_declaration")
 
+    if source_format != "configurator":
+        reasons.append("not_configurator")
     declared = [question_id for question_id in question_ids if isinstance(question_id, str)]
     declared_set = set(declared)
     parsed: dict[str, dict[str, dict[str, Any]]] = {mode: {} for mode in MODES}
     duplicates: dict[str, list[str]] = {mode: [] for mode in MODES}
     attributions: dict[str, dict[str, dict[str, Any]]] = {mode: {} for mode in MODES}
+    extra_ids: list[str] = []
 
     for answer in answers:
-        parsed_row = _parse_answer(answer, source_format, declared_set, reasons)
+        parsed_row = _parse_answer(answer, source_format, declared_set, reasons, extra_ids)
         if parsed_row is None:
             continue
         mode = parsed_row["mode"]
@@ -179,6 +213,7 @@ def score_journal(journal: object) -> dict[str, Any]:
         parsed[mode][question_id] = parsed_row
         attributions[mode][question_id] = parsed_row["attribution"]
 
+    edt_cases = _parse_edt_cases(journal.get("edt_cases") if "edt_cases" in journal else None, reasons)
     modes: dict[str, Any] = {}
     for mode in MODES:
         modes[mode] = _mode_stats(declared, parsed[mode], duplicates[mode], reasons)
@@ -192,8 +227,12 @@ def score_journal(journal: object) -> dict[str, Any]:
         "missing_question",
         "missing_mode",
         "missing_time",
+        "negative_time",
+        "non_numeric_time",
         "recovery_unmeasured",
         "undeclared_question",
+        "invalid_edt",
+        "not_configurator",
     }
     structurally_sound = not any(reason in reasons for reason in structural)
     rg_seconds = modes["rg"]["full_seconds"]
@@ -203,7 +242,8 @@ def score_journal(journal: object) -> dict[str, Any]:
         if not isinstance(rg_seconds, (int, float)) or not isinstance(workbench_seconds, (int, float)) or rg_seconds <= 0:
             reasons.append("baseline_time")
         else:
-            savings = _whole((rg_seconds - workbench_seconds) / rg_seconds)
+            # Compare the raw ratio. Rounding 0.29996 to 30% must not pass.
+            savings = (rg_seconds - workbench_seconds) / rg_seconds
             if modes["workbench"]["correct"] < MIN_CORRECT:
                 reasons.append("accuracy")
             if modes["workbench"]["critical"] != 0:
@@ -212,7 +252,8 @@ def score_journal(journal: object) -> dict[str, Any]:
                 reasons.append("time_savings")
 
     unique_reasons = list(dict.fromkeys(reasons))
-    threshold_met = not unique_reasons and source_format in SOURCE_FORMATS
+    data_valid = not any(reason in INVALID_REASONS for reason in unique_reasons)
+    threshold_met = data_valid and source_format == "configurator" and not unique_reasons
     return _report(
         reasons=unique_reasons,
         source_format=source_format if source_format in SOURCE_FORMATS else None,
@@ -222,7 +263,10 @@ def score_journal(journal: object) -> dict[str, Any]:
         attributions=attributions,
         savings=savings,
         threshold_met=threshold_met,
-        comparison_complete=structurally_sound and "baseline_time" not in unique_reasons,
+        data_valid=data_valid,
+        extra_ids=list(dict.fromkeys(extra_ids)),
+        edt_cases=edt_cases,
+        comparison_complete=data_valid,
     )
 
 
@@ -231,6 +275,7 @@ def _parse_answer(
     source_format: object,
     declared: set[str],
     reasons: list[str],
+    extra_ids: list[str],
 ) -> dict[str, Any] | None:
     if not isinstance(answer, dict):
         reasons.append("invalid_format")
@@ -246,6 +291,7 @@ def _parse_answer(
         return None
     if question_id not in declared:
         reasons.append("undeclared_question")
+        extra_ids.append(question_id)
         return None
     correct = answer.get("correct")
     critical = answer.get("critical")
@@ -254,17 +300,17 @@ def _parse_answer(
         return None
     times: dict[str, int | float | None] = {}
     for field in TIME_FIELDS:
-        value = answer.get(field, None)
-        if value is None:
-            times[field] = None
-            reasons.append("missing_time")
-            if field == "fix_seconds" and not correct:
-                reasons.append("recovery_unmeasured")
-        elif not _is_time(value):
-            reasons.append("invalid_format")
-            return None
+        if field not in answer or answer[field] is None:
+            problem = "missing_time"
         else:
-            times[field] = value
+            problem = _time_problem(answer[field])
+        if problem:
+            reasons.append(problem)
+            if problem == "missing_time" and field == "fix_seconds" and not correct:
+                reasons.append("recovery_unmeasured")
+            times[field] = None
+        else:
+            times[field] = answer[field]
     observation = answer.get("observation")
     if "observation" not in answer:
         observation = None
@@ -276,6 +322,48 @@ def _parse_answer(
         "times": times,
         "attribution": classify_observation(observation),
     }
+
+
+def _parse_edt_cases(raw: object, reasons: list[str]) -> list[dict[str, Any]]:
+    """Three EDT rows are reported beside the threshold and never added into it."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) != 3:
+        reasons.append("invalid_edt")
+        return []
+    parsed: list[dict[str, Any]] = []
+    for case in raw:
+        if not isinstance(case, dict):
+            reasons.append("invalid_edt")
+            return []
+        case_id = case.get("id")
+        correct = case.get("correct")
+        critical = case.get("critical")
+        if (
+            not isinstance(case_id, str)
+            or not case_id
+            or not isinstance(correct, bool)
+            or not isinstance(critical, bool)
+            or (correct and critical)
+        ):
+            reasons.append("invalid_edt")
+            return []
+        values: list[int | float] = []
+        for field in TIME_FIELDS:
+            value = case.get(field, None)
+            if field not in case or value is None or _time_problem(value):
+                reasons.append("invalid_edt")
+                return []
+            values.append(value)
+        parsed.append(
+            {
+                "id": case_id,
+                "correct": correct,
+                "critical": critical,
+                "full_seconds": _whole(sum(float(value) for value in values)),
+            }
+        )
+    return parsed
 
 
 def _mode_stats(
@@ -331,6 +419,9 @@ def _report(
     savings: int | float | None = None,
     threshold_met: bool = False,
     comparison_complete: bool = False,
+    data_valid: bool = False,
+    extra_ids: list[str] | None = None,
+    edt_cases: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     empty_mode = {
         "correct": None,
@@ -347,18 +438,28 @@ def _report(
     }
     mode_report = modes or {mode: dict(empty_mode) for mode in MODES}
     configurator_threshold = bool(threshold_met and source_format == "configurator")
-    edt_threshold = bool(threshold_met and source_format == "edt")
+    if threshold_met:
+        verdict = "PASS"
+    elif data_valid:
+        verdict = "FAIL"
+    else:
+        verdict = "INVALID"
     return {
         "schema_version": 1,
         "report_kind": "pilot-journal-summary",
         "synthetic": synthetic,
         "real_1c_run_verified": False,
+        "real_1c_benchmark": "NOT_RUN",
         "claims_real_1c_run": False,
+        "data_valid": data_valid,
         "source_format": source_format,
         "question_ids": question_ids,
         "question_count": len(question_ids),
+        "extra_ids": extra_ids or [],
         "modes": mode_report,
         "attributions": attributions or {mode: {} for mode in MODES},
+        "edt_cases": edt_cases or [],
+        "edt_included_in_threshold": False,
         "workbench_vs_rg": {
             "correct": None if modes is None else modes["workbench"]["correct"],
             "critical": None if modes is None else modes["workbench"]["critical"],
@@ -369,8 +470,8 @@ def _report(
         "comparison_complete": comparison_complete,
         "threshold_met": threshold_met,
         "counts_as_configurator_threshold": configurator_threshold,
-        "counts_as_edt_threshold": edt_threshold,
-        "verdict": "PASS" if threshold_met else "FAIL",
+        "counts_as_edt_threshold": False,
+        "verdict": verdict,
         "gate_reasons": reasons,
         "disclaimer": (
             "Синтетический журнал. Это не прогон на выгрузке 1С."
@@ -385,6 +486,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "# Сводка журнала пилота",
         "",
         report["disclaimer"],
+        "Реальный бенчмарк на 1С: NOT_RUN",
         "PRISM (`scripts/26_run_prism_eval.py`) сюда не входит: это цитаты индексатора на фикстуре, не 20 вопросов.",
         f"Формат выгрузки: `{report['source_format'] or 'не задан'}`. EDT и Конфигуратор в одну сводку не смешиваются.",
         "",
@@ -405,6 +507,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             notes.append(f"{mode}: пропущены {', '.join(stats['missing_ids'])}.")
         if stats["duplicate_ids"]:
             notes.append(f"{mode}: дубликаты {', '.join(stats['duplicate_ids'])}.")
+    if report["extra_ids"]:
+        notes.append(f"Лишние ID: {', '.join(report['extra_ids'])}.")
     savings = report["workbench_vs_rg"]["time_savings_ratio"]
     savings_text = "не посчитана" if savings is None else f"{savings * 100:.1f}%"
     lines.extend(
@@ -417,12 +521,17 @@ def render_markdown(report: dict[str, Any]) -> str:
                 if report["counts_as_configurator_threshold"]
                 else "Порог Конфигуратора: не зачтён."
             ),
-            (
-                "Порог EDT: PASS. Это не зачёт выгрузки Конфигуратора."
-                if report["counts_as_edt_threshold"]
-                else "Порог EDT: не зачтён."
-            ),
+            "EDT не входит в порог 20 вопросов.",
             f"Вердикт журнала: **{report['verdict']}**.",
+            (
+                "Данные валидны, порог не пройден."
+                if report["verdict"] == "FAIL"
+                else (
+                    "Данные невалидны: это не результат порога FAIL."
+                    if report["verdict"] == "INVALID"
+                    else "Данные валидны."
+                )
+            ),
         ]
     )
     if notes:
@@ -431,6 +540,19 @@ def render_markdown(report: dict[str, Any]) -> str:
     if report["gate_reasons"]:
         translated = ", ".join(REASON_TEXT[reason] for reason in report["gate_reasons"])
         lines.append(f"Почему не зелёный: {translated}.")
+    lines.extend(["", "## EDT", "", "Три отдельных EDT-кейса не входят в порог 20 вопросов."])
+    if report["edt_cases"]:
+        lines.extend(
+            [
+                "",
+                "| Кейс | Верный | Критическая | Полное время, с |",
+                "| --- | --- | --- | ---: |",
+            ]
+        )
+        for case in report["edt_cases"]:
+            lines.append(f"| {case['id']} | {case['correct']} | {case['critical']} | {case['full_seconds']} |")
+    else:
+        lines.append("Отдельные EDT-кейсы не переданы.")
     lines.extend(["", "## Трасса", ""])
     lines.extend(_trace_lines(report))
     lines.append("")
@@ -463,7 +585,10 @@ def _trace_lines(report: dict[str, Any]) -> list[str]:
                 fallback = "; запасной rg пропуск индексатора не отменяет"
             lines.append(f"- {mode} {question_id}: {ATTRIBUTION_TEXT[label]}{fallback}.")
     if not recorded:
-        lines.append("Прямой вызов индексатора и трасса агента не переданы: причину пропуска не выдумываем.")
+        lines.append("Без трассы: причина неизвестна. Причину пропуска не выдумываем.")
+        return lines
+    if any(item["label"] == "not_recorded" for mode in MODES for item in report["attributions"][mode].values()):
+        lines.append("Без трассы: причина неизвестна.")
     return lines
 
 
@@ -495,11 +620,11 @@ def self_check() -> tuple[str, list[tuple[str, bool]]]:
         ("one_critical", critical_report["verdict"] == "FAIL" and "critical" in critical_report["gate_reasons"]),
         (
             "duplicate",
-            duplicate_report["verdict"] == "FAIL" and duplicate_report["workbench_vs_rg"]["time_savings_ratio"] is None,
+            duplicate_report["verdict"] == "INVALID" and duplicate_report["workbench_vs_rg"]["time_savings_ratio"] is None,
         ),
         (
             "skipped_question",
-            skipped_report["verdict"] == "FAIL" and skipped_report["workbench_vs_rg"]["time_savings_ratio"] is None,
+            skipped_report["verdict"] == "INVALID" and skipped_report["workbench_vs_rg"]["time_savings_ratio"] is None,
         ),
         (
             "kept_failures_block_false_savings",
@@ -556,7 +681,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     else:
         sys.stdout.write(render_markdown(report))
-    return 0 if report["verdict"] == "PASS" else 1
+    return 0 if report["verdict"] == "PASS" else 2 if report["verdict"] == "INVALID" else 1
 
 
 if __name__ == "__main__":
