@@ -97,6 +97,9 @@ jobs:
         run: >-
           python scripts/25_validate_code_index_045.py
           --report tools/code-index-mcp/target/release/code-index-045-contract.json
+      - name: Configured MCP stdio cold-start contract
+        shell: pwsh
+        run: python scripts/28_verify_mcp_stdio.py
       - name: Evidence evaluator regression tests
         run: python -m unittest discover -s tests -p test_prism_evidence.py
       - name: Provider-free evidence and citation evaluation
