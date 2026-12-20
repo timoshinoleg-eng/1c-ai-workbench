@@ -245,6 +245,7 @@ def _run_cli(args: list[str]) -> subprocess.CompletedProcess[str]:
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
 
 
@@ -257,9 +258,7 @@ class TestCollectorCliDoesNotOverwrite(unittest.TestCase):
             rows = _fill_honest(collect.template_rows(question_ids, ("rg", "workbench", "regsorm")))
             collect.write_csv(filled, collect.COLUMNS, rows)
             before = filled.read_bytes()
-            result = _run_cli(
-                ["--manifest", str(MANIFEST), "--csv", str(filled), "--export", str(target), "--synthetic"]
-            )
+            result = _run_cli(["--manifest", str(MANIFEST), "--csv", str(filled), "--export", str(target), "--synthetic"])
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(filled.exists(), "export must preserve its input")
             self.assertEqual(filled.read_bytes(), before)
@@ -288,9 +287,7 @@ class TestCollectorCliDoesNotOverwrite(unittest.TestCase):
             self.assertIn("не изменён", again.stderr)
 
             edt = root / "edt.csv"
-            edt.write_bytes(
-                b"id,correct,critical,search_seconds,review_seconds,fix_seconds\r\ne1,false,true,9,8,7\r\n"
-            )
+            edt.write_bytes(b"id,correct,critical,search_seconds,review_seconds,fix_seconds\r\ne1,false,true,9,8,7\r\n")
             edt_bytes = edt.read_bytes()
             edt_again = _run_cli(["--manifest", str(manifest), "--edt-template", str(edt)])
             self.assertEqual(edt_again.returncode, 2, edt_again.stderr)

@@ -49,6 +49,14 @@ class JournalNotReadyError(Exception):
         super().__init__("\n".join(errors))
 
 
+def _utf8_stdio() -> None:
+    """Windows CI pipes use cp1252 unless the process asks for UTF-8."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8")
+
+
 def _scorer() -> Any:
     path = Path(__file__).resolve().parent / "29_score_pilot_journal.py"
     spec = importlib.util.spec_from_file_location("pilot_journal_score", path)
@@ -283,6 +291,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _utf8_stdio()
     args = parse_args(argv)
     try:
         manifest = _scorer().load_protocol_manifest(args.manifest)

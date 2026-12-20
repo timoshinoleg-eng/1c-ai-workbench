@@ -781,6 +781,14 @@ def _mutate_workbench(journal: dict[str, Any], question_id: str, **changes: Any)
     return clone
 
 
+def _utf8_stdio() -> None:
+    """Windows CI pipes use cp1252 unless the process asks for UTF-8."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8")
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Score a 20-question pilot journal. Does not run 1C.")
     source = parser.add_mutually_exclusive_group(required=True)
@@ -796,6 +804,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _utf8_stdio()
     args = parse_args(argv)
     if args.self_check:
         markdown, checks = self_check()

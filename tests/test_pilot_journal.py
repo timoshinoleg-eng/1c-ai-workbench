@@ -506,6 +506,7 @@ class TestPilotJournal(unittest.TestCase):
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
         self.assertEqual(scored.returncode, 0, scored.stderr)
         self.assertIn("Синтетический журнал", scored.stdout)
@@ -517,6 +518,7 @@ class TestPilotJournal(unittest.TestCase):
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
         self.assertEqual(checked.returncode, 0, checked.stderr)
         self.assertIn("не являются прогоном на 1С", checked.stdout)
