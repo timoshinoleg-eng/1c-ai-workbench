@@ -223,6 +223,16 @@ Workflow находится в `.gitverse/workflows/cloudru-ci.yml`.
 
 Подробнее: [docs/COMMERCIAL.md](docs/COMMERCIAL.md).
 
+## Сводка пилотного журнала
+
+Синтетический пример, не прогон на 1С (`NOT_RUN`):
+
+```bash
+python scripts/29_score_pilot_journal.py --journal tests/fixtures/pilot-journal/synthetic-honest-pass.json
+```
+
+Правила подсчёта: [docs/PILOT_JOURNAL_SCORE.md](docs/PILOT_JOURNAL_SCORE.md).
+
 ## Демо
 
 ```powershell

@@ -443,7 +443,7 @@ def _report(
     elif data_valid:
         verdict = "FAIL"
     else:
-        verdict = "INVALID"
+        verdict = "INVALID_INPUT"
     return {
         "schema_version": 1,
         "report_kind": "pilot-journal-summary",
@@ -527,8 +527,8 @@ def render_markdown(report: dict[str, Any]) -> str:
                 "Данные валидны, порог не пройден."
                 if report["verdict"] == "FAIL"
                 else (
-                    "Данные невалидны: это не результат порога FAIL."
-                    if report["verdict"] == "INVALID"
+                    "Данные: INVALID_INPUT. Это не результат порога FAIL."
+                    if report["verdict"] == "INVALID_INPUT"
                     else "Данные валидны."
                 )
             ),
@@ -620,11 +620,12 @@ def self_check() -> tuple[str, list[tuple[str, bool]]]:
         ("one_critical", critical_report["verdict"] == "FAIL" and "critical" in critical_report["gate_reasons"]),
         (
             "duplicate",
-            duplicate_report["verdict"] == "INVALID" and duplicate_report["workbench_vs_rg"]["time_savings_ratio"] is None,
+            duplicate_report["verdict"] == "INVALID_INPUT"
+            and duplicate_report["workbench_vs_rg"]["time_savings_ratio"] is None,
         ),
         (
             "skipped_question",
-            skipped_report["verdict"] == "INVALID" and skipped_report["workbench_vs_rg"]["time_savings_ratio"] is None,
+            skipped_report["verdict"] == "INVALID_INPUT" and skipped_report["workbench_vs_rg"]["time_savings_ratio"] is None,
         ),
         (
             "kept_failures_block_false_savings",
@@ -681,7 +682,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     else:
         sys.stdout.write(render_markdown(report))
-    return 0 if report["verdict"] == "PASS" else 2 if report["verdict"] == "INVALID" else 1
+    return 0 if report["verdict"] == "PASS" else 2 if report["verdict"] == "INVALID_INPUT" else 1
 
 
 if __name__ == "__main__":

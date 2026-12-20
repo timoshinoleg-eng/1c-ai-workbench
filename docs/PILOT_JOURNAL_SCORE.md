@@ -8,8 +8,9 @@ launch MCP, open a dump, or verify a real 1C run.
 The official total uses one declared list of 20 question IDs. The same number
 of rows is not enough: each mode must contain exactly that set. Wrong answers
 stay in the denominator and in the full time. A skip, a duplicate, an extra ID,
-or a different ID set is `INVALID`, not a scored `FAIL`. Missing, negative,
-non-numeric, and non-finite times are `INVALID` too, as is a zero `rg` total.
+or a different ID set is `INVALID_INPUT`, not a scored `FAIL`. Missing, negative,
+non-numeric, and non-finite times are `INVALID_INPUT` too, as is a zero `rg` total.
+A missing measurement stays missing: it is not replaced with zero.
 `FAIL` is only a complete journal that misses 18/20, has a critical error, or
 saves less than 30 percent before rounding. Exactly 18/20, zero critical
 errors, and exactly 30 percent is `PASS`.

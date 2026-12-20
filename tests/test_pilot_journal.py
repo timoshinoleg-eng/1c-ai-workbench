@@ -114,7 +114,9 @@ class TestPilotJournal(unittest.TestCase):
         self.assertEqual(report["verdict"], "PASS")
         self.assertEqual(report["modes"]["workbench"]["correct"], 18)
         self.assertEqual(report["modes"]["workbench"]["critical"], 0)
-        self.assertGreaterEqual(report["workbench_vs_rg"]["time_savings_ratio"], 0.30)
+        self.assertEqual(report["modes"]["rg"]["full_seconds"], 1000)
+        self.assertEqual(report["modes"]["workbench"]["full_seconds"], 630)
+        self.assertEqual(report["workbench_vs_rg"]["time_savings_ratio"], 0.37)
         self.assertTrue(report["counts_as_configurator_threshold"])
         self.assertFalse(report["counts_as_edt_threshold"])
         self.assertFalse(report["real_1c_run_verified"])
@@ -134,7 +136,7 @@ class TestPilotJournal(unittest.TestCase):
         payload = _copy(self.honest)
         payload["answers"].append(journal._row("q19", "workbench", correct=True, search=1, review=0, fix=0))
         report = journal.score_journal(payload)
-        self.assertEqual(report["verdict"], "INVALID")
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
         self.assertIsNone(report["modes"]["workbench"]["correct"])
         self.assertIsNone(report["workbench_vs_rg"]["time_savings_ratio"])
         self.assertIn("duplicate", report["gate_reasons"])
@@ -145,7 +147,7 @@ class TestPilotJournal(unittest.TestCase):
             answer for answer in payload["answers"] if not (answer["mode"] == "workbench" and answer["question_id"] == "q20")
         ]
         report = journal.score_journal(payload)
-        self.assertEqual(report["verdict"], "INVALID")
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
         self.assertIsNone(report["workbench_vs_rg"]["time_savings_ratio"])
         self.assertEqual(report["modes"]["workbench"]["missing_ids"], ["q20"])
         self.assertIn("missing_question", report["gate_reasons"])
@@ -170,12 +172,12 @@ class TestPilotJournal(unittest.TestCase):
         omitted_report = journal.score_journal(omitted)
         self.assertIsNone(omitted_report["workbench_vs_rg"]["time_savings_ratio"])
         self.assertIsNone(omitted_report["modes"]["workbench"]["full_seconds"])
-        self.assertEqual(omitted_report["verdict"], "INVALID")
+        self.assertEqual(omitted_report["verdict"], "INVALID_INPUT")
 
     def test_unmeasured_recovery_blocks_the_comparison(self) -> None:
         payload = journal._mutate_workbench(self.honest, "q19", fix_seconds=None)
         report = journal.score_journal(payload)
-        self.assertEqual(report["verdict"], "INVALID")
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
         self.assertFalse(report["comparison_complete"])
         self.assertIsNone(report["workbench_vs_rg"]["time_savings_ratio"])
         self.assertIn("recovery_unmeasured", report["gate_reasons"])
@@ -197,7 +199,7 @@ class TestPilotJournal(unittest.TestCase):
                     answer["question_id"] = "q21"
             self.assertEqual(sum(answer["mode"] == mode for answer in payload["answers"]), 20)
             report = journal.score_journal(payload)
-            self.assertEqual(report["verdict"], "INVALID", mode)
+            self.assertEqual(report["verdict"], "INVALID_INPUT", mode)
             self.assertFalse(report["data_valid"])
             self.assertIn("q01", report["modes"][mode]["missing_ids"])
             self.assertIn("q21", report["extra_ids"])
@@ -206,7 +208,7 @@ class TestPilotJournal(unittest.TestCase):
         extra = _copy(self.honest)
         extra["answers"].append(journal._row("q21", "workbench", correct=True, search=1, review=0, fix=0))
         extra_report = journal.score_journal(extra)
-        self.assertEqual(extra_report["verdict"], "INVALID")
+        self.assertEqual(extra_report["verdict"], "INVALID_INPUT")
         self.assertEqual(extra_report["modes"]["workbench"]["missing_ids"], [])
         self.assertIn("q21", extra_report["extra_ids"])
         self.assertIsNone(extra_report["workbench_vs_rg"]["time_savings_ratio"])
@@ -218,7 +220,7 @@ class TestPilotJournal(unittest.TestCase):
                 answer["question_id"] = "q01"
         self.assertEqual(sum(answer["mode"] == "workbench" for answer in payload["answers"]), 20)
         report = journal.score_journal(payload)
-        self.assertEqual(report["verdict"], "INVALID")
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
         self.assertIn("duplicate", report["gate_reasons"])
         self.assertIn("missing_question", report["gate_reasons"])
         self.assertIn("q20", report["modes"]["workbench"]["missing_ids"])
@@ -226,20 +228,20 @@ class TestPilotJournal(unittest.TestCase):
     def test_bad_times_are_invalid_not_a_scored_fail(self) -> None:
         negative = journal._mutate_workbench(self.honest, "q01", search_seconds=-1)
         negative_report = journal.score_journal(negative)
-        self.assertEqual(negative_report["verdict"], "INVALID")
+        self.assertEqual(negative_report["verdict"], "INVALID_INPUT")
         self.assertIn("negative_time", negative_report["gate_reasons"])
         self.assertNotIn("q01", negative_report["modes"]["workbench"]["missing_ids"])
         self.assertIsNone(negative_report["workbench_vs_rg"]["time_savings_ratio"])
 
         text_time = journal._mutate_workbench(self.honest, "q01", review_seconds="5")
-        self.assertEqual(journal.score_journal(text_time)["verdict"], "INVALID")
+        self.assertEqual(journal.score_journal(text_time)["verdict"], "INVALID_INPUT")
         self.assertIn("non_numeric_time", journal.score_journal(text_time)["gate_reasons"])
 
         boolean_time = journal._mutate_workbench(self.honest, "q01", fix_seconds=True)
         self.assertIn("non_numeric_time", journal.score_journal(boolean_time)["gate_reasons"])
 
         infinite = journal._mutate_workbench(self.honest, "q01", search_seconds=float("inf"))
-        self.assertEqual(journal.score_journal(infinite)["verdict"], "INVALID")
+        self.assertEqual(journal.score_journal(infinite)["verdict"], "INVALID_INPUT")
         self.assertIn("non_numeric_time", journal.score_journal(infinite)["gate_reasons"])
 
         missing = _copy(self.honest)
@@ -247,9 +249,16 @@ class TestPilotJournal(unittest.TestCase):
             if answer["mode"] == "workbench" and answer["question_id"] == "q02":
                 del answer["search_seconds"]
         missing_report = journal.score_journal(missing)
-        self.assertEqual(missing_report["verdict"], "INVALID")
+        self.assertEqual(missing_report["verdict"], "INVALID_INPUT")
         self.assertIn("missing_time", missing_report["gate_reasons"])
+        self.assertIsNone(missing_report["modes"]["workbench"]["full_seconds"])
         self.assertNotEqual(missing_report["verdict"], "FAIL")
+
+        nan_time = journal._mutate_workbench(self.honest, "q01", search_seconds=float("nan"))
+        nan_report = journal.score_journal(nan_time)
+        self.assertEqual(nan_report["verdict"], "INVALID_INPUT")
+        self.assertIn("non_numeric_time", nan_report["gate_reasons"])
+        self.assertIsNone(nan_report["modes"]["workbench"]["full_seconds"])
 
     def test_zero_baseline_total_is_invalid(self) -> None:
         payload = _copy(self.honest)
@@ -259,7 +268,7 @@ class TestPilotJournal(unittest.TestCase):
                 answer["review_seconds"] = 0
                 answer["fix_seconds"] = 0
         report = journal.score_journal(payload)
-        self.assertEqual(report["verdict"], "INVALID")
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
         self.assertFalse(report["data_valid"])
         self.assertIn("baseline_time", report["gate_reasons"])
         self.assertIsNone(report["workbench_vs_rg"]["time_savings_ratio"])
@@ -306,8 +315,8 @@ class TestPilotJournal(unittest.TestCase):
         self.assertEqual(round(ratio, 2), 0.30)
         rendered = journal.render_markdown(under_report)
         self.assertIn("30.0%", rendered)
-        self.assertIn("FAIL", rendered)
-        self.assertNotIn("**INVALID**", rendered)
+        self.assertIn("**FAIL**", rendered)
+        self.assertNotIn("INVALID_INPUT", rendered)
 
     def test_three_edt_cases_stay_outside_the_threshold(self) -> None:
         payload = _copy(self.honest)
@@ -330,7 +339,7 @@ class TestPilotJournal(unittest.TestCase):
 
         payload["edt_cases"][0]["search_seconds"] = -1
         invalid = journal.score_journal(payload)
-        self.assertEqual(invalid["verdict"], "INVALID")
+        self.assertEqual(invalid["verdict"], "INVALID_INPUT")
         self.assertNotEqual(invalid["verdict"], "PASS")
 
     def test_missing_trace_says_cause_unknown(self) -> None:
@@ -343,7 +352,7 @@ class TestPilotJournal(unittest.TestCase):
         payload = _copy(self.honest)
         payload["answers"][0]["source_format"] = "edt"
         report = journal.score_journal(payload)
-        self.assertEqual(report["verdict"], "INVALID")
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
         self.assertIn("mixed_source_format", report["gate_reasons"])
         self.assertFalse(report["counts_as_configurator_threshold"])
         self.assertFalse(report["counts_as_edt_threshold"])
