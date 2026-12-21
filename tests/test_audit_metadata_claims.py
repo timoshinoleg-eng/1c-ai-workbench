@@ -70,6 +70,7 @@ def test_user_facing_copy_does_not_promise_an_unused_object_search() -> None:
 
 
 def test_builtin_prompts_do_not_assign_unused_search_to_audit_metadata() -> None:
+    assert not (ROOT / "prompts" / "audit-metadata.md").exists()
     prompts = sorted((ROOT / "prompts").glob("*.md"))
     assert prompts, "prompts directory is the built-in prompt layer"
     for path in prompts:
@@ -78,3 +79,21 @@ def test_builtin_prompts_do_not_assign_unused_search_to_audit_metadata() -> None
         if "audit" in lowered and "неиспользуем" in lowered:
             raise AssertionError(f"{path} still assigns an unused-object search to audit metadata")
         assert OLD_UNUSED_CLAIM not in text
+        assert "/audit-metadata" not in text
+
+    analysis = (ROOT / "docs" / "cc-1c-skills-analysis.md").read_text(encoding="utf-8")
+    catalog = analysis[analysis.index("### 2.1 Существующие промпты") : analysis.index("### 2.2")]
+    table = "\n".join(line for line in catalog.splitlines() if line.startswith("|"))
+    assert "/audit-metadata" not in table
+    assert "audit_metadata" not in table
+    assert "Промпт `/audit-metadata` не реализован" in analysis
+    assert "MCP-инструмент `audit_metadata`" in analysis
+
+    showcase = (ROOT / "demo-showcase" / "index.html").read_text(encoding="utf-8")
+    gallery = showcase[showcase.index("Галерея сценариев") : showcase.index("Полный каталог")]
+    assert "audit-metadata" not in gallery
+    assert "/audit-metadata" not in gallery
+    assert "prompts/audit-metadata.md" not in showcase
+    assert "MCP-инструмент" in showcase
+    assert "<code>audit_metadata</code>" in showcase
+    assert "не реализован" in showcase
