@@ -24,6 +24,9 @@
 
 Ни одной находке не ставится ``status: confirmed``. Нет владельца, диапазона или
 цитаты — поля не достраиваются, остаётся заметка в ``limits.source_gaps``.
+``grep_code.result.truncated: true`` даёт одно предупреждение: выдача обрезана.
+На каждый относительный путь без одного однозначного модуля в профиле ставится
+одна пометка ручной сверки. Владелец не выбирается, разобранные цитаты остаются.
 """
 
 from __future__ import annotations
@@ -69,6 +72,16 @@ def build_draft(profile: dict[str, Any], grep_code: dict[str, Any], snapshot_id:
         raise PassportImportError("grep_code.result.files должен быть объектом путь → список строк.")
     findings: list[dict[str, Any]] = []
     gaps: list[dict[str, str]] = []
+    if grep_result.get("truncated") is True:
+        gaps.append(
+            {
+                "what": "grep_code",
+                "note": (
+                    "Предупреждение: grep_code вернул truncated: true. "
+                    "Показаны не все совпадения. Список находок неполный и не подтверждён."
+                ),
+            }
+        )
     for path in sorted(files, key=lambda item: str(item)):
         raw_lines = files[path]
         if not isinstance(path, str) or not isinstance(raw_lines, list):
@@ -86,6 +99,17 @@ def build_draft(profile: dict[str, Any], grep_code: dict[str, Any], snapshot_id:
                 {
                     "what": "путь grep_code",
                     "note": f"Путь {path!r} не относительный. Владелец и цитата по нему не достроены.",
+                }
+            )
+        elif owner is None:
+            gaps.append(
+                {
+                    "what": relative,
+                    "note": (
+                        "Ручная сверка: путь без однозначного владельца. "
+                        "Владелец не угадан и не записан. "
+                        "Разобранные цитаты остаются в черновике без подтверждения."
+                    ),
                 }
             )
         for raw in raw_lines:

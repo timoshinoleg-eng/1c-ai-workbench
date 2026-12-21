@@ -24,7 +24,12 @@ python scripts/30_import_passport_draft.py --profile get_object_profile.json --g
 и заворачивается в `{result, _meta}` в `tools/mod.rs`. Фрагмент BSL и номер
 строки даёт `grep_code`: `result.files` — путь и строки вида `N: текст`
 (`tools/code-index-mcp/crates/code-index-core/src/mcp/tools.rs`,
-`compact_text_matches`). Инструмента `posting_map` в сборке нет. Регистр из
+`compact_text_matches`). Если `result.truncated` равен `true`, в пробелы
+источников пишется одно предупреждение: список совпадений неполный.
+На каждый относительный путь, которому в профиле не соответствует ровно один
+модуль с `extension_name`, ставится одна пометка ручной сверки. Владелец при
+этом не выбирается, разобранные цитаты не выбрасываются, `status confirmed`
+не ставится. Инструмента `posting_map` в сборке нет. Регистр из
 `writes_to_registers` остаётся объявлением без цитаты. Если у строки нет
 владельца, диапазона или цитаты, импорт их не достраивает.
 

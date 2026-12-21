@@ -191,3 +191,67 @@ def test_cli_does_not_overwrite_inputs_or_existing_output(tmp_path: Path, capsys
     assert all(item["status"] == "draft" for item in written["findings"])
     assert profile.read_bytes() == PROFILE.read_bytes()
     assert grep_code.read_bytes() == GREP.read_bytes()
+
+
+def test_truncated_grep_and_ambiguous_owner_remain_unconfirmed_warnings() -> None:
+    profile = {
+        "result": {
+            "full_name": "Document.ПриходТовара",
+            "modules": [
+                {
+                    "code_path": "Documents/ПриходТовара/Ext/ObjectModule.bsl",
+                    "extension_name": "",
+                    "module_type": "ObjectModule",
+                },
+                {
+                    "code_path": "CommonModules/Чужой/Ext/Module.bsl",
+                    "extension_name": "",
+                    "module_type": "Module",
+                },
+                {
+                    "code_path": "CommonModules/Чужой/Ext/Module.bsl",
+                    "extension_name": "Расш",
+                    "module_type": "Module",
+                },
+            ],
+        }
+    }
+    grep_code = {
+        "result": {
+            "truncated": True,
+            "files": {
+                "CommonModules/Чужой/Ext/Module.bsl": [
+                    '3: Сообщить("вне профиля");',
+                    "4: Возврат;",
+                ],
+                "Documents/ПриходТовара/Ext/ObjectModule.bsl": [
+                    "14: Движения.ОстаткиТоваров.Записывать = Истина;",
+                ],
+            },
+        }
+    }
+    draft = importer.build_draft(profile, grep_code, "synthetic-truncated", "2026-12-21")
+    assert all(item["status"] == "draft" for item in draft["findings"])
+    assert all(item["status"] != "confirmed" for item in draft["findings"])
+    ambiguous = [item for item in draft["findings"] if item["path"] == "CommonModules/Чужой/Ext/Module.bsl"]
+    assert [item["quote"] for item in ambiguous] == ['Сообщить("вне профиля");', "Возврат;"]
+    assert all("owner" not in item and "extension_name" not in item for item in ambiguous)
+    owned = next(item for item in draft["findings"] if item["path"].startswith("Documents/"))
+    assert owned["owner"] == "base"
+    assert owned["quote"] == "Движения.ОстаткиТоваров.Записывать = Истина;"
+    marks = [item for item in draft["limits"]["source_gaps"] if item["note"].startswith("Ручная сверка:")]
+    assert len(marks) == 1
+    assert marks[0]["what"] == "CommonModules/Чужой/Ext/Module.bsl"
+    warnings = [item["note"] for item in draft["limits"]["source_gaps"] if "truncated: true" in item["note"]]
+    assert len(warnings) == 1
+    report = passport.render_passport(draft)
+    confirmed = section(report, "## Подтверждённые оператором находки", "## Не вошло в подтверждённые находки")
+    assert "truncated: true" in report
+    assert "Ручная сверка: путь без однозначного владельца" in report
+    assert report.count("Ручная сверка:") == 1
+    assert "Отдельных пробелов разбора нет" not in report
+    assert 'Сообщить("вне профиля");' not in confirmed
+    assert "Возврат;" not in confirmed
+    assert "Записывать = Истина;" not in confirmed
+    assert "Оператор не приложил подтверждённой прямой записи" in confirmed
+    assert "Оператор не приложил подтверждённого объявления регистра" in confirmed
