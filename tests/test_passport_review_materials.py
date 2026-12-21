@@ -128,7 +128,7 @@ def test_unavailable_index_produces_unconfirmed_report_and_keeps_raw_error(tmp_p
     error = {"jsonrpc": "2.0", "id": 3, "error": {"code": -32000, "message": "synthetic index unavailable"}}
     (responses / "get_object_profile.stdio.json").write_text(json.dumps(error, ensure_ascii=False), encoding="utf-8")
     output = tmp_path / "materials"
-    assert collector.main(saved_args(output, responses)) == 0
+    assert collector.main(saved_args(output, responses)) == 2
     findings = json.loads((output / "findings.json").read_text(encoding="utf-8"))
     assert findings["findings"] == [] and findings["provenance"] == "imported-unreviewed"
     notes = " ".join(item["note"] for item in findings["limits"]["source_gaps"])
@@ -143,7 +143,7 @@ def test_missing_live_binary_becomes_visible_unconfirmed_report(tmp_path: Path) 
     value_index = args.index(str(RESPONSES))
     args[value_index - 1] = "--binary"
     args[value_index] = str(tmp_path / "missing-bsl-indexer.exe")
-    assert collector.main(args) == 0
+    assert collector.main(args) == 2
     findings = json.loads((output / "findings.json").read_text(encoding="utf-8"))
     assert findings["findings"] == []
     assert all(item.get("status") != "confirmed" for item in findings["findings"])
@@ -153,6 +153,78 @@ def test_missing_live_binary_becomes_visible_unconfirmed_report(tmp_path: Path) 
     assert (output / "raw" / "live-stdio-error.json").is_file()
     run = json.loads((output / "run.json").read_text(encoding="utf-8"))
     assert run["mode"] == "live-stdio" and run["automatic_confirmations"] == 0
+
+
+def test_grep_plan_prioritizes_document_and_subscription_modules() -> None:
+    profile = {
+        "result": {
+            "full_name": OBJECT,
+            "modules": [
+                {"code_path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"},
+                {"code_path": "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"},
+            ],
+        }
+    }
+    subscriptions = {
+        "result": {
+            "subscriptions": [
+                {"name": "ПроведениеПоПодписке", "handler_module": "ПроведениеПоПодписке"}
+            ]
+        }
+    }
+    requests = collector.plan_grep_requests(profile, subscriptions, OBJECT, "ОстаткиПроб")
+    assert [item["arguments"]["path_glob"] for item in requests] == [
+        "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+        "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+        "CommonModules/ПроведениеПоПодписке/Ext/Module.bsl",
+    ]
+    assert all(item["arguments"]["limit"] == 100 for item in requests)
+    assert all("path_glob" in item["arguments"] for item in requests)
+
+
+def test_grep_plan_reads_live_json_rpc_envelopes() -> None:
+    def envelope(result: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "jsonrpc": "2.0",
+            "result": {
+                "content": [{"type": "text", "text": json.dumps({"result": result}, ensure_ascii=False)}],
+                "isError": False,
+            },
+        }
+
+    profile = envelope({
+        "full_name": OBJECT,
+        "modules": [{"code_path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"}],
+    })
+    subscriptions = envelope({
+        "subscriptions": [{"name": "ПроведениеПоПодписке", "handler_module": "ПроведениеПоПодписке"}]
+    })
+    requests = collector.plan_grep_requests(profile, subscriptions, OBJECT, "ОстаткиПроб")
+    assert [item["arguments"]["path_glob"] for item in requests] == [
+        "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+        "CommonModules/ПроведениеПоПодписке/Ext/Module.bsl",
+    ]
+
+
+def test_more_than_100_other_document_matches_are_incomplete_not_no_write_code() -> None:
+    profile = {
+        "result": {
+            "full_name": OBJECT,
+            "modules": [{"code_path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"}],
+            "data_links": {"writes_to_registers": ["AccumulationRegister.ОстаткиПроб"]},
+        }
+    }
+    other_files = {
+        f"Documents/ДругойДокумент{index}/Ext/ObjectModule.bsl": [
+            "3: Выполнить(ИмяМетода);"
+        ]
+        for index in range(101)
+    }
+    grep = {"result": {"files": other_files, "shown": 100, "limit": 100, "truncated": True}}
+    draft = collector.build_review_draft(profile, grep, None, OBJECT, "overflow", "2026-12-21")
+    review = collector.render_review(draft, {"results": []})
+    assert "выдача неполна" in review
+    assert "код записи в полученной выдаче не найден" not in review
 
 
 def test_output_cannot_be_created_inside_export(tmp_path: Path, capsys: Any) -> None:

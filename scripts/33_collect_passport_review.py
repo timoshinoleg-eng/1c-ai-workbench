@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROFILE_NAME = "get_object_profile.stdio.json"
 GREP_NAME = "grep_code.stdio.json"
 SUBSCRIPTIONS_NAME = "get_event_subscriptions.stdio.json"
+EXIT_INDEX_UNAVAILABLE = 2
 _DYNAMIC = re.compile(r"\b(?:Выполнить|Вычислить)\s*\(", re.IGNORECASE)
 _DIRECT_WRITE = re.compile(r"\bДвижения\.([^\W\d]\w*)\.(?:Добавить|ДобавитьПриход|ДобавитьРасход)\s*\(", re.IGNORECASE)
 
@@ -78,6 +79,54 @@ def _subscription_result(subscriptions: dict[str, Any] | None) -> dict[str, Any]
     if not isinstance(result.get("subscriptions"), list):
         raise ReviewCollectionError("get_event_subscriptions.result.subscriptions должен быть массивом.")
     return result
+
+
+def plan_grep_requests(
+    profile: dict[str, Any] | None,
+    subscriptions: dict[str, Any] | None,
+    document: str,
+    pattern: str,
+) -> list[dict[str, Any]]:
+    """Сначала ограничить поиск модулями документа и известного обработчика."""
+
+    paths: list[str] = []
+
+    def add(path: object) -> None:
+        if isinstance(path, str) and path.strip() and path not in paths:
+            paths.append(path)
+
+    def normalized(payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return importer.parse_saved_tool_envelope(payload)
+        except (importer.PassportImportError, json.JSONDecodeError, KeyError, TypeError):
+            return payload
+
+    if profile is not None:
+        try:
+            result = importer._tool_result(normalized(profile), "get_object_profile")
+        except importer.PassportImportError:
+            result = {}
+        for module in result.get("modules", []):
+            if isinstance(module, dict):
+                add(module.get("code_path"))
+    if subscriptions is not None:
+        try:
+            result = _subscription_result(normalized(subscriptions))
+        except (importer.PassportImportError, ReviewCollectionError):
+            result = None
+        if result:
+            for row in result["subscriptions"]:
+                if isinstance(row, dict) and isinstance(row.get("handler_module"), str):
+                    add(f"CommonModules/{row['handler_module']}/Ext/Module.bsl")
+    if not paths:
+        return [{"name": GREP_NAME, "arguments": {"repo": "onec", "regex": pattern, "limit": 100}}]
+    return [
+        {
+            "name": f"grep_code.target-{index:03d}.stdio.json",
+            "arguments": {"repo": "onec", "regex": pattern, "limit": 100, "path_glob": path},
+        }
+        for index, path in enumerate(paths, 1)
+    ]
 
 
 def _handler_paths(findings: list[dict[str, Any]], handler_module: str) -> list[dict[str, Any]]:
@@ -192,12 +241,20 @@ def render_review(draft: dict[str, Any], link_report: dict[str, Any]) -> str:
     writes = [item for item in findings if item.get("kind") == "direct_write_candidate"]
     subscriptions = [item for item in findings if item.get("kind") == "subscription_handler_candidate"]
     manual = [item for item in findings if item.get("kind") in {"manual_review_candidate", "dynamic_call_candidate"}]
+    gaps = draft["limits"]["source_gaps"]
+    search_incomplete = any("truncated: true" in gap.get("note", "") or "выдача неполна" in gap.get("note", "") for gap in gaps)
+    index_unavailable = any(gap.get("what") == "index" for gap in gaps)
     lines = [f"# Материалы для ручной сверки: `{_md(draft['object']['full_name'])}`", "", "Ни одна находка не подтверждена автоматически; status confirmed не устанавливался. Это не полный граф и не утверждение об отсутствии ненайденного кода.", "", "## Объявленные регистры", ""]
     if declarations:
         for declaration in declarations:
             register = declaration["register"]
             count = sum(item.get("register") == register for item in writes)
-            state = f"найдено кандидатов на код записи: {count}; они не подтверждены" if count else "код записи в полученной выдаче не найден; это не доказательство его отсутствия"
+            if search_incomplete:
+                state = f"выдача неполна; видимых кандидатов: {count}; код записи требует ручной сверки, отсутствие не утверждается"
+            elif count:
+                state = f"найдено кандидатов на код записи: {count}; они не подтверждены"
+            else:
+                state = "код записи в полученной выдаче не найден; это не доказательство его отсутствия"
             lines.append(f"- `{_md(register)}` — объявление состава движений; {state}.")
     else:
         lines.append("- Объявленные регистры в полученном профиле не показаны; индекс мог быть недоступен.")
@@ -206,6 +263,10 @@ def render_review(draft: dict[str, Any], link_report: dict[str, Any]) -> str:
         for item in writes:
             lines.append(_citation_line(item))
             lines.extend(["", "```bsl", *_md(item.get("quote", "")).split("\n"), "```", ""])
+    elif index_unavailable:
+        lines.extend(["Код записи не проверен: индекс недоступен. Это диагностический отчёт, а не пустой результат поиска.", ""])
+    elif search_incomplete:
+        lines.extend(["Выдача неполна; код записи не проверен полностью. Отсутствие кода не утверждается.", ""])
     else:
         lines.extend(["Код-кандидатов в полученной выдаче нет. Это не доказательство их отсутствия.", ""])
     lines.extend(["## Переход от подписки к обработчику", ""])
@@ -271,7 +332,26 @@ def _read_saved(path: Path, tool: str) -> dict[str, Any]:
         raise ReviewCollectionError(f"{tool}: индекс недоступен или ответ не читается: {_response_error(path)}; {exc}") from exc
 
 
-def _manifest(draft: dict[str, Any], export_root: Path) -> dict[str, Any]:
+def _read_grep_responses(directory: Path) -> dict[str, Any]:
+    paths = sorted(directory.glob("grep_code*.stdio.json"))
+    if not paths:
+        return _read_saved(directory / GREP_NAME, "grep_code")
+    envelopes = [_read_saved(path, "grep_code") for path in paths]
+    if len(envelopes) == 1:
+        return envelopes[0]
+    files: dict[str, list[str]] = {}
+    truncated = False
+    shown = 0
+    for envelope in envelopes:
+        result = importer._tool_result(envelope, "grep_code")
+        truncated = truncated or result.get("truncated") is True
+        shown += int(result.get("shown", 0))
+        for path, lines in result.get("files", {}).items():
+            files.setdefault(path, []).extend(lines)
+    return {"result": {"files": files, "shown": shown, "limit": 100, "truncated": truncated}}
+
+
+def _manifest(draft: dict[str, Any], export_root: Path) -> dict[str, str]:
     files: dict[str, str] = {}
     for item in draft["findings"]:
         relative = link_checker._relative_path(item.get("path"))
@@ -395,22 +475,32 @@ def run_live_stdio(binary: Path, export_root: Path, document: str, pattern: str)
                 except (KeyError, TypeError) as exc:
                     raise ReviewCollectionError(f"tools/list не возвращён: {listed}") from exc
                 log.append("tools/list: " + ", ".join(sorted(names)))
-                def call(name: str, arguments: dict[str, Any], request_id: int) -> None:
+                def call(name: str, arguments: dict[str, Any], request_id: int, response_name: str | None = None) -> None:
                     reply = rpc("tools/call", {"name": name, "arguments": arguments}, request_id)
                     assert reply is not None
-                    responses[f"{name}.stdio.json"] = reply
+                    responses[response_name or f"{name}.stdio.json"] = reply
                 if "get_object_profile" in names:
                     call("get_object_profile", {"repo": "onec", "full_name": document}, 3)
                 else:
                     warnings.append("get_object_profile отсутствует в tools/list; индекс недоступен для этого сценария.")
-                if "grep_code" in names:
-                    call("grep_code", {"repo": "onec", "regex": pattern, "limit": 100}, 4)
-                else:
-                    warnings.append("grep_code отсутствует в tools/list; код не запрошен.")
                 if "get_event_subscriptions" in names:
-                    call("get_event_subscriptions", {"repo": "onec", "source": document, "limit": 50}, 5)
+                    call("get_event_subscriptions", {"repo": "onec", "source": document, "limit": 50}, 4)
                 else:
                     warnings.append("get_event_subscriptions отсутствует в tools/list; подписки не проверены.")
+                if "grep_code" in names:
+                    grep_tool = next(item for item in tool_rows if item["name"] == "grep_code")
+                    supports_path = "path_glob" in grep_tool.get("inputSchema", {}).get("properties", {})
+                    requests = plan_grep_requests(
+                        responses.get(PROFILE_NAME), responses.get(SUBSCRIPTIONS_NAME), document, pattern
+                    )
+                    if not supports_path and any("path_glob" in item["arguments"] for item in requests):
+                        requests = [{"name": GREP_NAME, "arguments": {"repo": "onec", "regex": pattern, "limit": 100}}]
+                        warnings.append("grep_code не поддерживает path_glob; приоритет модулей недоступен, выдача неполна.")
+                    for index, request in enumerate(requests, 10):
+                        call("grep_code", request["arguments"], index, request["name"])
+                        log.append(f"{request['name']}: {request['arguments']}")
+                else:
+                    warnings.append("grep_code отсутствует в tools/list; код не запрошен.")
             except ReviewCollectionError:
                 raise
             except (OSError, subprocess.SubprocessError, UnicodeError, json.JSONDecodeError) as exc:
@@ -428,7 +518,7 @@ def run_live_stdio(binary: Path, export_root: Path, document: str, pattern: str)
     return {"responses": responses, "warnings": warnings, "binary_version": (version.stdout or version.stderr).strip(), "binary_sha256": _binary_sha256(binary), "log": log}
 
 
-def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="33_collect_passport_review.py", description="Одна команда: сохранённые или живые локальные MCP → исходные ответы, draft findings, проверка ссылок и Markdown. Без автоматических подтверждений.")
     parser.add_argument("--document", required=True, help="Document.<Имя>")
     parser.add_argument("--export-root", type=Path, required=True, help="Локальная выгрузка; не изменяется")
@@ -483,7 +573,7 @@ def main(argv: list[str] | None = None) -> int:
         if not any(item["what"] == "index" for item in gaps):
             try:
                 profile = _read_saved(responses / PROFILE_NAME, "get_object_profile")
-                grep_code = _read_saved(responses / GREP_NAME, "grep_code")
+                grep_code = _read_grep_responses(responses)
             except ReviewCollectionError as exc:
                 gaps.append(_gap("index", str(exc)))
         subscription_path = responses / SUBSCRIPTIONS_NAME
@@ -515,6 +605,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Материалы не собраны: {exc}", file=sys.stderr)
         return 1
     print(f"Неподтверждённые материалы сохранены: {args.output}")
+    if any(gap.get("what") == "index" for gap in gaps):
+        print(f"Индекс недоступен; диагностический отчёт сохранён, код {EXIT_INDEX_UNAVAILABLE}.", file=sys.stderr)
+        return EXIT_INDEX_UNAVAILABLE
     return 0
 
 
