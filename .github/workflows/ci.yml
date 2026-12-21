@@ -57,6 +57,12 @@ jobs:
       - name: Optional adapters remain fail-closed
         shell: pwsh
         run: python scripts/27_validate_optional_adapters.py
+      - name: Pilot journal scorer regression tests
+        shell: pwsh
+        run: python -m unittest discover -s tests -p test_pilot_journal.py
+      - name: Pilot journal collector regression tests
+        shell: pwsh
+        run: python -m unittest discover -s tests -p test_pilot_journal_collect.py
 
   rust-build:
     name: Rust build & test (bsl-indexer)
@@ -97,6 +103,11 @@ jobs:
         run: >-
           python scripts/25_validate_code_index_045.py
           --report tools/code-index-mcp/target/release/code-index-045-contract.json
+      - name: Configured MCP stdio cold-start contract
+        shell: pwsh
+        run: python scripts/28_verify_mcp_stdio.py
+      - name: Evidence evaluator regression tests
+        run: python -m unittest discover -s tests -p test_prism_evidence.py
       - name: Provider-free evidence and citation evaluation
         shell: pwsh
         run: >-
@@ -323,24 +334,26 @@ jobs:
         with:
           workspaces: tools/code-index-mcp
       - name: Build release (all features)
+        id: integration-build
         working-directory: tools/code-index-mcp
-        run: cargo build --release --workspace --all-features
+        shell: bash
+        run: cargo build --release --workspace --all-features 2>&1 | tee cargo-build-release.log
       - name: Unit tests
         working-directory: tools/code-index-mcp
-        run: cargo test --workspace --all-features --no-fail-fast -- --format=json --report-time > cargo-test-unit.json 2> cargo-test-unit.stderr
-        continue-on-error: true
+        shell: bash
+        run: cargo test --workspace --all-features --no-fail-fast 2>&1 | tee cargo-test-unit.log
       - name: Integration tests (heavy, --ignored)
+        if: ${{ !cancelled() && steps.integration-build.outcome == 'success' }}
         working-directory: tools/code-index-mcp
-        run: cargo test --workspace --all-features --no-fail-fast -- --ignored --format=json --report-time > cargo-test-integration.json 2> cargo-test-integration.stderr
-        continue-on-error: true
+        shell: bash
+        run: cargo test --workspace --all-features --no-fail-fast -- --ignored 2>&1 | tee cargo-test-integration.log
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cargo-test-report
           path: |
-            tools/code-index-mcp/cargo-test-unit.json
-            tools/code-index-mcp/cargo-test-unit.stderr
-            tools/code-index-mcp/cargo-test-integration.json
-            tools/code-index-mcp/cargo-test-integration.stderr
+            tools/code-index-mcp/cargo-build-release.log
+            tools/code-index-mcp/cargo-test-unit.log
+            tools/code-index-mcp/cargo-test-integration.log
           if-no-files-found: warn
