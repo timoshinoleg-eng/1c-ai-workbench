@@ -69,7 +69,7 @@ async def find_similar(path: str, limit: int = 10, source_path: str | None = Non
 
 @mcp.tool()
 async def audit_metadata(limit: int = 100, source_path: str | None = None) -> str:
-    """RU: Аудит метаданных: дубли, пустые синонимы, пустые объекты. EN: Audit metadata dump."""
+    """RU: Три повода для ручной проверки XML-метаданных, не доказанные дефекты и не поиск неиспользуемых объектов: совпадение имён без учёта регистра, пустой синоним, отсутствие дочерних элементов (роли и подсистемы в эту выборку не входят). Кто ссылается на объект — find_references; пустой результат не доказывает, что объект не используется. get_object_profile.found: false не значит, что объекта нет, особенно если в ответе есть формы или модули. EN: Three manual-review leads only. Not an unused-object search."""
     return await _safe("audit_metadata", audit_metadata_tool.run, limit=limit, source_path=source_path)
 
 

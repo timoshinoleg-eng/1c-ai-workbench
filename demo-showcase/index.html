@@ -380,9 +380,9 @@
       </div>
       <div class="card result">
         <div class="result-head"><span class="pill pill-mid">audit-metadata</span><b>Аудит метаданных</b></div>
-        <p><b>Что делает:</b> оценивает структуру метаданных — неиспользуемые объекты, дубли, нейминг.</p>
-        <p><b>Формат:</b> таблица с рекомендациями.</p>
-        <p><code>prompts/audit-metadata.md</code></p>
+        <p><b>Что делает:</b> показывает три повода для ручной проверки XML: совпадение имён, пустой синоним, отсутствие дочерних элементов. Это не доказанные дефекты и не поиск неиспользуемых объектов.</p>
+        <p><b>Кто ссылается:</b> <code>find_references</code>. Пустой результат не доказывает, что объект не используется. <code>get_object_profile.found: false</code> не значит, что объекта нет, особенно если в ответе есть формы или модули.</p>
+        <p><code>audit_metadata</code></p>
       </div>
       <div class="card result">
         <div class="result-head"><span class="pill pill-mid">onboard</span><b>Онбординг конфигурации</b></div>
