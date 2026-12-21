@@ -75,7 +75,7 @@ function Assert-Wheelhouse([string]$Path) {
       throw "Wheelhouse file listed in manifest is missing: $wheel"
     }
     $actual = (Get-FileHash -LiteralPath $wheel -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($actual -ne $Matches.ToLowerInvariant()) {
+    if ($actual -ne $Matches.hash.ToLowerInvariant()) {
       throw "Wheelhouse checksum mismatch for $($Matches.name)"
     }
   }
