@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -23,6 +24,13 @@ PUBLIC_EXPORT = FIXTURES / "export"
 PUBLIC_MANIFEST = FIXTURES / "citation-files.json"
 PUBLIC_MODULE_MAP = FIXTURES / "module-map.json"
 PUBLIC_EXAMPLE = FIXTURES / "prihod-tovara.link-check.json"
+SAVED_PROFILE = ROOT / "tests" / "fixtures" / "passport-mcp" / "get_object_profile.stdio.json"
+PROFILE_TO_MAP = ROOT / "scripts" / "32_profile_to_module_map.py"
+STDIO_EXPORT = (
+    ROOT
+    / "tools/cc-1c-skills/tests/skills/cases/cfe-patch-method/snapshots/document-manager"
+)
+STDIO_PATH = "ext/Documents/ПриходТоваров/Ext/ManagerModule.bsl"
 
 
 def _load(name: str, path: Path) -> Any:
@@ -306,3 +314,86 @@ def test_public_synthetic_example_is_reproducible() -> None:
     assert report == expected
     assert report["scope"]["whole_export_verified"] is False
     assert all("confirmed" not in item["text"]["status"] for item in report["results"])
+
+
+def test_saved_stdio_profile_to_map_to_public_link_check_cli(tmp_path: Path) -> None:
+    item = {
+        "id": "saved-stdio-001",
+        "status": "draft",
+        "kind": "unclassified",
+        "path": STDIO_PATH,
+        "line_start": 2,
+        "line_end": 3,
+        "quote": '&Перед("ОбработкаПолученияДанныхВыбора")\nПроцедура Тест_ОбработкаПолученияДанныхВыбора()',
+    }
+    findings = tmp_path / "findings.json"
+    payload = _payload(item)
+    payload["object"]["full_name"] = "Document.ПриходТоваров"
+    _write_json(findings, payload)
+    original = findings.read_bytes()
+    module_map = tmp_path / "module-map.json"
+    converted = subprocess.run(
+        [sys.executable, str(PROFILE_TO_MAP), str(SAVED_PROFILE), "--output", str(module_map)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert converted.returncode == 0, converted.stderr or converted.stdout
+    saved_map = json.loads(module_map.read_text(encoding="utf-8"))
+    candidates = [module for module in saved_map["modules"] if module.get("code_path") == STDIO_PATH]
+    assert {module["extension_name"] for module in candidates} == {"", "ext"}
+
+    report_path = tmp_path / "link-check.json"
+    command = [
+        sys.executable,
+        str(MODULE_PATH),
+        str(findings),
+        "--export-root",
+        str(STDIO_EXPORT),
+    ]
+    checked = subprocess.run(
+        [*command, "--module-map", str(module_map), "--output", str(report_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert checked.returncode == 0, checked.stderr or checked.stdout
+    row = _row(json.loads(report_path.read_text(encoding="utf-8")), item["id"])
+    assert row["text"]["status"] == "match"
+    assert row["files"]["status"] == "not_checked"
+    assert row["owner"]["status"] == "ambiguous"
+    assert findings.read_bytes() == original
+    assert payload["provenance"] == "imported-unreviewed"
+    assert payload["findings"][0]["status"] == "draft"
+    assert payload["findings"][0]["kind"] == "unclassified"
+
+    without_map_path = tmp_path / "without-map.link-check.json"
+    without_map = subprocess.run(
+        [*command, "--output", str(without_map_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert without_map.returncode == 0, without_map.stderr or without_map.stdout
+    unchecked = _row(json.loads(without_map_path.read_text(encoding="utf-8")), item["id"])
+    assert unchecked["text"]["status"] == "match"
+    assert unchecked["owner"]["status"] == "not_checked"
+    assert unchecked["owner"]["status"] != "match"
+    assert findings.read_bytes() == original
+
+
+def test_cli_requests_posix_owner_only_mode_for_new_report(tmp_path: Path, monkeypatch: Any) -> None:
+    findings, export, _ = _inputs(tmp_path)
+    output = tmp_path / "report.json"
+    requested_modes: list[int] = []
+    real_open = os.open
+
+    def observing_open(path: Any, flags: int, mode: int = 0o777, **kwargs: Any) -> int:
+        requested_modes.append(mode)
+        return real_open(path, flags, mode, **kwargs)
+
+    monkeypatch.setattr(checker.os, "open", observing_open)
+    assert checker.main([str(findings), "--export-root", str(export), "--output", str(output)]) == 0
+    assert requested_modes == [0o600]
+    if os.name == "posix":
+        assert stat.S_IMODE(output.stat().st_mode) == 0o600
