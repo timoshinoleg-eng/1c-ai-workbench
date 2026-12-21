@@ -374,7 +374,7 @@ def check_server(
             rows.append(Row(server, call_name, "FAIL", f"response missing {missing}: {text[:500]}"))
         else:
             compact = " ".join(text.split())
-            rows.append(Row(server, call_name, "PASS", compact[:500]))
+            rows.append(Row(server, call_name, "PASS", "matched=" + ",".join(expect) + " " + compact[:240]))
         return rows
     except Exception as exc:
         step = "initialize" if not rows else ("tools/list" if len(rows) == 1 else (call_name or "content"))
@@ -415,9 +415,16 @@ def refusal_message(text: str) -> str | None:
     if "fastmcp" not in lowered:
         return None
     if "no module named" in lowered or "not installed" in lowered:
+        preferred = []
         for line in text.splitlines():
-            if "fastmcp" in line.lower():
+            low = line.lower()
+            if "fastmcp" not in low:
+                continue
+            if "no module named" in low or "not installed" in low:
                 return line.strip()
+            preferred.append(line.strip())
+        if preferred:
+            return preferred[-1]
     return None
 
 
