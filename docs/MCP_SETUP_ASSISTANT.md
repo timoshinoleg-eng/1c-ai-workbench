@@ -26,15 +26,11 @@ C:\1c-ai-workbench\generated\reports\readiness-report.html
 - Проверка:
 
 ```powershell
-cd C:\1c-ai-workbench
+cd <каталог workbench>
 opencode mcp list
 ```
 
-Ожидаемо:
-
-```text
-1c-code-index connected
-```
+`connected` означает только, что процесс MCP запустился. Для чтения индекса первый список инструментов должен содержать `get_object_profile`, а клиент должен вернуть владельца и цитату из фикстуры. Если индекса нет или демон остановлен, в ответе должна быть причина и следующий шаг, а не один статус connected. Подробности: `docs\OPENCODE_SETUP_RU.md`.
 
 ### Внешний MCP-клиент
 
