@@ -1,0 +1,111 @@
+{
+  "schema": "1c-document-passport-link-check",
+  "schema_version": 1,
+  "snapshot_id": "synthetic-prihod-2026-12-20",
+  "provenance": "operator-reviewed-findings",
+  "scope": {
+    "text_coverage": "findings_with_citations_only",
+    "manifest_coverage": "listed_cited_files_only",
+    "whole_export_verified": false,
+    "semantic_confirmation": "unchanged_operator_only",
+    "configurator_line_numbers": "not_inferred_for_ambiguous_line_endings"
+  },
+  "results": [
+    {
+      "id": "syn-base-write",
+      "path": "Documents/ПриходТовара/Ext/ObjectModule.bsl",
+      "text": {
+        "status": "match",
+        "message": "Цитата совпала с указанными строками; смысл находки не проверялся."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "match",
+        "message": "Единственный владелец в карте совпал с полями находки."
+      }
+    },
+    {
+      "id": "syn-ext-write",
+      "path": "extensions/Расш_Склад/Documents/ПриходТовара/Ext/ObjectModule.bsl",
+      "text": {
+        "status": "match",
+        "message": "Цитата совпала с указанными строками; смысл находки не проверялся."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "match",
+        "message": "Единственный владелец в карте совпал с полями находки."
+      }
+    },
+    {
+      "id": "syn-register-declared",
+      "path": "Documents/ПриходТовара.xml",
+      "text": {
+        "status": "match",
+        "message": "Цитата совпала с указанными строками; смысл находки не проверялся."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "match",
+        "message": "Единственный владелец в карте совпал с полями находки."
+      }
+    },
+    {
+      "id": "syn-unconfirmed-branch",
+      "path": "Documents/ПриходТовара/Ext/ObjectModule.bsl",
+      "text": {
+        "status": "match",
+        "message": "Цитата совпала с указанными строками; смысл находки не проверялся."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "match",
+        "message": "Единственный владелец в карте совпал с полями находки."
+      }
+    },
+    {
+      "id": "syn-missing-path",
+      "path": null,
+      "text": {
+        "status": "invalid_reference",
+        "message": "Некорректная относительная ссылка, цитата или диапазон строк."
+      },
+      "files": {
+        "status": "invalid_reference",
+        "message": "Относительный путь некорректен или выходит за корень выгрузки."
+      },
+      "owner": {
+        "status": "invalid_reference",
+        "message": "Владелец не проверен: некорректный относительный путь."
+      }
+    },
+    {
+      "id": "syn-bad-range",
+      "path": "Documents/ПриходТовара/Ext/ObjectModule.bsl",
+      "text": {
+        "status": "invalid_reference",
+        "message": "Некорректная относительная ссылка, цитата или диапазон строк."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "match",
+        "message": "Единственный владелец в карте совпал с полями находки."
+      }
+    }
+  ]
+}
