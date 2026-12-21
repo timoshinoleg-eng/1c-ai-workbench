@@ -63,6 +63,7 @@ with tempfile.TemporaryDirectory(prefix="wb-cold-") as t, tempfile.TemporaryFile
                 if ready:
                     break
             except (OSError, ValueError, KeyError):
+                # Health and daemon.json are absent until the isolated daemon is ready.
                 pass
             time.sleep(0.1)
         if not ready:
@@ -98,7 +99,7 @@ with tempfile.TemporaryDirectory(prefix="wb-cold-") as t, tempfile.TemporaryFile
                 p.stdin.write(json.dumps(m) + "\n")
                 p.stdin.flush()
                 if i is None:
-                    return
+                    return None
                 deadline = time.monotonic() + 8
                 while True:
                     line = q.get(timeout=max(0, deadline - time.monotonic()))
@@ -146,6 +147,7 @@ with tempfile.TemporaryDirectory(prefix="wb-cold-") as t, tempfile.TemporaryFile
                 opener.open(urllib.request.Request(url, data=b"", method="POST"), timeout=2).close()
                 daemon.wait(8)
             except (OSError, subprocess.TimeoutExpired):
+                # Stop is best-effort; the owned daemon is still closed below.
                 pass
         close(daemon)
     assert daemon.poll() is not None

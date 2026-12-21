@@ -82,7 +82,7 @@ def build_draft(profile: dict[str, Any], grep_code: dict[str, Any], snapshot_id:
                 ),
             }
         )
-    for path in sorted(files, key=lambda item: str(item)):
+    for path in sorted(files, key=str):
         raw_lines = files[path]
         if not isinstance(path, str) or not isinstance(raw_lines, list):
             gaps.append(
@@ -384,7 +384,7 @@ def _create_new_file(destination: Path, data: bytes) -> None:
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
     if hasattr(os, "O_BINARY"):
         flags |= os.O_BINARY
-    descriptor = os.open(os.fspath(destination), flags, 0o644)
+    descriptor = os.open(os.fspath(destination), flags, 0o600)
     try:
         view = memoryview(data)
         while view:
