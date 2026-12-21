@@ -5,15 +5,15 @@
       "type": "local",
       "enabled": true,
       "command": [
-        "${WORKBENCH_ROOT}\\tools\\code-index-mcp\\target\\release\\bsl-indexer.exe",
+        "tools\\code-index-mcp\\target\\release\\bsl-indexer.exe",
         "serve",
         "--path",
-        "onec=${WORKBENCH_ROOT}\\generated\\index\\source-mirror",
+        "onec=generated\\index\\source-mirror",
         "--transport",
         "stdio"
       ],
       "environment": {
-        "CODE_INDEX_HOME": "${WORKBENCH_ROOT}\\generated\\code-index-home"
+        "CODE_INDEX_HOME": "generated\\code-index-home"
       }
     },
     // EXPERIMENTAL — not in default catalog; requires opt-in + .NET 8 SDK
