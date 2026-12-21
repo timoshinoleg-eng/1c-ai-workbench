@@ -1,21 +1,24 @@
-# Один клиент к готовому лаунчеру
+# Прямой stdio и штатный запуск — это разные проверки
 
-Второго лаунчера нет. Штатное окно одно: `.\START_HERE.ps1`. Индекс и проверка живут в нём. Обезличенный прототип HP сюда не входит.
+Второго лаунчера нет. Ниже описан только прямой stdio к уже собранному `bsl-indexer`. Это не проверка окна `START_HERE.ps1` и не проверка шаблона Cursor.
 
-Подключите один клиент и не вызывайте облачную модель. Для Cursor скопируйте [configs/cursor-mcp.json](../configs/cursor-mcp.json) и замените `C:\1c-ai-workbench` на корень установки. `CODE_INDEX_HOME` в `env` клиента — тот же абсолютный путь, что у демона (`generated\code-index-home`). Иначе клиент получит отказ «Демон не найден», даже если демон жив в другом каталоге.
+## Прямой stdio
 
-Проверка без модели — готовый скрипт, не новый процесс-лаунчер:
+Синтетическая копия `tests/fixtures/code-index-045` и свой `CODE_INDEX_HOME`. Скрипт не является лаунчером:
 
 ```text
 python scripts/28_verify_mcp_stdio.py --binary tools\code-index-mcp\target\release\bsl-indexer.exe
 ```
 
-Он поднимает свою копию `tests/fixtures/code-index-045` и свой `CODE_INDEX_HOME`, ждёт `get_object_profile` в первом `tools/list`, сверяет первую строку `read_file` и останавливает только свой демон.
+Тот же бинарник, дополнительные проверки (чужой демон остаётся жив, сбой второго демона гасит первый, чужой pid не получает `/stop`, без демона — отказ `daemon_offline`, stdout serve — только JSON-RPC):
 
-Дополнительный контракт того же бинарника (чужой демон остаётся жив, без индекса — понятный отказ, `stdout` serve — только JSON-RPC, время до `initialize`, первого списка и `read_file`):
-
-```text
-BSL_INDEXER=tools\code-index-mcp\target\release\bsl-indexer.exe python -m pytest tests/test_stdio_client_contract.py -s
+```powershell
+$env:BSL_INDEXER = 'tools\code-index-mcp\target\release\bsl-indexer.exe'
+python -m pytest tests/test_stdio_client_contract.py -s
 ```
 
-Это синтетика репозитория, не прогон живой 1С. Само окно Windows, HP и GUI-клиент в среде без них — `NOT_RUN`.
+Строки `TIMING_*_MS` в логе — длительность отдельного RPC (`initialize`, первый `tools/list`, `read_file`) после того, как демон уже в состоянии ready. Это не время холодного старта.
+
+## Штатный запуск — не проверен
+
+`START_HERE.ps1` и текущий `configs/cursor-mcp.json` в этом прогоне не запускались. Их нельзя считать проверенным путём клиента. Окно Windows, HP и GUI-клиент без этой среды — `NOT_RUN`. Облачная модель не вызывается. Это не прогон живой 1С.

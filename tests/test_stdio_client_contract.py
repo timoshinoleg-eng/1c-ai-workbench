@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MIT
 
-"""Контракт штатного stdio поверх готового bsl-indexer. Не второй лаунчер и не живая 1С."""
+"""Прямой stdio к готовому bsl-indexer. Не штатный лаунчер Windows и не живая 1С."""
 
 from __future__ import annotations
 
@@ -11,16 +11,32 @@ import os
 import queue
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "code-index-045"
+
+
+class DaemonStopError(RuntimeError):
+    """`/stop` не отправлен: health или daemon.json не этого процесса."""
+
+
+class _Slot:
+    def __init__(self) -> None:
+        self.proc: subprocess.Popen | None = None
+        self.runtime: dict | None = None
+
+    def adopt(self, proc: subprocess.Popen, runtime: dict) -> None:
+        self.proc = proc
+        self.runtime = runtime
 
 
 def _indexer() -> Path:
@@ -39,7 +55,9 @@ def _indexer() -> Path:
     pytest.skip("bsl-indexer is not built; direct stdio is NOT_RUN")
 
 
-def _close(proc: subprocess.Popen) -> None:
+def _close(proc: subprocess.Popen | None) -> None:
+    if proc is None:
+        return
     if proc.stdin not in (None, subprocess.DEVNULL) and not proc.stdin.closed:
         proc.stdin.close()
     if proc.poll() is None:
@@ -53,15 +71,61 @@ def _close(proc: subprocess.Popen) -> None:
         proc.stdout.close()
 
 
-def _stop(opener, port: int, proc: subprocess.Popen) -> None:
+def _health(opener, runtime: dict) -> dict:
+    with opener.open(f"http://127.0.0.1:{runtime['http_port']}/health", timeout=2) as response:
+        return json.load(response)
+
+
+def _belongs_to(runtime: dict, proc: subprocess.Popen, health: dict) -> bool:
+    return runtime.get("pid") == proc.pid and runtime.get("http_host") == "127.0.0.1" and health.get("pid") == proc.pid
+
+
+def _stop_owned(opener, runtime: dict, proc: subprocess.Popen) -> None:
+    """POST /stop только если и daemon.json, и /health называют этот процесс."""
+    if proc.poll() is not None:
+        return
+    health = _health(opener, runtime)
+    if not _belongs_to(runtime, proc, health):
+        raise DaemonStopError("health pid is not the test process; /stop was not sent")
+    opener.open(
+        urllib.request.Request(
+            f"http://127.0.0.1:{runtime['http_port']}/stop",
+            data=b"",
+            method="POST",
+        ),
+        timeout=2,
+    ).close()
+    proc.wait(8)
+
+
+def _release(opener, slot: _Slot) -> None:
+    proc = slot.proc
+    if proc is None:
+        return
     try:
-        opener.open(
-            urllib.request.Request(f"http://127.0.0.1:{port}/stop", data=b"", method="POST"),
-            timeout=2,
-        ).close()
-        proc.wait(8)
-    except (OSError, subprocess.TimeoutExpired):
+        if slot.runtime is not None and proc.poll() is None:
+            _stop_owned(opener, slot.runtime, proc)
+    except DaemonStopError:
+        pass
+    finally:
         _close(proc)
+        slot.proc = None
+
+
+@contextmanager
+def _guard(opener):
+    first, second = _Slot(), _Slot()
+    try:
+        yield first, second
+    finally:
+        errors: list[BaseException] = []
+        for slot in (second, first):
+            try:
+                _release(opener, slot)
+            except BaseException as exc:
+                errors.append(exc)
+        if errors:
+            raise errors[0]
 
 
 def _daemon(exe: Path, home: Path, root: Path, err) -> tuple[subprocess.Popen, dict]:
@@ -75,16 +139,27 @@ def _daemon(exe: Path, home: Path, root: Path, err) -> tuple[subprocess.Popen, d
     proc = subprocess.Popen([str(exe), "daemon", "run"], stdin=subprocess.DEVNULL, stdout=err, stderr=err, env=env)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.monotonic() + 60
-    while time.monotonic() < deadline and proc.poll() is None:
-        try:
-            runtime = json.loads((home / "daemon.json").read_text(encoding="utf-8"))
-            with opener.open(f"http://127.0.0.1:{runtime['http_port']}/health", timeout=0.5) as response:
-                paths = json.load(response)["paths"]
-            if len(paths) == 1 and os.path.samefile(paths[0]["path"], root) and paths[0]["status"] == "ready":
-                return proc, runtime
-        except (OSError, ValueError, KeyError):
-            pass
-        time.sleep(0.05)
+    try:
+        while time.monotonic() < deadline and proc.poll() is None:
+            try:
+                runtime = json.loads((home / "daemon.json").read_text(encoding="utf-8"))
+                health = _health(opener, runtime)
+                paths = health["paths"]
+                ready = len(paths) == 1 and os.path.samefile(paths[0]["path"], root) and paths[0]["status"] == "ready"
+                if ready and _belongs_to(runtime, proc, health):
+                    return proc, runtime
+                if runtime.get("pid") not in (None, proc.pid) or (
+                    health.get("pid") not in (None, proc.pid) and health.get("pid") != proc.pid
+                ):
+                    raise DaemonStopError("daemon answered with a pid this test did not start")
+            except DaemonStopError:
+                raise
+            except (OSError, ValueError, KeyError):
+                pass
+            time.sleep(0.05)
+    except Exception:
+        _close(proc)
+        raise
     _close(proc)
     raise AssertionError("isolated daemon did not become ready")
 
@@ -143,15 +218,17 @@ def test_stdio_session_is_isolated_and_timed() -> None:
         tempfile.TemporaryDirectory(prefix="wb-own-") as own_tmp,
         tempfile.TemporaryDirectory(prefix="wb-other-") as other_tmp,
         tempfile.TemporaryFile() as err,
+        _guard(opener) as (other, own),
     ):
         own_home, other_home = Path(own_tmp), Path(other_tmp)
         own_root, other_root = own_home / "mirror", other_home / "mirror"
         shutil.copytree(FIXTURE, own_root)
         shutil.copytree(FIXTURE, other_root)
-        other, other_rt = _daemon(exe, other_home, other_root, err)
-        own, own_rt = _daemon(exe, own_home, own_root, err)
-        server, inbox = _serve(exe, own_home, err)
+        other.adopt(*_daemon(exe, other_home, other_root, err))
+        own.adopt(*_daemon(exe, own_home, own_root, err))
+        server = None
         try:
+            server, inbox = _serve(exe, own_home, err)
             init, init_ms = _rpc(
                 server,
                 inbox,
@@ -189,17 +266,63 @@ def test_stdio_session_is_isolated_and_timed() -> None:
             assert not result.get("isError")
             body = result.get("structuredContent") or json.loads(result["content"][0]["text"])
             assert expected in body.get("result", body).get("content", "")
+            print("RPC_AFTER_READY_NOT_COLD_START", flush=True)
             print(f"TIMING_INITIALIZE_MS {init_ms:.1f}", flush=True)
             print(f"TIMING_FIRST_LIST_MS {list_ms:.1f}", flush=True)
             print(f"TIMING_READ_FILE_MS {read_ms:.1f}", flush=True)
+            assert own.runtime is not None and own.proc is not None
+            _stop_owned(opener, own.runtime, own.proc)
+            assert own.proc.poll() is not None
+            assert other.proc is not None and other.runtime is not None
+            assert _health(opener, other.runtime)["pid"] == other.proc.pid
         finally:
             _close(server)
-            _stop(opener, own_rt["http_port"], own)
-        assert own.poll() is not None
-        with opener.open(f"http://127.0.0.1:{other_rt['http_port']}/health", timeout=2) as response:
-            assert response.status == 200
-        assert other.poll() is None
-        _stop(opener, other_rt["http_port"], other)
+
+
+def test_second_daemon_failure_stops_the_first() -> None:
+    exe = _indexer()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    port = None
+    with (
+        tempfile.TemporaryDirectory(prefix="wb-first-") as first_tmp,
+        tempfile.TemporaryFile() as err,
+        pytest.raises(RuntimeError, match="second daemon failed"),
+    ):
+        home = Path(first_tmp)
+        root = home / "mirror"
+        shutil.copytree(FIXTURE, root)
+        with _guard(opener) as (first, _second):
+            first.adopt(*_daemon(exe, home, root, err))
+            assert first.runtime is not None
+            port = first.runtime["http_port"]
+            raise RuntimeError("second daemon failed")
+    assert port is not None
+    with pytest.raises(OSError):
+        opener.open(f"http://127.0.0.1:{port}/health", timeout=2)
+
+
+def test_stop_is_not_sent_for_a_foreign_pid() -> None:
+    exe = _indexer()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    stranger = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        with (
+            tempfile.TemporaryDirectory(prefix="wb-foreign-") as tmp,
+            tempfile.TemporaryFile() as err,
+            _guard(opener) as (slot, _unused),
+        ):
+            home = Path(tmp)
+            root = home / "mirror"
+            shutil.copytree(FIXTURE, root)
+            slot.adopt(*_daemon(exe, home, root, err))
+            assert slot.runtime is not None and slot.proc is not None
+            with pytest.raises(DaemonStopError):
+                _stop_owned(opener, slot.runtime, stranger)
+            assert stranger.poll() is None
+            assert _health(opener, slot.runtime)["pid"] == slot.proc.pid
+            assert slot.proc.poll() is None
+    finally:
+        _close(stranger)
 
 
 def test_missing_index_refuses_on_jsonrpc_stdout() -> None:
