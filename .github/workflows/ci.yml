@@ -63,6 +63,9 @@ jobs:
       - name: Pilot journal collector regression tests
         shell: pwsh
         run: python -m unittest discover -s tests -p test_pilot_journal_collect.py
+      - name: Provider contract mock (no external network)
+        shell: pwsh
+        run: python scripts/31_run_provider_contract.py
 
   rust-build:
     name: Rust build & test (bsl-indexer)

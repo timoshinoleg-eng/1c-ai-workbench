@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Loopback contract probe for the GigaChat function and token contract. It uses a synthetic fixture, keeps cloud mode off in the sample config, and does not call the provider.
 - Public open-core release.
 - Local command renders a Markdown document passport from operator-reviewed findings, without MCP, network, or a live infobase. `--output` refuses the input path and any existing file.
 - A second local command imports `get_object_profile` and `grep_code` JSON into an unconfirmed findings draft. It never sets operator confirmation.
