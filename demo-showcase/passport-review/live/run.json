@@ -1,0 +1,15 @@
+{
+  "schema": "1c-document-passport-review-run",
+  "schema_version": 1,
+  "mode": "live-stdio",
+  "document": "Document.ПеремещениеПроб",
+  "snapshot_id": "synthetic-live-review",
+  "snapshot_date": "2026-12-21",
+  "automatic_confirmations": 0,
+  "whole_export_verified": false,
+  "full_call_graph": false,
+  "binary_version": "code-index 1.21.2",
+  "binary_sha256": "f72a223e57678da10747b6d6eaeb66974ba1f27aeeeb796574f179b6aa82f4f4",
+  "binary_origin": "Regsorm-v1.21.2-release",
+  "pattern": "ОстаткиПроб|ЦеныПроб|Выполнить"
+}

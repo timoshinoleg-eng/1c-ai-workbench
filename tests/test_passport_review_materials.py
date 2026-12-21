@@ -45,6 +45,7 @@ def test_saved_responses_one_command_builds_unconfirmed_review_materials(tmp_pat
     assert findings["object"]["full_name"] == OBJECT
     assert findings["findings"]
     assert {item["status"] for item in findings["findings"]} == {"draft"}
+    assert all(item["status"] != "confirmed" for item in findings["findings"])
     writes = [item for item in findings["findings"] if item["kind"] == "direct_write_candidate"]
     base = next(item for item in writes if item.get("owner") == "base")
     extension = next(item for item in writes if item.get("owner") == "extension")
@@ -67,17 +68,13 @@ def test_saved_responses_one_command_builds_unconfirmed_review_materials(tmp_pat
     assert transition["quote"] == common["quote"]
     assert len(findings["limits"]["dynamic_calls"]) == 2
     notes = " ".join(item["note"] for item in findings["limits"]["source_gaps"])
-    assert "не полный граф" in notes
-    assert "без однозначного владельца" in notes
+    assert "не полный граф" in notes and "без однозначного владельца" in notes
     review = (output / "review.md").read_text(encoding="utf-8")
-    assert "## Объявленные регистры" in review
-    assert "## Кандидаты на код записи" in review
-    assert "## Переход от подписки к обработчику" in review
-    assert "## Кандидаты на ручную сверку" in review
-    assert "код записи в полученной выдаче не найден" in review
-    assert "Выполнить" in review
-    assert "не полный граф" in review
-    assert "вся выгрузка этим не проверяется" in review
+    assert "## Объявленные регистры" in review and "## Кандидаты на код записи" in review
+    assert "## Переход от подписки к обработчику" in review and "## Кандидаты на ручную сверку" in review
+    assert "код записи в полученной выдаче не найден" in review and "Выполнить" in review
+    assert "не полный граф" in review and "вся выгрузка этим не проверяется" in review
+    assert "status confirmed" not in "\n".join(line for line in review.splitlines() if not line.startswith("Ни одна находка"))
     assert (output / "passport.md").is_file()
     link_check = json.loads((output / "link-check.json").read_text(encoding="utf-8"))
     assert link_check["scope"]["whole_export_verified"] is False
@@ -106,12 +103,9 @@ def test_truncated_output_and_ambiguous_owner_remain_visible() -> None:
     grep = {"result": {"files": {"CommonModules/Общий/Ext/Module.bsl": ["8: Д = Движения.ОстаткиПроб.Добавить();"]}, "truncated": True}}
     draft = collector.build_review_draft(profile, grep, None, OBJECT, "ambiguous", "2026-12-21")
     write = next(item for item in draft["findings"] if item["kind"] == "direct_write_candidate")
-    assert write["status"] == "draft"
-    assert "owner" not in write
-    assert "extension_name" not in write
+    assert write["status"] == "draft" and "owner" not in write and "extension_name" not in write
     notes = " ".join(item["note"] for item in draft["limits"]["source_gaps"])
-    assert "truncated: true" in notes
-    assert "путь без однозначного владельца" in notes
+    assert "truncated: true" in notes and "путь без однозначного владельца" in notes
 
 
 def test_missing_subscription_tool_is_a_limit_not_an_empty_graph(tmp_path: Path) -> None:
@@ -124,8 +118,7 @@ def test_missing_subscription_tool_is_a_limit_not_an_empty_graph(tmp_path: Path)
     findings = json.loads((output / "findings.json").read_text(encoding="utf-8"))
     assert not any(item["kind"] == "subscription_handler_candidate" for item in findings["findings"])
     notes = " ".join(item["note"] for item in findings["limits"]["source_gaps"])
-    assert "get_event_subscriptions" in notes
-    assert "недоступ" in notes
+    assert "get_event_subscriptions" in notes and "недоступ" in notes
     assert "недоступ" in (output / "review.md").read_text(encoding="utf-8")
 
 
@@ -137,14 +130,29 @@ def test_unavailable_index_produces_unconfirmed_report_and_keeps_raw_error(tmp_p
     output = tmp_path / "materials"
     assert collector.main(saved_args(output, responses)) == 0
     findings = json.loads((output / "findings.json").read_text(encoding="utf-8"))
-    assert findings["findings"] == []
-    assert findings["provenance"] == "imported-unreviewed"
+    assert findings["findings"] == [] and findings["provenance"] == "imported-unreviewed"
     notes = " ".join(item["note"] for item in findings["limits"]["source_gaps"])
-    assert "индекс недоступен" in notes
-    assert "synthetic index unavailable" in notes
+    assert "индекс недоступен" in notes and "synthetic index unavailable" in notes
     assert "индекс недоступен" in (output / "review.md").read_text(encoding="utf-8")
-    assert (output / "raw" / "get_object_profile.stdio.json").is_file()
-    assert (output / "passport.md").is_file()
+    assert (output / "raw" / "get_object_profile.stdio.json").is_file() and (output / "passport.md").is_file()
+
+
+def test_missing_live_binary_becomes_visible_unconfirmed_report(tmp_path: Path) -> None:
+    output = tmp_path / "live-materials"
+    args = saved_args(output)
+    value_index = args.index(str(RESPONSES))
+    args[value_index - 1] = "--binary"
+    args[value_index] = str(tmp_path / "missing-bsl-indexer.exe")
+    assert collector.main(args) == 0
+    findings = json.loads((output / "findings.json").read_text(encoding="utf-8"))
+    assert findings["findings"] == []
+    assert all(item.get("status") != "confirmed" for item in findings["findings"])
+    notes = " ".join(item["note"] for item in findings["limits"]["source_gaps"])
+    assert "индекс недоступен" in notes and "missing-bsl-indexer.exe" in notes
+    assert "индекс недоступен" in (output / "review.md").read_text(encoding="utf-8")
+    assert (output / "raw" / "live-stdio-error.json").is_file()
+    run = json.loads((output / "run.json").read_text(encoding="utf-8"))
+    assert run["mode"] == "live-stdio" and run["automatic_confirmations"] == 0
 
 
 def test_output_cannot_be_created_inside_export(tmp_path: Path, capsys: Any) -> None:

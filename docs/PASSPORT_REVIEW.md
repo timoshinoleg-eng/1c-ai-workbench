@@ -33,24 +33,38 @@ python scripts/33_collect_passport_review.py \
   существующей проверки ссылок;
 - `run.json` — режим и явные ограничения запуска.
 
-`review.md` разделяет:
-
-1. объявленный состав движений (`register_declaration`);
-2. кандидатов на код записи (`direct_write_candidate`), включая раздельно базу и
-   расширение с одинаковыми именами методов;
-3. прочих кандидатов и динамические вызовы для ручной сверки.
-
-Если доступен ответ `get_event_subscriptions`, добавляется один отдельный
-`subscription_handler_candidate`: документ и событие → модуль и процедура.
-Цитата подбирается только как кандидат по модулю; её принадлежность процедуре
-проверяет человек. Полный граф не строится. Недоступный инструмент, обрезанная
-выдача и неоднозначный владелец записываются в ограничения, а не исчезают.
-
-SHA-256 в `citation-files.json` относится только к существующим цитируемым
-файлам. Это не проверка всей выгрузки. Проверка текста, хеша и владельца не
-подтверждает смысл находки и не меняет её статус.
+`review.md` разделяет объявления, код-кандидаты и ручную сверку. Если доступен
+`get_event_subscriptions`, добавляется один отдельный переход к обработчику.
+Недоступный инструмент, обрезанная выдача и неоднозначный владелец видны в ограничениях.
+SHA-256 относится только к цитируемым файлам, а не ко всей выгрузке.
 
 Опубликованный автономный пример: `demo-showcase/passport-review/saved/review.md`.
+
+## Живой локальный stdio
+
+Вместо `--saved-responses` передайте `--binary` с существующим `bsl-indexer`.
+Команда копирует выгрузку во временный каталог, запускает изолированные daemon и
+stdio, сохраняет `initialize`, `tools/list` и до трёх `tools/call`, затем останавливает
+оба процесса. Индексатор и его исходники не меняются.
+
+Публичный Windows-пример снят с официальным `bsl-indexer` 1.21.2 из
+`Regsorm/code-index-mcp`. SHA-256 ZIP:
+`09bd4efacac3c75fc1845dc4c727655a38f6565be0cbb0ae21eb0b5bbff18d8b`.
+
+```bash
+python scripts/33_collect_passport_review.py \
+  --document Document.ПеремещениеПроб \
+  --export-root tests/fixtures/passport-demo-dump \
+  --binary /path/to/bsl-indexer.exe \
+  --binary-origin Regsorm-v1.21.2-release \
+  --pattern "ОстаткиПроб|ЦеныПроб|Выполнить" \
+  --snapshot-id synthetic-live-review \
+  --snapshot-date 2026-12-21 \
+  --output /tmp/passport-review-live
+```
+
+Опубликованный живой пример: `demo-showcase/passport-review/live/review.md`.
+Объёмный `tools-list.stdio.json` не включён в репозиторий; команда сохраняет его локально.
 
 ```bash
 python -m pytest tests/test_passport_review_materials.py -q

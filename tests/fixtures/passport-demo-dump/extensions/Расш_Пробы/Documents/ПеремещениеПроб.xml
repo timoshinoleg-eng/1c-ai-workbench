@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <MetaDataObject>
   <Document uuid="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2">
-    <Properties><Name>ПеремещениеПроб</Name><Synonym>Перемещение проб</Synonym><ObjectBelonging>Adopted</ObjectBelonging></Properties><ChildObjects/>
+    <Properties>
+      <Name>ПеремещениеПроб</Name>
+      <Synonym>Перемещение проб</Synonym>
+      <ObjectBelonging>Adopted</ObjectBelonging>
+    </Properties>
+    <ChildObjects/>
   </Document>
 </MetaDataObject>

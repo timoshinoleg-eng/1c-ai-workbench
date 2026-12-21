@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <MetaDataObject>
   <InformationRegister uuid="dddddddd-dddd-dddd-dddd-ddddddddddd1">
-    <Properties><Name>ЦеныПроб</Name><Synonym>Цены проб</Synonym></Properties><ChildObjects/>
+    <Properties>
+      <Name>ЦеныПроб</Name>
+      <Synonym>Цены проб</Synonym>
+    </Properties>
+    <ChildObjects/>
   </InformationRegister>
 </MetaDataObject>
