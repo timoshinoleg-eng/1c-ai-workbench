@@ -27,8 +27,8 @@ if ((Split-Path -Leaf $OutputDir) -notlike "offline-wheelhouse*") {
 $pythonInfo = & $PythonExe -c "import json, platform, struct, sys; print(json.dumps({'version': platform.python_version(), 'major_minor': f'{sys.version_info.major}.{sys.version_info.minor}', 'bits': struct.calcsize('P') * 8, 'platform': sys.platform}))"
 if ($LASTEXITCODE -ne 0) { throw "Unable to inspect build Python: $PythonExe" }
 $metadata = $pythonInfo | ConvertFrom-Json
-if ($metadata.major_minor -ne "3.11" -or $metadata.bits -ne 64 -or $metadata.platform -ne "win32") {
-  throw "Offline wheelhouse must be built with 64-bit CPython 3.11 on Windows; got $($metadata.version), $($metadata.bits)-bit, $($metadata.platform)."
+if ($metadata.major_minor -ne "3.12" -or $metadata.bits -ne 64 -or $metadata.platform -ne "win32") {
+  throw "Offline wheelhouse must be built with 64-bit CPython 3.12 on Windows; got $($metadata.version), $($metadata.bits)-bit, $($metadata.platform)."
 }
 
 if (Test-Path -LiteralPath $OutputDir) {
@@ -50,7 +50,7 @@ if ($LASTEXITCODE -ne 0) { throw "Python wheel license verification failed" }
 [ordered]@{
   schema_version = 1
   python = $metadata.version
-  python_abi = "cp311"
+  python_abi = "cp312"
   architecture = "windows-x64"
   lock_file = "requirements-production.lock"
   lock_sha256 = (Get-FileHash -LiteralPath $lockPath -Algorithm SHA256).Hash.ToLowerInvariant()
