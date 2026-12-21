@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
   [string]$WorkbenchRoot = $(if ($PSScriptRoot) { Split-Path -Parent $PSScriptRoot } else { $PWD.Path }),
   [string]$ReleaseTag = "",
@@ -75,7 +75,7 @@ function Assert-Wheelhouse([string]$Path) {
       throw "Wheelhouse file listed in manifest is missing: $wheel"
     }
     $actual = (Get-FileHash -LiteralPath $wheel -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($actual -ne $Matches.hash.ToLowerInvariant()) {
+    if ($actual -ne $Matches.ToLowerInvariant()) {
       throw "Wheelhouse checksum mismatch for $($Matches.name)"
     }
   }
