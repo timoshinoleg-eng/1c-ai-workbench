@@ -672,6 +672,13 @@
       font-size: 12px;
       color: var(--text-2);
       white-space: nowrap;
+      user-select: text;
+      cursor: text;
+    }
+    .copy-fail {
+      margin: 4px 0 0;
+      color: var(--err-ink);
+      font-size: 13px;
     }
     #error-view .panel {
       max-width: 640px;
@@ -1023,6 +1030,7 @@
         selected: 0,
         folderPick: 0,
         lastCopied: "",
+        copyFailed: "",
         frozen: false
       };
 
@@ -1268,9 +1276,9 @@
           resultsEl.replaceChildren();
           empty.replaceChildren();
           var eh = document.createElement("h2");
-          eh.textContent = "В индексе этого нет";
+          eh.textContent = "По запросу ничего не найдено";
           var ep = document.createElement("p");
-          ep.textContent = "Запрос «" + state.query.trim() + "» не встретился ни в процедурах, ни в путях примера. Прототип не додумывает место в коде.";
+          ep.textContent = "Запрос «" + state.query.trim() + "» ничего не дал по текущему индексу. Пустая выдача не доказывает, что такого кода нет. Прототип не додумывает место в коде.";
           var eb = document.createElement("button");
           eb.type = "button";
           eb.className = "btn";
@@ -1332,7 +1340,7 @@
           copy.className = selected ? "btn btn-primary" : "btn";
           copy.dataset.key = "copy-" + hit.id;
           copy.dataset.link = sourceLink(hit);
-          copy.textContent = state.lastCopied === sourceLink(hit) ? "Ссылка скопирована" : "Копировать ссылку на источник";
+          copy.textContent = state.lastCopied === sourceLink(hit) ? "Скопировано" : "Копировать ссылку на источник";
           copy.addEventListener("click", function () { copyLink(hit); });
           foot.appendChild(lines);
           foot.appendChild(copy);
@@ -1349,6 +1357,12 @@
             link.textContent = sourceLink(hit);
             art.appendChild(link);
             body.appendChild(art);
+          }
+          if (state.copyFailed === sourceLink(hit)) {
+            var missed = document.createElement("p");
+            missed.className = "copy-fail";
+            missed.textContent = "Не удалось скопировать. Скопируйте ссылку вручную";
+            body.appendChild(missed);
           }
           card.appendChild(gutter);
           card.appendChild(body);
@@ -1423,6 +1437,7 @@
         state.query = options.query || "";
         state.selected = 0;
         state.lastCopied = "";
+        state.copyFailed = "";
         state.frozen = !!options.frozen;
         state.step = options.step || 0;
         state.phase = "indexing";
@@ -1457,6 +1472,7 @@
         state.query = query || "";
         state.selected = 0;
         state.lastCopied = "";
+        state.copyFailed = "";
         announce(query ? "Показаны результаты синтетического поиска." : "Индекс открыт. Это имитация.");
         render();
         if (query) {
@@ -1483,20 +1499,40 @@
 
       function copyLink(hit) {
         var link = sourceLink(hit);
-        state.lastCopied = link;
-        var done = function () {
+        var succeed = function () {
+          state.lastCopied = link;
+          state.copyFailed = "";
           announce("Ссылка на источник скопирована: " + link);
           renderWork();
         };
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(link).then(done, function () {
-            fallbackCopy(link);
-            done();
-          });
-        } else {
-          fallbackCopy(link);
-          done();
+        var fail = function () {
+          state.lastCopied = "";
+          state.copyFailed = link;
+          var foundNow = matches();
+          for (var i = 0; i < foundNow.length; i++) {
+            if (foundNow[i].id === hit.id) {
+              state.selected = i;
+              break;
+            }
+          }
+          announce("Не удалось скопировать. Скопируйте ссылку вручную");
+          renderWork();
+        };
+        var viaFallback = function () {
+          if (fallbackCopy(link)) succeed();
+          else fail();
+        };
+        var clip = navigator.clipboard;
+        if (clip && typeof clip.writeText === "function") {
+          try {
+            var pending = clip.writeText(link);
+            if (pending && typeof pending.then === "function") {
+              pending.then(succeed, viaFallback);
+              return;
+            }
+          } catch (err) { /* буфер недоступен, пробуем запасной путь */ }
         }
+        viaFallback();
       }
 
       function fallbackCopy(link) {
@@ -1507,8 +1543,10 @@
         area.style.left = "-9999px";
         document.body.appendChild(area);
         area.select();
-        try { document.execCommand("copy"); } catch (err) { /* ссылка остаётся на карточке */ }
+        var ok = false;
+        try { ok = document.execCommand("copy") === true; } catch (err) { ok = false; }
         area.remove();
+        return ok;
       }
 
       function moveSelection(delta) {
@@ -1602,7 +1640,7 @@
           state.query = "номенклатура поставщика";
           state.selected = 0;
           state.phase = "ready";
-          announce("Пустая выдача: в индексе примера такого запроса нет.");
+          announce("По запросу ничего не найдено.");
           render();
           document.getElementById("clear-query").focus();
         }
@@ -1627,6 +1665,7 @@
         state.query = search.value;
         state.selected = 0;
         state.lastCopied = "";
+        state.copyFailed = "";
         render();
         var card = resultsEl.querySelector(".card");
         if (card) card.focus();
@@ -1640,6 +1679,7 @@
         state.query = search.value;
         state.selected = 0;
         state.lastCopied = "";
+        state.copyFailed = "";
         renderWork();
       });
       search.addEventListener("keydown", function (event) {
@@ -1655,6 +1695,7 @@
           state.query = chip.dataset.query;
           state.selected = 0;
           state.lastCopied = "";
+        state.copyFailed = "";
           search.value = state.query;
           render();
           var card = resultsEl.querySelector(".card");
