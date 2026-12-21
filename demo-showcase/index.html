@@ -328,7 +328,7 @@
 
   <div class="section">
     <h2>🧠 Галерея сценариев (Prompt Gallery)</h2>
-    <p class="lead">10 готовых сценариев для AI-агента. Не надо придумывать запрос — выбери задачу.</p>
+    <p class="lead">9 готовых сценариев для AI-агента. Не надо придумывать запрос — выбери задачу.</p>
     <div class="grid">
       <div class="card result">
         <div class="result-head"><span class="pill pill-ok">explain-module</span><b>Разбор модуля</b></div>
@@ -379,12 +379,6 @@
         <p><code>prompts/find-similar.md</code></p>
       </div>
       <div class="card result">
-        <div class="result-head"><span class="pill pill-mid">audit-metadata</span><b>Аудит метаданных</b></div>
-        <p><b>Что делает:</b> оценивает структуру метаданных — неиспользуемые объекты, дубли, нейминг.</p>
-        <p><b>Формат:</b> таблица с рекомендациями.</p>
-        <p><code>prompts/audit-metadata.md</code></p>
-      </div>
-      <div class="card result">
         <div class="result-head"><span class="pill pill-mid">onboard</span><b>Онбординг конфигурации</b></div>
         <p><b>Что делает:</b> генерирует карту конфигурации для нового разработчика.</p>
         <p><b>Формат:</b> бизнес-области, топ-10 сложных модулей, точки входа.</p>
@@ -429,6 +423,8 @@
     </details>
     <p class="small" style="margin-top:10px">Все сценарии используют <code>expected_answer_format</code> и <code>AI_RULES.md</code>. Полный каталог: <code>prompts/*.md</code></p>
   </div>
+
+  <p class="small">Проверка метаданных — MCP-инструмент <code>audit_metadata</code>, не сценарий галереи. Промпт <code>/audit-metadata</code> не реализован. Инструмент показывает три повода для ручной проверки: совпадение имён, пустой синоним, отсутствие дочерних элементов. Это не доказанные дефекты и не поиск неиспользуемых объектов. Кто ссылается — <code>find_references</code>. Пустой результат не доказывает, что объект не используется. <code>get_object_profile.found: false</code> не значит, что объекта нет, особенно если в ответе есть формы или модули.</p>
 
   <div class="section card">
     <h2>📋 Правила AI (Scoped AI Rules)</h2>

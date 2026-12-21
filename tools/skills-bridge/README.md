@@ -8,7 +8,7 @@ It exposes 16 callable tools over the local `source-mirror` XML/BSL dump:
 
 - `find_object`
 - `find_similar`
-- `audit_metadata`
+- `audit_metadata` — поводы для ручной проверки: совпадение имён, пустой синоним, нет дочерних элементов. Это не поиск неиспользуемых объектов. Кто ссылается — `find_references`; пустой результат не доказывает, что объект не используется. `get_object_profile.found: false` не значит, что объекта нет, особенно если в ответе есть формы или модули.
 - `compare_versions`
 - `explain_module`
 - `query_optimizer`
