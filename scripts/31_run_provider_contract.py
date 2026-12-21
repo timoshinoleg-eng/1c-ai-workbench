@@ -39,23 +39,24 @@ def _markdown(report: dict[str, object]) -> str:
     providers = report.get("providers")
     if not isinstance(providers, list):
         raise AssertionError("report has no providers")
-    for item in providers:
-        if not isinstance(item, dict):
-            raise AssertionError("provider row is not an object")
+    rows = [item for item in providers if isinstance(item, dict)]
+    for item in rows:
         lines.append(f"| {item['provider']} | {item['mock']} | {item['live']} |")
+    for item in rows:
         lines.append("")
+        lines.append(f"## {item['provider']}")
         scenarios = item.get("scenarios")
         if isinstance(scenarios, list):
             for scenario in scenarios:
                 if isinstance(scenario, dict):
-                    lines.append(f"- {item['provider']} / {scenario['name']}: {scenario['status']} — {scenario['detail']}")
+                    lines.append(f"- {scenario['name']}: {scenario['status']} — {scenario['detail']}")
         contracts = item.get("contracts")
         if isinstance(contracts, list):
             lines.append("")
             lines.append("Contracts:")
             for url in contracts:
                 lines.append(f"- {url}")
-        lines.append("")
+    lines.append("")
     return "\n".join(lines) + "\n"
 
 
@@ -71,6 +72,7 @@ def main() -> int:
     # The mock uses synthetic secrets. A leaked value must fail the command even if a scenario missed it.
     for secret in (
         "synthetic-gigachat-authorization-key",
+        "synthetic-deepseek-api-key",
         "synthetic-access-token-1",
         "synthetic-access-token-2",
     ):

@@ -34,8 +34,20 @@ class TestProviderContract(unittest.TestCase):
         self.assertTrue(context.check_hostname)
         self.assertEqual(context.verify_mode.name, "CERT_REQUIRED")
 
+    def test_deepseek_example_config_keeps_cloud_off(self) -> None:
+        path = ROOT / "configs" / "providers" / "deepseek.example.json"
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        self.assertIs(payload["cloud_mode"], False)
+        self.assertNotIn("api_key", payload)
+        config = load_config(path)
+        self.assertEqual(config.wire, "openai_chat_tools")
+        self.assertEqual(config.model, "deepseek-flash")
+        self.assertEqual(config.secret_env, "DEEPSEEK_API_KEY")
+        self.assertEqual(config.thinking, "disabled")
+
     def test_chat_url_keeps_the_provider_base_path(self) -> None:
         self.assertEqual(chat_url("https://api.giga.chat/v1"), "https://api.giga.chat/v1/chat/completions")
+        self.assertEqual(chat_url("https://api.deepseek.com"), "https://api.deepseek.com/chat/completions")
 
     def test_fixture_tool_returns_owner_path_and_line(self) -> None:
         result = read_fixture_line(
@@ -61,11 +73,12 @@ class TestProviderContract(unittest.TestCase):
     def test_mock_suite_passes_without_live_calls(self) -> None:
         report = run_suite(ROOT)
         providers = {item["provider"]: item for item in report["providers"]}
-        self.assertIn("gigachat", providers)
-        self.assertEqual(providers["gigachat"]["mock"], "MOCK_PASS")
-        self.assertEqual(providers["gigachat"]["live"], "LIVE_NOT_RUN")
-        failed = [item for item in providers["gigachat"]["scenarios"] if item["status"] != "PASS"]
-        self.assertEqual(failed, [])
+        self.assertEqual(set(providers), {"gigachat", "deepseek"})
+        for name in ("gigachat", "deepseek"):
+            self.assertEqual(providers[name]["mock"], "MOCK_PASS")
+            self.assertEqual(providers[name]["live"], "LIVE_NOT_RUN")
+            failed = [item for item in providers[name]["scenarios"] if item["status"] != "PASS"]
+            self.assertEqual(failed, [])
 
     def test_command_writes_report_without_secrets(self) -> None:
         import subprocess
@@ -93,6 +106,7 @@ class TestProviderContract(unittest.TestCase):
             self.assertIn("MOCK_PASS", combined)
             self.assertIn("LIVE_NOT_RUN", combined)
             self.assertNotIn("synthetic-gigachat-authorization-key", combined)
+            self.assertNotIn("synthetic-deepseek-api-key", combined)
             self.assertNotIn("synthetic-access-token-1", combined)
             self.assertNotIn("synthetic-access-token-2", combined)
 

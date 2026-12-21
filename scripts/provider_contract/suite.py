@@ -22,6 +22,7 @@ from .redact import redact
 
 SYNTHETIC_SECRET = {
     "gigachat": "synthetic-gigachat-authorization-key",
+    "deepseek": "synthetic-deepseek-api-key",
 }
 
 
@@ -45,6 +46,8 @@ def _local(config: ProviderConfig, server: MockServer, *, cloud_mode: bool) -> P
             chat_base_url=server.origin + "/v1",
             oauth_url=server.origin + "/api/v2/oauth",
         )
+    if config.wire == "openai_chat_tools":
+        return config.with_overrides(cloud_mode=cloud_mode, chat_base_url=server.origin)
     raise AssertionError(f"no loopback mapping for wire {config.wire}")
 
 
@@ -127,16 +130,78 @@ def _check_gigachat_roundtrip(server: MockServer, fixture: Path, outcome_text: s
     }
 
 
+def _check_openai_roundtrip(server: MockServer, fixture: Path, outcome_text: str, secret: str) -> dict[str, Any]:
+    expected = _expected_line(fixture)
+    _expect(server.script.oauth_count == 0, "DeepSeek must not exchange a token")
+    chats = _chat_records(server)
+    _expect(len(chats) == 2, "roundtrip must be one tool call and one final answer")
+    _expect(chats[0].header("Authorization") == f"Bearer {secret}", "DeepSeek chat must send the API key as Bearer")
+    first = chats[0].json_body()
+    _expect("functions" not in first and "function_call" not in first, "DeepSeek request must not use GigaChat functions")
+    _expect(first.get("tool_choice") == "auto", "DeepSeek request must set tool_choice auto")
+    _expect(first.get("temperature") == 0.2, "DeepSeek request must keep the stock client temperature")
+    _expect(first.get("thinking") == {"type": "disabled"}, "DeepSeek tool sample disables thinking")
+    _expect(first.get("model") == "deepseek-flash", "model must come from the provider config")
+    tools = first.get("tools")
+    _expect(isinstance(tools, list) and tools and tools[0].get("type") == "function", "tools must use the function type")
+    function = tools[0].get("function") if isinstance(tools[0], dict) else None
+    _expect(isinstance(function, dict) and function.get("name") == TOOL_NAME, "tools must name the one tool")
+    follow = chats[1].json_body()
+    messages = follow.get("messages")
+    _expect(isinstance(messages, list) and len(messages) >= 4, "follow-up must include the tool result")
+    assistant = messages[-2]
+    tool_message = messages[-1]
+    _expect(isinstance(assistant, dict) and isinstance(tool_message, dict), "follow-up messages must be objects")
+    tool_calls = assistant.get("tool_calls")
+    _expect(isinstance(tool_calls, list) and tool_calls and isinstance(tool_calls[0], dict), "tool_calls were lost")
+    _expect(tool_calls[0].get("id") == CALL_ID, "tool call id was lost")
+    _expect(tool_message.get("role") == "tool", "DeepSeek result must use role tool")
+    _expect(tool_message.get("tool_call_id") == CALL_ID, "tool_call_id was lost")
+    parsed = json.loads(str(tool_message.get("content", "")))
+    _expect(parsed == expected, "owner, path, or line was lost in the tool result")
+    _expect(expected["owner"] in outcome_text, "owner was lost in the final answer")
+    _expect(expected["path"] in outcome_text, "path was lost in the final answer")
+    _expect(str(expected["line"]) in outcome_text, "line number was lost in the final answer")
+    _expect(expected["text"] in outcome_text, "line text was lost in the final answer")
+    return {
+        "call_id": CALL_ID,
+        "owner": expected["owner"],
+        "path": expected["path"],
+        "line": expected["line"],
+        "text": expected["text"],
+        "chat_scheme": "Bearer",
+        "token_refresh": "not in the DeepSeek contract",
+    }
+
+
 def _scenario_roundtrip(config: ProviderConfig, fixture: Path) -> tuple[str, dict[str, Any]]:
     secrets = _secrets(config)
     server = MockServer("roundtrip", config.wire)
     try:
         outcome = run_probe(_local(config, server, cloud_mode=True), fixture, secrets[0])
         _expect(outcome.kind == "final", f"roundtrip ended as {outcome.kind}: {outcome.error}")
-        checks = _check_gigachat_roundtrip(server, fixture, outcome.final_text)
+        if config.wire == "openai_chat_tools":
+            checks = _check_openai_roundtrip(server, fixture, outcome.final_text, secrets[0])
+        else:
+            checks = _check_gigachat_roundtrip(server, fixture, outcome.final_text)
         _assert_no_secrets(outcome.log_text, secrets, "log")
         _expect(len(outcome.executed) == 1, "exactly one tool must execute")
         return "one read-only tool, call id, owner, path, and line preserved", checks
+    finally:
+        server.close()
+
+
+def _scenario_openai_auth_error(config: ProviderConfig, fixture: Path) -> tuple[str, dict[str, Any]]:
+    secrets = _secrets(config)
+    server = MockServer("auth_error", config.wire)
+    try:
+        outcome = run_probe(_local(config, server, cloud_mode=True), fixture, secrets[0])
+        _expect(outcome.kind == "authorization_error", f"auth error ended as {outcome.kind}")
+        _expect(server.script.oauth_count == 0, "DeepSeek auth error must not start a token exchange")
+        _expect(server.script.chat_count == 1, "DeepSeek 401 must not be retried")
+        _assert_no_secrets(outcome.log_text, secrets, "log")
+        _assert_no_secrets(outcome.error, secrets, "error")
+        return "chat 401 stops without a token refresh", {"chat_calls": 1, "oauth_calls": 0}
     finally:
         server.close()
 
@@ -256,6 +321,12 @@ SCENARIOS: dict[str, list[tuple[str, Callable[[ProviderConfig, Path], tuple[str,
         ("unknown_tool", _scenario_unknown_tool),
         ("cloud_disabled", _scenario_cloud_off),
     ],
+    "openai_chat_tools": [
+        ("tool_roundtrip", _scenario_roundtrip),
+        ("authorization_error", _scenario_openai_auth_error),
+        ("unknown_tool", _scenario_unknown_tool),
+        ("cloud_disabled", _scenario_cloud_off),
+    ],
 }
 
 
@@ -299,7 +370,9 @@ def run_suite(root: Path) -> dict[str, Any]:
     _expect(chat_url("https://api.giga.chat/v1") == "https://api.giga.chat/v1/chat/completions", "chat URL join is wrong")
     config_dir = root / "configs" / "providers"
     fixture = root / "tests" / "fixtures" / "code-index-045"
-    paths = sorted(config_dir.glob("*.example.json"))
+    paths = sorted(
+        config_dir.glob("*.example.json"), key=lambda path: (0 if path.name.startswith("gigachat") else 1, path.name)
+    )
     _expect(bool(paths), "no provider example config")
     providers = [run_provider(path, fixture) for path in paths]
     return {

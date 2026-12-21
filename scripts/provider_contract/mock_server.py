@@ -69,6 +69,11 @@ class Script:
         payload = json.loads(body.decode("utf-8"))
         if self.wire == "gigachat_functions" and ("tools" in payload or "tool_choice" in payload):
             return 400, {"message": "GigaChat function contract does not use tools"}
+        if self.wire == "openai_chat_tools" and ("functions" in payload or "function_call" in payload):
+            return 400, {"message": "DeepSeek chat contract uses tools, not functions"}
+        if self.wire == "openai_chat_tools" and self.mode == "auth_error":
+            # Echo the bearer so the probe has to redact a body that contains the key.
+            return 401, {"error": {"message": headers.get("Authorization", ""), "type": "authentication_error"}}
         if self.mode == "expired_then_ok" and self.chat_count == 1:
             return 401, {"status": 401, "message": "Unauthorized", "echo": headers.get("Authorization", "")}
         if self.mode == "expired_twice":
@@ -85,9 +90,35 @@ class Script:
         messages = payload.get("messages")
         if not isinstance(messages, list):
             return False
-        return any(isinstance(item, dict) and item.get("role") == "function" for item in messages)
+        role = "tool" if self.wire == "openai_chat_tools" else "function"
+        return any(isinstance(item, dict) and item.get("role") == role for item in messages)
 
     def _tool_call(self, *, name: str) -> dict[str, Any]:
+        if self.wire == "openai_chat_tools":
+            return {
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": CALL_ID,
+                                    "type": "function",
+                                    "function": {
+                                        "name": name,
+                                        "arguments": json.dumps({"path": SAMPLE_PATH, "line": SAMPLE_LINE}),
+                                    },
+                                }
+                            ],
+                        },
+                    }
+                ],
+                "model": "deepseek-flash",
+                "object": "chat.completion",
+            }
         return {
             "choices": [
                 {
@@ -110,25 +141,25 @@ class Script:
         }
 
     def _final(self, payload: dict[str, Any]) -> dict[str, Any]:
-        evidence = self._evidence_from_function_message(payload)
+        evidence = self._evidence_from_tool_message(payload)
+        message: dict[str, Any] = {"role": "assistant", "content": evidence}
+        model = "deepseek-flash"
+        if self.wire == "gigachat_functions":
+            message["functions_state_id"] = STATE_ID
+            model = "GigaChat"
         return {
-            "choices": [
-                {
-                    "index": 0,
-                    "finish_reason": "stop",
-                    "message": {"role": "assistant", "content": evidence, "functions_state_id": STATE_ID},
-                }
-            ],
-            "model": "GigaChat",
+            "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+            "model": model,
             "object": "chat.completion",
         }
 
-    def _evidence_from_function_message(self, payload: dict[str, Any]) -> str:
+    def _evidence_from_tool_message(self, payload: dict[str, Any]) -> str:
         messages = payload.get("messages")
         if not isinstance(messages, list):
             return "MISSING"
+        role = "tool" if self.wire == "openai_chat_tools" else "function"
         for item in messages:
-            if isinstance(item, dict) and item.get("role") == "function":
+            if isinstance(item, dict) and item.get("role") == role:
                 try:
                     parsed = json.loads(str(item.get("content", "")))
                 except json.JSONDecodeError:

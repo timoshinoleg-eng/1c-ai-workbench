@@ -184,6 +184,29 @@ def _gigachat_body(config: ProviderConfig, messages: list[dict[str, Any]]) -> di
     }
 
 
+def _openai_body(config: ProviderConfig, messages: list[dict[str, Any]]) -> dict[str, Any]:
+    """Same chat-completions shape as the cockpit client, plus config fields DeepSeek documents."""
+    body: dict[str, Any] = {
+        "model": config.model,
+        "messages": messages,
+        "tools": [
+            {
+                "type": "function",
+                "function": {
+                    "name": TOOL_NAME,
+                    "description": TOOL_DESCRIPTION,
+                    "parameters": TOOL_PARAMETERS,
+                },
+            }
+        ],
+        "tool_choice": "auto",
+        "temperature": 0.2,
+    }
+    if config.thinking == "disabled":
+        body["thinking"] = {"type": "disabled"}
+    return body
+
+
 def _evidence_present(final_text: str, result: dict[str, Any]) -> bool:
     return (
         str(result["owner"]) in final_text
@@ -228,13 +251,13 @@ def _run(
         return ProbeOutcome(kind="cloud_disabled")
     if not secret.strip():
         raise AuthorizationError("authorization_error: secret is empty")
-    if config.wire != "gigachat_functions":
+    if config.wire not in {"gigachat_functions", "openai_chat_tools"}:
         raise ContractError(f"unsupported wire {config.wire}")
-    if not config.oauth_url or not config.scope:
+    if config.wire == "gigachat_functions" and (not config.oauth_url or not config.scope):
         raise ContractError("GigaChat config requires oauth_url and scope")
 
     token: str | None = None
-    refreshes_left = 1
+    refreshes_left = 1 if config.wire == "gigachat_functions" else 0
 
     def oauth() -> str:
         headers = {
@@ -260,13 +283,20 @@ def _run(
 
     def chat(messages: list[dict[str, Any]]) -> dict[str, Any]:
         nonlocal token, refreshes_left
-        if token is None:
-            token = oauth()
-        body = json.dumps(_gigachat_body(config, messages), ensure_ascii=False).encode("utf-8")
+        if config.wire == "gigachat_functions":
+            if token is None:
+                token = oauth()
+            request_body = _gigachat_body(config, messages)
+            bearer = token
+        else:
+            # DeepSeek authenticates the API key itself. There is no token exchange to retry.
+            request_body = _openai_body(config, messages)
+            bearer = secret
+        body = json.dumps(request_body, ensure_ascii=False).encode("utf-8")
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "Authorization": f"Bearer {token}",
+            "Authorization": f"Bearer {bearer}",
         }
         status, raw = post(chat_url(config.chat_base_url), headers, body)
         logger.info("chat status %s", status)
@@ -283,7 +313,7 @@ def _run(
             logger.info("chat retry status %s", status)
         if status == 401:
             logger.info("chat body %s", redact(raw, secrets))
-            raise AuthorizationError("authorization_error: access token rejected")
+            raise AuthorizationError("authorization_error: credential rejected")
         if status != 200:
             raise ContractError(f"chat failed with HTTP {status}")
         payload = json.loads(raw)
@@ -304,43 +334,88 @@ def _run(
     executed: list[dict[str, Any]] = []
     for _round in range(2):
         message = chat(messages)
-        function_call = message.get("function_call")
-        if not isinstance(function_call, dict):
+        call = _tool_call_from_message(config.wire, message)
+        if call is None:
             final_text = str(message.get("content") or "")
             if executed and not _evidence_present(final_text, executed[-1]["result"]):
                 return ProbeOutcome(kind="final_missing_evidence", final_text=final_text, executed=executed)
             return ProbeOutcome(kind="final", final_text=final_text, executed=executed)
-        name = function_call.get("name")
-        if not isinstance(name, str):
-            raise ContractError("function_call has no name")
+        name = call["name"]
         if name not in config.allowed_tools or name != TOOL_NAME:
             logger.info("refused unknown tool %s", name)
             return ProbeOutcome(kind="unknown_tool", executed=executed)
+        try:
+            result = execute_allowed(name, call["arguments"], fixture, config.allowed_tools)
+        except ToolRefusedError as exc:
+            raise ContractError(str(exc)) from exc
+        executed.append({"name": name, "call_id": call["call_id"], "state_id": call.get("state_id"), "result": result})
+        messages.extend(_tool_result_messages(config.wire, message, call, result))
+    raise ContractError("model did not return a final answer after one tool call")
+
+
+def _tool_call_from_message(wire: str, message: dict[str, Any]) -> dict[str, Any] | None:
+    if wire == "gigachat_functions":
+        function_call = message.get("function_call")
+        if not isinstance(function_call, dict):
+            return None
+        name = function_call.get("name")
+        if not isinstance(name, str):
+            raise ContractError("function_call has no name")
         state_id = message.get("functions_state_id")
         call_id = function_call.get("id")
         if not isinstance(state_id, str) or not state_id:
             raise ContractError("functions_state_id was not returned")
         if not isinstance(call_id, str) or not call_id:
             raise ContractError("function_call.id was not returned")
-        try:
-            result = execute_allowed(name, function_call.get("arguments"), fixture, config.allowed_tools)
-        except ToolRefusedError as exc:
-            raise ContractError(str(exc)) from exc
-        executed.append({"name": name, "call_id": call_id, "state_id": state_id, "result": result})
+        return {
+            "name": name,
+            "arguments": function_call.get("arguments"),
+            "call_id": call_id,
+            "state_id": state_id,
+            "function_call": function_call,
+        }
+    tool_calls = message.get("tool_calls")
+    if not isinstance(tool_calls, list) or not tool_calls:
+        return None
+    if len(tool_calls) != 1 or not isinstance(tool_calls[0], dict):
+        raise ContractError("expected one tool call")
+    call = tool_calls[0]
+    call_id = call.get("id")
+    function = call.get("function")
+    if not isinstance(call_id, str) or not call_id:
+        raise ContractError("tool call id was not returned")
+    if not isinstance(function, dict) or not isinstance(function.get("name"), str):
+        raise ContractError("tool call has no function name")
+    return {
+        "name": function["name"],
+        "arguments": function.get("arguments"),
+        "call_id": call_id,
+        "tool_calls": tool_calls,
+    }
+
+
+def _tool_result_messages(
+    wire: str,
+    message: dict[str, Any],
+    call: dict[str, Any],
+    result: dict[str, Any],
+) -> list[dict[str, Any]]:
+    content = json.dumps(result, ensure_ascii=False)
+    if wire == "gigachat_functions":
         # Echo the provider's own function_call and functions_state_id. Do not mint a new id.
-        messages.append(
+        return [
             {
                 "role": "assistant",
                 "content": message.get("content") or "",
-                "functions_state_id": state_id,
-                "function_call": function_call,
-            }
-        )
-        messages.append(
-            {
-                "role": "function",
-                "name": name,
-                "content": json.dumps(result, ensure_ascii=False),
-            }
-        )
-    raise ContractError("model did not return a final answer after one tool call")
+                "functions_state_id": call["state_id"],
+                "function_call": call["function_call"],
+            },
+            {"role": "function", "name": call["name"], "content": content},
+        ]
+    assistant: dict[str, Any] = {"role": "assistant", "tool_calls": call["tool_calls"]}
+    if message.get("content") is not None:
+        assistant["content"] = message["content"]
+    return [
+        assistant,
+        {"role": "tool", "tool_call_id": call["call_id"], "content": content},
+    ]
