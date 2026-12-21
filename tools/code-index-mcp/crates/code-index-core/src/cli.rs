@@ -786,15 +786,41 @@ pub async fn run(registry: ProcessorRegistry) -> anyhow::Result<()> {
 
             // Моно-режим (rc5-совместимый): нет serve.toml или явно указан --path.
             let path_override = !path.is_empty();
+            // Stock OpenCode launches `serve --path`. Refuse a missing index
+            // before the builder can create an empty database and look ready.
+            if path_override {
+                crate::serve_owned::require_ready_index(&path)?;
+            }
             let entries = build_repo_entries(path, config.as_deref())?;
             let aliases: Vec<&str> = entries.iter().map(|(a, _, _)| a.as_str()).collect();
             tracing::info!("MCP read-only ({}), репо: {:?}", transport, aliases);
 
-            // Load configured repo languages before accepting connections.
+            // OpenCode sets CODE_INDEX_HOME and does not start daemon run.
+            // Own that daemon before the first tools/list. `--config` stays a
+            // read-only client and does not start a daemon.
+            let _owned_daemon = if path_override {
+                crate::serve_owned::ensure_for_path_launch(&entries).await?
+            } else {
+                None
+            };
+
+            // Load repo languages before accepting connections.
             // The async watcher handles later edits, not first-list readiness.
+            // `--path` takes the explicit language written into daemon.toml.
             let local_languages: std::collections::BTreeMap<String, String> =
                 if path_override {
-                    Default::default()
+                    let from_home = crate::serve_owned::languages_from_home()?;
+                    if from_home.is_empty() {
+                        entries
+                            .iter()
+                            .filter_map(|(alias, root, _)| {
+                                crate::daemon_core::language_detect::detect_language(root)
+                                    .map(|language| (alias.clone(), language.to_string()))
+                            })
+                            .collect()
+                    } else {
+                        from_home
+                    }
                 } else if let Some(cfg_path) = config.as_deref() {
                     crate::daemon_core::config::load_from(cfg_path)?
                         .paths

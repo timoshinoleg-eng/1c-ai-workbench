@@ -5,15 +5,15 @@
       "type": "local",
       "enabled": true,
       "command": [
-        "${WORKBENCH_ROOT}\\tools\\code-index-mcp\\target\\release\\bsl-indexer.exe",
+        "tools\\code-index-mcp\\target\\release\\bsl-indexer.exe",
         "serve",
         "--path",
-        "onec=${WORKBENCH_ROOT}\\generated\\index\\source-mirror",
+        "onec=generated\\index\\source-mirror",
         "--transport",
         "stdio"
       ],
       "environment": {
-        "CODE_INDEX_HOME": "${WORKBENCH_ROOT}\\generated\\code-index-home"
+        "CODE_INDEX_HOME": "generated\\code-index-home"
       }
     },
     // EXPERIMENTAL — not in default catalog; requires opt-in + .NET 8 SDK
@@ -28,7 +28,7 @@
         "dotnet",
         "run",
         "--project",
-        "${WORKBENCH_ROOT}\\tools\\live-1c-bridge",
+        "tools\\live-1c-bridge",
         "--",
         "--mode",
         "mcp",
@@ -46,10 +46,10 @@
       "enabled": true,
       "command": [
         "python",
-        "${WORKBENCH_ROOT}\\tools\\skills-bridge\\server.py"
+        "tools\\skills-bridge\\server.py"
       ],
       "environment": {
-        "SOURCE_MIRROR": "${WORKBENCH_ROOT}\\generated\\index\\source-mirror"
+        "SOURCE_MIRROR": "generated\\index\\source-mirror"
       }
     },
     "1c-ibcmd": {
@@ -57,7 +57,7 @@
       "enabled": false,
       "command": [
         "python",
-        "${WORKBENCH_ROOT}\\tools\\ibcmd-bridge\\server.py"
+        "tools\\ibcmd-bridge\\server.py"
       ],
       "environment": {
         "IBCMD_EXE": "ibcmd",
@@ -69,7 +69,7 @@
       "enabled": true,
       "command": [
         "python",
-        "${WORKBENCH_ROOT}\\tools\\prompt-gallery\\server.py"
+        "tools\\prompt-gallery\\server.py"
       ],
       "environment": {}
     },
@@ -78,10 +78,10 @@
       "enabled": true,
       "command": [
         "python",
-        "${WORKBENCH_ROOT}\\tools\\help-index-mcp\\server.py"
+        "tools\\help-index-mcp\\server.py"
       ],
       "environment": {
-        "WORKBENCH_ROOT": "${WORKBENCH_ROOT}"
+        "WORKBENCH_ROOT": "."
       }
     }
   }
