@@ -38,15 +38,7 @@ passport = _load("document_passport_stdio", ROOT / "scripts" / "29_render_docume
 def saved_tool_json(name: str) -> dict[str, Any]:
     """Полезный JSON для импортёра: разобрать content[0].text, поля не менять."""
     envelope = json.loads((CAPTURES / name).read_text(encoding="utf-8"))
-    call = envelope["result"]
-    assert call["isError"] is False
-    text = call["content"][0]["text"]
-    saved = json.loads(text)
-    structured = call.get("structuredContent")
-    if structured is not None:
-        assert structured == saved
-    assert "_meta" not in saved
-    return saved
+    return importer.parse_saved_tool_envelope(envelope)
 
 
 def section(text: str, start: str, end: str) -> str:
