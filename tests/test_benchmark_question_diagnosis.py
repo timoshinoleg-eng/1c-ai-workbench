@@ -18,6 +18,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "34_diagnose_benchmark_question.py"
 FIXTURE_DIR = ROOT / "tests" / "fixtures" / "benchmark-diagnosis"
+LIVE_DIR = FIXTURE_DIR / "live-control"
+CAPTURE = ROOT / "scripts" / "34_capture_benchmark_control.py"
 BASE_PATH = "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"
 EXT_PATH = "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"
 GOLD_LINE = "    Движения.ОстаткиПроб.Записывать = Истина;"
@@ -32,6 +34,12 @@ assert spec and spec.loader
 diagnosis = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = diagnosis
 spec.loader.exec_module(diagnosis)
+
+capture_spec = importlib.util.spec_from_file_location("benchmark_capture", CAPTURE)
+assert capture_spec and capture_spec.loader
+capture = importlib.util.module_from_spec(capture_spec)
+sys.modules[capture_spec.name] = capture
+capture_spec.loader.exec_module(capture)
 
 
 def _envelope(files: dict[str, list[str]], *, truncated: bool = False) -> dict[str, Any]:
@@ -345,6 +353,47 @@ class BenchmarkQuestionDiagnosisTests(unittest.TestCase):
             self.assertEqual(completed.returncode, 0, completed.stderr)
             payload = json.loads(output_path.read_text(encoding="utf-8"))
             self.assertEqual(payload["reason"], diagnosis.REASON_EVIDENCE_KEPT)
+
+    def test_etalon_is_recorded_from_public_fixture_before_any_call(self) -> None:
+        etalon = capture.record_etalon(ROOT / "tests" / "fixtures" / "passport-demo-dump")
+        self.assertTrue(etalon["recorded_before_tool_call"])
+        self.assertEqual(etalon["owner"], "база")
+        self.assertEqual(etalon["path"], BASE_PATH)
+        self.assertEqual(etalon["line_start"], 2)
+        self.assertEqual(etalon["other_owner"]["owner"], "расширение")
+        self.assertEqual(etalon["quote"], etalon["other_owner"]["quote"])
+
+    def test_saved_live_control_is_not_replay_and_has_no_posting_map(self) -> None:
+        run = json.loads((LIVE_DIR / "run.json").read_text(encoding="utf-8"))
+        self.assertTrue(run["live"])
+        self.assertFalse(run["replay"])
+        self.assertEqual(run["status"], "PASS")
+        self.assertEqual(run["indexer_source_sha"], "1149e50b43ceac653a499b72bd52bc6ad089c631")
+        self.assertTrue(run["indexer_sources_match_requested_sha"])
+        self.assertEqual(run["binary_version"], "code-index 0.45.0")
+        self.assertEqual(run["language"], "bsl")
+        listed = json.loads((LIVE_DIR / "tools-list.stdio.json").read_text(encoding="utf-8"))
+        names = [item["name"] for item in listed["result"]["tools"]]
+        self.assertEqual(len(names), 31)
+        self.assertIn("grep_code", names)
+        self.assertNotIn("posting_map", names)
+        grep = next(item for item in listed["result"]["tools"] if item["name"] == "grep_code")
+        self.assertIn("path_glob", grep["inputSchema"]["properties"])
+        both = json.loads((LIVE_DIR / "grep_code.both-owners.stdio.json").read_text(encoding="utf-8"))
+        files = json.loads(both["result"]["content"][0]["text"])["result"]["files"]
+        self.assertIn(BASE_PATH, files)
+        self.assertIn(EXT_PATH, files)
+        control = json.loads((LIVE_DIR / "grep_code.control.stdio.json").read_text(encoding="utf-8"))
+        control_files = json.loads(control["result"]["content"][0]["text"])["result"]["files"]
+        self.assertEqual(list(control_files), [BASE_PATH])
+        self.assertTrue(control_files[BASE_PATH][0].startswith("2: "))
+
+    def test_live_control_without_owner_map_does_not_guess_owner(self) -> None:
+        replay = json.loads((FIXTURE_DIR / "published-replay.json").read_text(encoding="utf-8"))
+        replay["module_map"] = None
+        result = diagnosis.diagnose(replay)
+        self.assertEqual(result["reason"], diagnosis.REASON_UNDETERMINED)
+        self.assertIn("карта владельца или ручная сверка", result["missing"])
 
 
 if __name__ == "__main__":

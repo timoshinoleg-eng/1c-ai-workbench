@@ -2,7 +2,7 @@
   "schema": "1c-benchmark-question-bundle",
   "schema_version": 1,
   "synthetic": true,
-  "note": "Публичная синтетика passport-demo-dump. Похожая строка есть у базы и у расширения. Это не реальный 20-вопросный бенчмарк.",
+  "note": "Публичная синтетика passport-demo-dump. Контрольный ответ взят из живого stdio без модели. Похожая строка есть у базы и у расширения. Это не реальный 20-вопросный бенчмарк.",
   "etalon": {
     "question_id": "synth-posting-base-line2",
     "owner": "база",
@@ -21,15 +21,18 @@
     "modules": [
       {
         "code_path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+        "extension_name": "",
         "owner": "база",
-        "extension_name": ""
+        "module_type": "ObjectModule"
       },
       {
         "code_path": "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+        "extension_name": "extensions/Расш_Пробы",
         "owner": "расширение",
-        "extension_name": "Расш_Пробы"
+        "module_type": "ObjectModule"
       }
-    ]
+    ],
+    "owner_source": "get_object_profile"
   },
   "control": {
     "status": "RUN",
@@ -41,7 +44,7 @@
     },
     "response": {
       "jsonrpc": "2.0",
-      "id": 4,
+      "id": 5,
       "result": {
         "content": [
           {
@@ -90,5 +93,6 @@
   "fallback": {
     "used": false,
     "rg_hit": false
-  }
+  },
+  "live_control": "tests/fixtures/benchmark-diagnosis/live-control/grep_code.control.stdio.json"
 }
