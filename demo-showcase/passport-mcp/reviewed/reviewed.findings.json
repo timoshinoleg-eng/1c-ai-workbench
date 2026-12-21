@@ -1,0 +1,150 @@
+{
+  "schema": "1c-document-passport-findings",
+  "schema_version": 1,
+  "provenance": "operator-reviewed-findings",
+  "snapshot": {
+    "id": "synthetic-passport-demo-reviewed",
+    "reviewed_on": "2026-12-21"
+  },
+  "object": {
+    "full_name": "Document.ПеремещениеПроб",
+    "synonym": "Перемещение проб"
+  },
+  "declared_registers": [],
+  "extensions": [
+    "extensions/Расш_Пробы"
+  ],
+  "findings": [
+    {
+      "id": "grep-001",
+      "status": "draft",
+      "kind": "unclassified",
+      "path": "AccumulationRegisters/ОстаткиПроб.xml",
+      "line_start": 5,
+      "line_end": 5,
+      "quote": "      <Name>ОстаткиПроб</Name>"
+    },
+    {
+      "id": "grep-002",
+      "status": "draft",
+      "kind": "unclassified",
+      "path": "Documents/ПеремещениеПроб.xml",
+      "line_start": 14,
+      "line_end": 14,
+      "quote": "        <xr:Item xsi:type=\"xr:MDObjectRef\">AccumulationRegister.ОстаткиПроб</xr:Item>"
+    },
+    {
+      "id": "grep-003",
+      "status": "draft",
+      "kind": "unclassified",
+      "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "line_start": 2,
+      "line_end": 2,
+      "quote": "    Движения.ОстаткиПроб.Записывать = Истина;",
+      "owner": "base",
+      "extension_name": "",
+      "module": "ObjectModule"
+    },
+    {
+      "id": "grep-004",
+      "status": "confirmed",
+      "kind": "direct_write",
+      "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "line_start": 3,
+      "line_end": 3,
+      "quote": "    Движение = Движения.ОстаткиПроб.Добавить();",
+      "owner": "base",
+      "extension_name": "",
+      "module": "ObjectModule",
+      "procedure": "ОбработкаПроведения",
+      "register": "AccumulationRegister.ОстаткиПроб"
+    },
+    {
+      "id": "grep-005",
+      "status": "draft",
+      "kind": "unclassified",
+      "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "line_start": 5,
+      "line_end": 5,
+      "quote": "    Выполнить(ИмяМетода);",
+      "owner": "base",
+      "extension_name": "",
+      "module": "ObjectModule"
+    },
+    {
+      "id": "grep-006",
+      "status": "draft",
+      "kind": "unclassified",
+      "path": "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "line_start": 2,
+      "line_end": 2,
+      "quote": "    Движения.ОстаткиПроб.Записывать = Истина;",
+      "owner": "extension",
+      "extension_name": "extensions/Расш_Пробы",
+      "module": "ObjectModule"
+    },
+    {
+      "id": "grep-007",
+      "status": "draft",
+      "kind": "unclassified",
+      "path": "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "line_start": 3,
+      "line_end": 3,
+      "quote": "    Движение = Движения.ОстаткиПроб.ДобавитьПриход();",
+      "owner": "extension",
+      "extension_name": "extensions/Расш_Пробы",
+      "module": "ObjectModule"
+    },
+    {
+      "id": "register-008",
+      "status": "draft",
+      "kind": "register_declaration",
+      "register": "AccumulationRegister.ОстаткиПроб"
+    },
+    {
+      "id": "register-009",
+      "status": "draft",
+      "kind": "register_declaration",
+      "register": "InformationRegister.ЦеныПроб"
+    }
+  ],
+  "limits": {
+    "dynamic_calls": [
+      {
+        "owner": "base",
+        "extension_name": "",
+        "module": "ObjectModule",
+        "procedure": "ОбработкаПроведения",
+        "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+        "line_start": 5,
+        "line_end": 5,
+        "quote": "    Выполнить(ИмяМетода);",
+        "note": "Строка сверена с файлом. Имя метода в тексте не задано литералом. Цель вызова не подтверждена."
+      }
+    ],
+    "closed_modules": [],
+    "source_gaps": [
+      {
+        "what": "AccumulationRegisters/ОстаткиПроб.xml",
+        "note": "Ручная сверка: путь без однозначного владельца. Владелец не угадан и не записан. Разобранные цитаты остаются в черновике без подтверждения."
+      },
+      {
+        "what": "Documents/ПеремещениеПроб.xml",
+        "note": "Ручная сверка: путь без однозначного владельца. Владелец не угадан и не записан. Разобранные цитаты остаются в черновике без подтверждения."
+      },
+      {
+        "what": "AccumulationRegister.ОстаткиПроб",
+        "note": "Имя есть в get_object_profile.result.data_links.writes_to_registers. Это объявление состава движений, не доказательство записи. Владелец, путь и цитата в ответе отсутствуют и не достроены."
+      },
+      {
+        "what": "InformationRegister.ЦеныПроб",
+        "note": "Имя есть в get_object_profile.result.data_links.writes_to_registers. Это объявление состава движений, не доказательство записи. Владелец, путь и цитата в ответе отсутствуют и не достроены."
+      }
+    ],
+    "configurator_steps": [
+      "Открыть синтетическую копию и модуль объекта Documents/ПеремещениеПроб/Ext/ObjectModule.bsl.",
+      "Сверить строку 3 с цитатой grep-004 и только её оставить подтверждённой записью.",
+      "В строке 5 Выполнить(ИмяМетода) выяснить фактическое имя до любых выводов о движениях этой ветки."
+    ]
+  }
+}

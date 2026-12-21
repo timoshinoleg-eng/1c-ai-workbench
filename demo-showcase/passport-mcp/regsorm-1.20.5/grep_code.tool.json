@@ -1,0 +1,49 @@
+{
+  "result": {
+    "complete": true,
+    "file_annotations": {
+      "AccumulationRegisters/ОстаткиПроб.xml": {
+        "derived": false
+      },
+      "Documents/ПеремещениеПроб.xml": {
+        "derived": false
+      },
+      "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl": {
+        "derived": false
+      },
+      "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl": {
+        "derived": false
+      }
+    },
+    "files": {
+      "AccumulationRegisters/ОстаткиПроб.xml": [
+        "5:       <Name>ОстаткиПроб</Name>"
+      ],
+      "Documents/ПеремещениеПроб.xml": [
+        "14:         <xr:Item xsi:type=\"xr:MDObjectRef\">AccumulationRegister.ОстаткиПроб</xr:Item>"
+      ],
+      "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl": [
+        "2:     Движения.ОстаткиПроб.Записывать = Истина;",
+        "3:     Движение = Движения.ОстаткиПроб.Добавить();",
+        "5:     Выполнить(ИмяМетода);"
+      ],
+      "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl": [
+        "2:     Движения.ОстаткиПроб.Записывать = Истина;",
+        "3:     Движение = Движения.ОстаткиПроб.ДобавитьПриход();"
+      ]
+    },
+    "limit": 30,
+    "search_usage": {
+      "complete": true,
+      "compressed_bytes": 1481,
+      "files": 6,
+      "matches": 7,
+      "oversize": 0,
+      "stop_reason": null,
+      "uncompressed_bytes": 2537,
+      "unreadable": 0
+    },
+    "shown": 7,
+    "truncated": false
+  }
+}
