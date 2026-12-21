@@ -21,44 +21,30 @@ cd C:\1c-ai-workbench
 
 ## MCP-команда
 
-Рабочий локальный сервер запускается так:
+Корневой `opencode.jsonc` запускает сервер из папки Workbench. Пути относительные, поэтому каталог может содержать пробелы:
 
 ```powershell
-C:\1c-ai-workbench\tools\code-index-mcp\target\release\bsl-indexer.exe serve --path onec=C:\1c-ai-workbench\generated\index\source-mirror --transport stdio
+tools\code-index-mcp\target\release\bsl-indexer.exe serve --path onec=generated\index\source-mirror --transport stdio
 ```
 
 Переменная окружения:
 
 ```powershell
-CODE_INDEX_HOME=C:\1c-ai-workbench\generated\code-index-home
+CODE_INDEX_HOME=generated\code-index-home
 ```
+
+`serve --path` сам поднимает демон для этого `CODE_INDEX_HOME` и останавливает только тот демон, который запустил этот процесс serve.
 
 ## Настройка в opencode
 
-1. Откройте PowerShell.
-2. Выполните:
+Откройте PowerShell в папке Workbench и запустите клиент. OpenCode читает проектный `opencode.jsonc`:
 
 ```powershell
-opencode mcp add
-```
-
-1. Название сервера: `1c-code-index`.
-2. Command: путь к `bsl-indexer.exe` выше.
-3. Args: `serve --path onec=C:\1c-ai-workbench\generated\index\source-mirror --transport stdio`.
-4. Env: `CODE_INDEX_HOME=C:\1c-ai-workbench\generated\code-index-home`.
-
-Проверьте:
-
-```powershell
+cd <папка Workbench>
 opencode mcp list
-opencode mcp debug 1c-code-index
 ```
 
-Если ваша версия opencode поддерживает project config, можно запускать из корневой папки 1C AI Dev Workbench:
-
-```powershell
-opencode --config C:\1c-ai-workbench\opencode.jsonc
-```
+Ожидаемо: `1c-code-index` в состоянии `connected`. Если первый `mcp list` ещё показывает ожидание, повторите команду после подключения фоновой службы. Одного `connected` недостаточно: клиент должен вернуть `get_object_profile` и `read_file`.
 
 ## Если opencode не установлен
 

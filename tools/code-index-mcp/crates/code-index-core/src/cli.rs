@@ -790,20 +790,36 @@ pub async fn run(registry: ProcessorRegistry) -> anyhow::Result<()> {
             let aliases: Vec<&str> = entries.iter().map(|(a, _, _)| a.as_str()).collect();
             tracing::info!("MCP read-only ({}), репо: {:?}", transport, aliases);
 
-            // Load configured repo languages before accepting connections.
+            // Stock templates launch `serve --path` and set CODE_INDEX_HOME.
+            // Start a daemon owned by this serve process before the first
+            // tools/list, so read_file and BSL tools see a ready index.
+            // `--config` stays a read-only client and does not start a daemon.
+            let _owned_daemon = if path_override {
+                crate::serve_owned::ensure_for_path_launch(&entries).await?
+            } else {
+                None
+            };
+
+            // Load repo languages before accepting connections.
             // The async watcher handles later edits, not first-list readiness.
-            let local_languages: std::collections::BTreeMap<String, String> =
-                if path_override {
-                    Default::default()
-                } else if let Some(cfg_path) = config.as_deref() {
-                    crate::daemon_core::config::load_from(cfg_path)?
-                        .paths
-                        .into_iter()
-                        .filter_map(|p| Some((p.effective_alias(), p.language?)))
-                        .collect()
-                } else {
-                    Default::default()
-                };
+            // `--path` has no daemon.toml language field, so detect it from the root.
+            let local_languages: std::collections::BTreeMap<String, String> = if path_override {
+                entries
+                    .iter()
+                    .filter_map(|(alias, root, _)| {
+                        crate::daemon_core::language_detect::detect_language(root)
+                            .map(|language| (alias.clone(), language.to_string()))
+                    })
+                    .collect()
+            } else if let Some(cfg_path) = config.as_deref() {
+                crate::daemon_core::config::load_from(cfg_path)?
+                    .paths
+                    .into_iter()
+                    .filter_map(|p| Some((p.effective_alias(), p.language?)))
+                    .collect()
+            } else {
+                Default::default()
+            };
             let server = match registry {
                 Some(reg) => {
                     let mut map = std::collections::BTreeMap::new();

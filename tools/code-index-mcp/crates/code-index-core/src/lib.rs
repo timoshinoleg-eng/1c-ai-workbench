@@ -10,5 +10,6 @@ pub mod mcp; // MCP-сервер (read-only, v0.5+)
 pub mod parser; // tree-sitter парсеры
 pub mod serve_cache; // In-process кэш результатов tool-вызовов в serve (встроенная форма прокси)
 pub mod serve_dedup;
+pub mod serve_owned; // Демон, которым владеет штатный `serve --path`
 pub mod storage; // SQLite-хранилище индекса
 pub mod watcher; // File watcher на базе notify // Сессионный дедуп ре-доставки строк результата (по mcp-session-id)
