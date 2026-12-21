@@ -1,0 +1,48 @@
+{
+  "result": {
+    "data_links": {
+      "incoming_refs_count": 0,
+      "out": [],
+      "out_total": 0,
+      "out_truncated": false,
+      "writes_to_registers": [
+        "AccumulationRegister.ОстаткиПроб",
+        "InformationRegister.ЦеныПроб"
+      ],
+      "written_by_documents": []
+    },
+    "forms": [],
+    "found": true,
+    "full_name": "Document.ПеремещениеПроб",
+    "meta_type": "Document",
+    "modules": [
+      {
+        "code_path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+        "config_version": null,
+        "extension_name": "",
+        "module_type": "ObjectModule",
+        "object_id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1",
+        "property_id": "a637f77f-3840-441d-a1c3-699c8c5cb7e0"
+      },
+      {
+        "code_path": "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+        "config_version": null,
+        "extension_name": "extensions/Расш_Пробы",
+        "module_type": "ObjectModule",
+        "object_id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2",
+        "property_id": "a637f77f-3840-441d-a1c3-699c8c5cb7e0"
+      }
+    ],
+    "name": "ПеремещениеПроб",
+    "structure": {
+      "attributes": [],
+      "dimensions": [],
+      "posting": {
+        "Posting": "Allow"
+      },
+      "resources": [],
+      "tabular_sections": []
+    },
+    "synonym": "Перемещение проб"
+  }
+}

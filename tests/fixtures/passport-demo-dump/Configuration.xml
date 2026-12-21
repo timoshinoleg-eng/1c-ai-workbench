@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject>
+  <Configuration uuid="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1">
+    <Properties>
+      <Name>ПаспортДемо</Name>
+      <Synonym>Паспорт демо</Synonym>
+    </Properties>
+    <ChildObjects>
+      <Document>ПеремещениеПроб</Document>
+      <AccumulationRegister>ОстаткиПроб</AccumulationRegister>
+      <InformationRegister>ЦеныПроб</InformationRegister>
+    </ChildObjects>
+  </Configuration>
+</MetaDataObject>

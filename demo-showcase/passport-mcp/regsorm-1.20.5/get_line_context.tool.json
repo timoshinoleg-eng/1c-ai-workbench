@@ -1,0 +1,14 @@
+{
+  "blocks": [],
+  "depth": 0,
+  "in_exception": false,
+  "in_loop": false,
+  "line": 3,
+  "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+  "procedure": {
+    "line_end": 6,
+    "line_start": 1,
+    "name": "ОбработкаПроведения"
+  },
+  "source": "db"
+}

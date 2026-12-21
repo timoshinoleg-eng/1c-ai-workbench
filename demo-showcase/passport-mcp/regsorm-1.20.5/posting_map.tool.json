@@ -1,0 +1,61 @@
+{
+  "result": {
+    "declared": {
+      "count": 2,
+      "registers": [
+        "AccumulationRegister.ОстаткиПроб",
+        "InformationRegister.ЦеныПроб"
+      ],
+      "truncated": false
+    },
+    "depth": 3,
+    "entry_point": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl::ОбработкаПроведения",
+    "heuristic": false,
+    "mentions": {
+      "count": 0,
+      "rows": [],
+      "truncated": false
+    },
+    "object": "Document.ПеремещениеПроб",
+    "path": {
+      "files": [
+        "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"
+      ],
+      "files_count": 1,
+      "files_truncated": false,
+      "procedures": [
+        "ОбработкаПроведения"
+      ],
+      "procedures_count": 1,
+      "procedures_truncated": false
+    },
+    "registers_without_code": [
+      "InformationRegister.ЦеныПроб"
+    ],
+    "registers_without_code_complete": true,
+    "scope": "call_graph",
+    "warnings": [],
+    "writes": {
+      "complete": true,
+      "count": 1,
+      "has_more": false,
+      "next_offset": null,
+      "offset": 0,
+      "rows": [
+        {
+          "file": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+          "hits": 1,
+          "level": "register",
+          "line": 3,
+          "member": "Добавить",
+          "procedure": "ОбработкаПроведения",
+          "register": "AccumulationRegister.ОстаткиПроб",
+          "whole_set": false
+        }
+      ],
+      "total": 1,
+      "truncated": false,
+      "whole_set_count": 0
+    }
+  }
+}

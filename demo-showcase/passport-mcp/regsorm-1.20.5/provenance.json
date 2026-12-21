@@ -1,0 +1,27 @@
+{
+  "workbench_root": ".",
+  "fixture": "tests/fixtures/passport-demo-dump",
+  "binary": "downloaded bsl-indexer from Regsorm/code-index-mcp v1.20.5 linux-x64",
+  "binary_sha256": "7dbe43e0160d6824c856cb322b66f49062786d9cbb9c6c8752c35fd1c8b7c00b",
+  "binary_origin": "github-release-Regsorm-code-index-mcp-v1.20.5-linux-x64",
+  "binary_version": "code-index 1.20.5",
+  "object": "Document.ПеремещениеПроб",
+  "grep_regex": "ОстаткиПроб|Выполнить",
+  "snapshot_id": "synthetic-passport-demo",
+  "snapshot_date": "2026-12-21",
+  "draft_statuses": [
+    "draft"
+  ],
+  "scenario": "fresh-mcp",
+  "log": [
+    "mirror copied from /workspace/tests/fixtures/passport-demo-dump",
+    "isolated daemon ready",
+    "tools/list: bsl_sql, find_data_path, find_path, find_path_bsl, find_references, find_symbol, get_call_tree, get_callees, get_callers, get_class, get_data_links, get_dcs_schema, get_event_subscriptions, get_file_summary, get_form_handlers, get_function, get_imports, get_line_context, get_node_structure, get_object_profile, get_object_structure, get_register_writers, get_role_rights, get_stats, git_changed_files, git_changes_by_object, git_diff, git_log, git_show_file, grep_body, grep_code, grep_text, health, list_files, posting_map, query_call_sites, read_file, search_class, search_function, search_terms, search_text, stat_file",
+    "owned daemon stopped",
+    "draft imported without confirmation",
+    "draft markdown rendered"
+  ],
+  "archive_url": "https://github.com/Regsorm/code-index-mcp/releases/download/v1.20.5/bsl-indexer-linux-x64.tar.gz",
+  "archive_sha256": "1044a1b1f8ec09f72ee843dddfe98c1e8c43757f1c5b822b5a90ef6eb6d8ea53",
+  "base_commit": "062c8a8569932e5386049c4f5c028f3caf1efb8e"
+}

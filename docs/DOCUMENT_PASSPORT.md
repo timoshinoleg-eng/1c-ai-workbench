@@ -23,6 +23,8 @@ python scripts/30_import_passport_draft.py --profile get_object_profile.json --g
 
 Это проверка формата на синтетике репозитория, не прогон живой 1С. Снимок stdio и команда — в тесте `tests/test_passport_mcp_stdio.py`.
 
+Сквозной прогон от локального MCP до паспорта на отдельной синтетической выгрузке: [PASSPORT_DEMO.md](PASSPORT_DEMO.md).
+
 Контракт сверен по коду этой сборки, не по живой 1С. `get_object_profile`
 описан в `tools/code-index-mcp/crates/bsl-extension/src/tools/get_object_profile.rs`
 и заворачивается в `{result, _meta}` в `tools/mod.rs`. Фрагмент BSL и номер
