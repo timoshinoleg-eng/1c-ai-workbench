@@ -48,6 +48,15 @@ function Get-TreeHashes([string]$Root) {
   return $map
 }
 
+function Assert-SameBytes([byte[]]$Before, [byte[]]$After, [string]$Message) {
+  Assert-True ($Before.Length -eq $After.Length) "$Message : длина $($Before.Length) и $($After.Length)"
+  for ($i = 0; $i -lt $Before.Length; $i++) {
+    if ($Before[$i] -ne $After[$i]) {
+      throw "$Message : отличается байт $i"
+    }
+  }
+}
+
 function Assert-SameTree([hashtable]$Before, [hashtable]$After, [string]$Label) {
   Assert-True ($Before.Count -eq $After.Count) "$Label : число файлов изменилось ($($Before.Count) -> $($After.Count))"
   foreach ($key in $Before.Keys) {
@@ -108,7 +117,6 @@ Assert-True ($version -match "0\.45\.0") "Ожидался штатный Workbe
 
 $sourceHashes = Get-TreeHashes $Fixture
 $export = Join-Path $WorkRoot "выгрузка приход"
-$plainOutput = Join-Path $WorkRoot "результаты без фильтра"
 $filteredOutput = Join-Path $WorkRoot "результаты явный фильтр"
 if (Test-Path -LiteralPath $WorkRoot) {
   Remove-Item -LiteralPath $WorkRoot -Recurse -Force
@@ -121,6 +129,7 @@ $exportHashes = Get-TreeHashes $export
 
 $candidate = "Движения.ОстаткиТоваров.Добавить"
 $reviewPath = $null
+$promotedOutput = $null
 $promoted = $false
 foreach ($attempt in 1..12) {
   $output = Join-Path $WorkRoot ("результаты без фильтра {0}" -f $attempt)
@@ -139,8 +148,12 @@ foreach ($attempt in 1..12) {
   Assert-True (-not $review.Contains("ОстаткиПроб")) "Попытка $attempt подмешала демо-регистр"
   if ($review.Contains($candidate)) {
     $reviewPath = Join-Path $output "review.md"
+    $promotedOutput = $output
     $promoted = $true
-    Write-Output "ATTEMPT $attempt promoted candidate"
+    Assert-True ($plain.Code -eq 0) "Штатный сбор показал код-кандидат, но код процесса $($plain.Code)"
+    Assert-True ($plain.Stdout.Contains("REVIEW=$reviewPath")) "Штатный сбор не напечатал REVIEW"
+    Assert-True ($plain.Stdout.Contains("EXIT=0")) "Штатный сбор не напечатал EXIT=0"
+    Write-Output "CASE stock attempt=$attempt exit=0 review=$reviewPath"
     break
   }
   Write-Output "ATTEMPT $attempt grep found candidate; review waits for profile tools"
@@ -156,6 +169,61 @@ $filteredRun = (Read-Utf8 (Join-Path $filteredOutput "run.json")) | ConvertFrom-
 Assert-True ($filteredRun.pattern -eq $explicit) "Явный фильтр не записан в run.json: '$($filteredRun.pattern)'"
 Assert-True (-not $filteredGrep.Contains($candidate)) "Явный фильтр не отключил общий поиск: grep всё ещё содержит код-кандидат"
 Assert-SameTree $exportHashes (Get-TreeHashes $export) "Копия публичной фикстуры после явного фильтра"
+
+$promotedSidecar = $promotedOutput + ".exit-code.txt"
+$promotedCodeText = Read-Utf8 $promotedSidecar
+Assert-True ($promotedCodeText.StartsWith("0")) "Сохранённый код штатного сбора не 0: $promotedCodeText"
+$reviewBefore = [System.IO.File]::ReadAllBytes($reviewPath)
+$codeBefore = [System.IO.File]::ReadAllBytes($promotedSidecar)
+$treeBefore = Get-TreeHashes $promotedOutput
+$again = Invoke-Launcher -ExportRoot $export -Document "Document.ПриходТовара" -BinaryPath $Binary -Output $promotedOutput
+Assert-True ($again.Code -eq 1) "Повторный запуск завершился кодом $($again.Code)"
+Assert-True (-not ($again.Stdout.Contains("REVIEW="))) "Повторный запуск напечатал REVIEW при отсутствии нового отчёта: $($again.Stdout)"
+Assert-SameBytes $reviewBefore ([System.IO.File]::ReadAllBytes($reviewPath)) "Повторный запуск изменил review.md"
+Assert-SameBytes $codeBefore ([System.IO.File]::ReadAllBytes($promotedSidecar)) "Повторный запуск изменил код предыдущей попытки"
+Assert-SameTree $treeBefore (Get-TreeHashes $promotedOutput) "Повторный запуск изменил каталог результата"
+Write-Output "CASE rerun exit=1 bytes-unchanged"
+
+$missingBinary = Join-Path $WorkRoot "нет такого индекса.exe"
+$diagnosticOutput = Join-Path $WorkRoot "результаты диагностика"
+$diagnostic = Invoke-Launcher -ExportRoot $export -Document "Document.ПриходТовара" -BinaryPath $missingBinary -Output $diagnosticOutput
+$diagnosticReview = Join-Path $diagnosticOutput "review.md"
+Assert-True ($diagnostic.Code -eq 2) "Диагностика завершилась кодом $($diagnostic.Code).`n$($diagnostic.Stdout)"
+Assert-True (Test-Path -LiteralPath $diagnosticReview) "Диагностика не сохранила review.md"
+Assert-True ($diagnostic.Stdout.Contains("REVIEW=$diagnosticReview")) "Диагностика не показала отчёт"
+Assert-True ($diagnostic.Stdout.Contains("EXIT=2")) "Диагностика не напечатала EXIT=2"
+Assert-True (-not ($diagnostic.Stdout.Contains("EXIT=0"))) "Диагностика замаскирована под успех"
+$diagnosticText = Read-Utf8 $diagnosticReview
+Assert-True ($diagnosticText.Contains("индекс недоступен")) "Диагностический отчёт не говорит, что индекс недоступен"
+$diagnosticSidecar = Read-Utf8 ($diagnosticOutput + ".exit-code.txt")
+Assert-True ($diagnosticSidecar.StartsWith("2")) "Сохранённый диагностический код не 2: $diagnosticSidecar"
+Write-Output "CASE diagnostic exit=2 review=$diagnosticReview"
+
+$badExport = Join-Path $WorkRoot "нет такой выгрузки"
+$badOutput = Join-Path $WorkRoot "результаты неверный путь"
+$invalid = Invoke-Launcher -ExportRoot $badExport -Document "Document.ПриходТовара" -BinaryPath $Binary -Output $badOutput
+Assert-True ($invalid.Code -eq 1) "Неверный путь завершился кодом $($invalid.Code)"
+Assert-True (-not ($invalid.Stdout.Contains("REVIEW="))) "Неверный путь напечатал фиктивный REVIEW: $($invalid.Stdout)"
+Assert-True ($invalid.Stdout.Contains("EXIT=1")) "Неверный путь не напечатал EXIT=1"
+Assert-True (-not (Test-Path -LiteralPath $badOutput)) "Неверный путь создал папку результата"
+Write-Output "CASE invalid exit=1 no-review"
+
+Push-Location -LiteralPath $export
+try {
+  $relative = Invoke-Launcher -ExportRoot "." -Document "Document.ПриходТовара" -BinaryPath $Binary -Output "результаты внутри"
+  $nested = Invoke-Launcher -ExportRoot "." -Document "Document.ПриходТовара" -BinaryPath $Binary -Output "Documents\..\внутри выгрузки"
+} finally {
+  Pop-Location
+}
+Assert-True ($relative.Code -eq 1) "Относительный путь внутри выгрузки завершился кодом $($relative.Code)"
+Assert-True (-not ($relative.Stdout.Contains("REVIEW="))) "Относительный путь напечатал REVIEW: $($relative.Stdout)"
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $export "результаты внутри"))) "Внутри выгрузки создана папка результата"
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $export "результаты внутри.exit-code.txt"))) "Внутри выгрузки создан файл кода"
+Assert-True ($nested.Code -eq 1) "Нормализованный относительный путь завершился кодом $($nested.Code)"
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $export "внутри выгрузки"))) "Нормализация .. поместила результат в выгрузку"
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $export "внутри выгрузки.exit-code.txt"))) "Нормализация .. поместила файл кода в выгрузку"
+Assert-SameTree $exportHashes (Get-TreeHashes $export) "Выгрузка изменилась после отказов"
+Write-Output "CASE relative-inside exit=1"
 
 Write-Output "SEARCH_OK pattern=$generalPattern review=$reviewPath"
 exit 0
