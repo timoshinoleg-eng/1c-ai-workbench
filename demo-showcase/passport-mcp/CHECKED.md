@@ -4,7 +4,7 @@
 
 | Утверждение | Статус | Где смотреть |
 | --- | --- | --- |
-| С чистого дерева можно собрать `bsl-indexer` 0.45.0 из `tools/code-index-mcp` | проверено на этом хосте после установки rustc 1.100.1 | `RUN_LOG.md` |
+| С чистого clone можно собрать `bsl-indexer` 0.45.0 из `tools/code-index-mcp` и повторить свежий MCP | проверено: JSON и черновик совпали с опубликованным примером | `RUN_LOG.md` |
 | Синтетическое зеркало индексируется локальным MCP | проверено | `fresh/provenance.json` |
 | Свежие `get_object_profile` и `grep_code` импортируются в черновик | проверено | `fresh/draft.findings.json` |
 | Черновик не содержит `status confirmed` | проверено | `fresh/draft.passport.md` |

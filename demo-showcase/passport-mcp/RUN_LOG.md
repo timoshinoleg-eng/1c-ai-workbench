@@ -43,6 +43,11 @@ draft markdown rendered
 `grep_code` вернул 7 строк, `truncated: false`. Среди них XML и оба модуля.
 Черновик: 9 пунктов, все `status: draft`. Владелец XML-путей не записан.
 
+Повтор с чистого clone коммита `9b794a2bcd5f89e7ea2f205b1fed5956a8bd39ee`:
+каталога `target/` не было, сборка той же командой дала тот же SHA-256
+бинарника, свежие JSON, черновик и Markdown совпали с
+`demo-showcase/passport-mcp/fresh/` байт в байт.
+
 ## Повтор по сохранённым ответам
 
 Отдельный сценарий. Импорт `fresh/get_object_profile.tool.json` и

@@ -14,9 +14,11 @@
 2026-12-21 системный Cargo 1.83.0 сборку не начал: пакет `rmcp-macros`
 1.3.0 требует эту возможность. Сборка прошла на rustc/cargo 1.100.1.
 
+Ветка демо начинается от `062c8a8569932e5386049c4f5c028f3caf1efb8e`.
+Берите HEAD демо-ветки: на базовом коммите ещё нет этой фикстуры и скрипта.
+
 ```bash
-git checkout 062c8a8569932e5386049c4f5c028f3caf1efb8e
-# для этой демо-ветки вместо SHA выше используйте HEAD ветки
+git checkout cursor/passport-mcp-demo-532c
 rustup run stable cargo build --release -p bsl-indexer --manifest-path tools/code-index-mcp/Cargo.toml
 python3 scripts/31_run_passport_demo.py \
   --binary tools/code-index-mcp/target/release/bsl-indexer \
