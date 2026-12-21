@@ -265,6 +265,37 @@ def _read_json(path: Path) -> dict[str, Any]:
     return payload
 
 
+def parse_saved_tool_envelope(envelope: dict[str, Any]) -> dict[str, Any]:
+    """Разобрать сохранённый JSON-RPC tools/call, не переписывая поля ответа."""
+
+    call = envelope.get("result")
+    if not isinstance(call, dict) or call.get("isError") is not False:
+        raise PassportImportError("Сохранённый tools/call должен содержать result с isError=false.")
+    content = call.get("content")
+    if (
+        not isinstance(content, list)
+        or not content
+        or not isinstance(content[0], dict)
+        or not isinstance(content[0].get("text"), str)
+    ):
+        raise PassportImportError("Сохранённый tools/call должен содержать result.content[0].text.")
+    saved = json.loads(content[0]["text"])
+    if not isinstance(saved, dict):
+        raise PassportImportError("result.content[0].text должен содержать JSON-объект.")
+    structured = call.get("structuredContent")
+    if structured is not None and structured != saved:
+        raise PassportImportError("structuredContent не совпадает с разобранным content[0].text.")
+    if "_meta" in saved:
+        raise PassportImportError("Сохранённый ответ инструмента не должен содержать _meta.")
+    return saved
+
+
+def read_saved_tool_json(path: Path) -> dict[str, Any]:
+    """Прочитать полный stdio-envelope и вернуть исходный ответ инструмента."""
+
+    return parse_saved_tool_envelope(_read_json(path))
+
+
 def _tool_result(payload: dict[str, Any], tool: str) -> dict[str, Any]:
     result = payload.get("result", payload)
     if not isinstance(result, dict):

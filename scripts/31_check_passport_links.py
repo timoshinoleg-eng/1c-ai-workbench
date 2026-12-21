@@ -345,7 +345,7 @@ def _create_new_file(destination: Path, data: bytes) -> None:
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
     if hasattr(os, "O_BINARY"):
         flags |= os.O_BINARY
-    descriptor = os.open(os.fspath(destination), flags, 0o644)
+    descriptor = os.open(os.fspath(destination), flags, 0o600)
     try:
         view = memoryview(data)
         while view:
