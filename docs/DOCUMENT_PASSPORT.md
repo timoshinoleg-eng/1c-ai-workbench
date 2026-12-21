@@ -23,6 +23,15 @@ python scripts/30_import_passport_draft.py --profile get_object_profile.json --g
 
 Это проверка формата на синтетике репозитория, не прогон живой 1С. Снимок stdio и команда — в тесте `tests/test_passport_mcp_stdio.py`.
 
+Для проверки ссылок полный сохранённый JSON-RPC можно отдельно преобразовать в аргумент `--module-map`:
+
+```text
+python scripts/32_profile_to_module_map.py get_object_profile.stdio.json --output module-map.json
+python scripts/31_check_passport_links.py findings.json --export-root export --module-map module-map.json --output link-check.json
+```
+
+Преобразователь использует общий разбор сохранённого envelope из `30_import_passport_draft.py` и сохраняет все записи `modules`. Два владельца одного `code_path` остаются `ambiguous`; без карты владелец имеет статус `not_checked`. Ни преобразование, ни проверка не меняют `status` (в том числе `confirmed`), `provenance` или `kind` во входных находках. На POSIX отчёт создаётся с запрошенным режимом `0600`; на Windows доступ определяется разрешениями папки, ACL не проверялись. Сквозной тест на публичной фикстуре #23: `tests/test_passport_links.py::test_saved_stdio_profile_to_map_to_public_link_check_cli`.
+
 Контракт сверен по коду этой сборки, не по живой 1С. `get_object_profile`
 описан в `tools/code-index-mcp/crates/bsl-extension/src/tools/get_object_profile.rs`
 и заворачивается в `{result, _meta}` в `tools/mod.rs`. Фрагмент BSL и номер
@@ -50,7 +59,7 @@ python scripts/30_import_passport_draft.py --profile get_object_profile.json --g
 | --- | --- | --- |
 | `get_object_profile` | Структура, формы, модули (`extension_name`, `code_path`), `data_links.writes_to_registers` | Процедура, диапазон строк, цитата. Регистры здесь — декларативные рёбра recorder |
 | `get_register_writers` | Имена в `writers` и `writes_to` | Код проведения. Отдельного инструмента `posting_map` в репозитории нет, карта движений — это этот ответ |
-| Поиск по расширениям | Пустой `extension_name` означает базу. `metadata_code_usages` даёт файл и строку, `search_text` — путь и snippet | Общей схемы с профилем и картой движений нет: нет владельца вместе с цитатой и статусом проверки |
+| Поиск по расширениям | Пустое `extension_name` означает базу. `metadata_code_usages` даёт файл и строку, `search_text` — путь и snippet | Общей схемы с профилем и картой движений нет: нет владельца вместе с цитатой и статусом проверки |
 
 Вход команды — схема `1c-document-passport-findings` версии 1, поле
 `provenance` равно `operator-reviewed-findings`. Прямой ответ MCP отвергается.

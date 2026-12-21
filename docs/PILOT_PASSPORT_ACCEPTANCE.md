@@ -5,10 +5,13 @@
 Один документ, один зафиксированный срез, один `findings.json` и один новый отчёт ссылок. В репозитории используется только публичная синтетика; клиентская выгрузка, HP и Windows Cloud не проверялись.
 
 ```powershell
+python scripts\32_profile_to_module_map.py .\get_object_profile.stdio.json --output .\module-map.json
 python scripts\31_check_passport_links.py .\findings.json --export-root .\export --manifest .\citation-files.json --module-map .\module-map.json --output .\link-check.json
 ```
 
-Команда создаёт только новый отчёт. Она не меняет `findings.json`, существующий отчёт, `status`, `provenance` или `kind` и не подтверждает смысл находки.
+Первая команда принимает полный сохранённый JSON-RPC `tools/call` из #23 и использует общий разбор `result.content[0].text` / `structuredContent` из `30_import_passport_draft.py`. Она сохраняет всех кандидатов `modules`, не выбирая владельца. Сквозной пример: [сохранённый профиль](../tests/fixtures/passport-mcp/get_object_profile.stdio.json) → новая карта → [проверка публичной цитаты](../tests/test_passport_links.py). У `ext/Documents/ПриходТоваров/Ext/ManagerModule.bsl` два владельца, поэтому результат — `owner.status=ambiguous`. Без `--module-map` результат — `not_checked`, не `match`.
+
+Вторая команда создаёт только новый отчёт. Она не меняет `findings.json`, существующий отчёт, `status`, `provenance` или `kind` и не подтверждает смысл находки. На POSIX новый отчёт создаётся с запрошенным режимом `0600` (umask может ужесточить права). На Windows доступ определяется разрешениями папки; ACL не проверялись.
 
 ## Критерии приёмки
 
