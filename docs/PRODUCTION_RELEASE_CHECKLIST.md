@@ -12,7 +12,7 @@
 ## Installer payload
 
 - [ ] `requirements-production.lock` was regenerated intentionally and reviewed.
-- [ ] Offline wheelhouse metadata reports CPython 3.11 / Windows x64.
+- [ ] Offline wheelhouse metadata reports CPython 3.12 / Windows x64.
 - [ ] The wheelhouse contains `THIRD_PARTY_PYTHON.json` and
   `THIRD_PARTY_NOTICES.txt`; its build rejected unresolved or GPL-family licenses.
 - [ ] If distributed commercially, Inno Setup terms were reviewed and the required

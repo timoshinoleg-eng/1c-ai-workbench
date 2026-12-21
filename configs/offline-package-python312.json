@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "base_commit": "fffbd385d3a5fb38af4b2be4470422ed4e5d194c",
+  "target": {
+    "python": "3.12",
+    "python_abi": "cp312",
+    "platform": "win32",
+    "architecture": "windows-x64"
+  },
+  "production_lock": {
+    "path": "requirements-production.lock",
+    "sha256": "3a0581eab8aa1cabc06ea61e508cbea38d37fe82aa4e3af62d68c8eb0c28b97e"
+  },
+  "wheelhouse": {
+    "path": "offline-wheelhouse",
+    "wheel_count": 73,
+    "checksum_manifest": "SHA256SUMS.txt",
+    "checksum_manifest_sha256": "5ca6542b19f0d159a404804933b2681fab5c7844f421d0ffbd65e43e82d44c7f",
+    "metadata": "wheelhouse-metadata.json",
+    "metadata_sha256": "45ae134d96849cdcfde95073aa2629818d329b4f6b7ef197fc920dc814d62369",
+    "versions_and_wheel_hashes": "THIRD_PARTY_PYTHON.json",
+    "versions_and_wheel_hashes_sha256": "c61c80062de9a2368e25f0d37d95acc26270285253d3beccb6052636dd49dc2a",
+    "notices": "THIRD_PARTY_NOTICES.txt",
+    "notices_sha256": "e1344f884c80c3370a87d4976b5fc0b0f79d81c7b72f4d720ced97dc259f6e66"
+  },
+  "indexer": {
+    "expected_version": "code-index 0.45.0",
+    "origin": "github_actions_artifact",
+    "repository": "timoshinoleg-eng/1c-ai-workbench",
+    "workflow_run_id": 50826215651,
+    "workflow_run_conclusion": "success",
+    "source_commit": "8c0e19624ac43c02e8aec1b472ed59b75d1249d0",
+    "artifact_id": 17448422943,
+    "artifact_name": "bsl-indexer-windows-x64",
+    "archive_sha256": "0826a9e35a844e8049ebe03ba11f11fd2adeb2741794286b09eee50e8296c2e6",
+    "binary_name": "bsl-indexer.exe",
+    "binary_checksum_file": "bsl-indexer.exe.sha256",
+    "note": "The artifact source commit is recorded separately and is not the base commit. Verify the ZIP digest, the enclosed EXE checksum, and --version before transfer. No binary is stored in Git."
+  }
+}

@@ -50,8 +50,8 @@ function Assert-OfflineHostPython([hashtable]$PythonSpec) {
   )
   if ($LASTEXITCODE -ne 0) { throw "Unable to inspect host Python for offline setup." }
   $info = $probe | ConvertFrom-Json
-  if ($info.major -ne 3 -or $info.minor -ne 11 -or $info.bits -ne 64 -or $info.platform -ne "win32") {
-    throw "Offline setup requires 64-bit CPython 3.11 on Windows; got Python $($info.major).$($info.minor), $($info.bits)-bit, $($info.platform)."
+  if ($info.major -ne 3 -or $info.minor -ne 12 -or $info.bits -ne 64 -or $info.platform -ne "win32") {
+    throw "Offline setup requires 64-bit CPython 3.12 on Windows; got Python $($info.major).$($info.minor), $($info.bits)-bit, $($info.platform)."
   }
 }
 
@@ -116,13 +116,27 @@ function Ensure-BslIndexer {
 
   New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
 
+  if ($Offline -and $IndexerSha256 -notmatch '^[0-9a-fA-F]{64}$') {
+    throw "Offline setup requires -IndexerSha256 for the pre-staged bsl-indexer.exe."
+  }
+
   if (Test-Path -LiteralPath $binaryPath) {
+    if ($IndexerSha256 -match '^[0-9a-fA-F]{64}$') {
+      $existingHash = (Get-FileHash -LiteralPath $binaryPath -Algorithm SHA256).Hash.ToLowerInvariant()
+      if ($existingHash -ne $IndexerSha256.ToLowerInvariant()) {
+        throw "Existing bsl-indexer.exe SHA256 mismatch. Expected $($IndexerSha256.ToLowerInvariant()), got $existingHash."
+      }
+    }
     $existingVersion = (& $binaryPath --version 2>$null | Out-String).Trim()
     if ($LASTEXITCODE -eq 0 -and $existingVersion -eq $expectedIndexerVersion) {
-      Write-Ok "bsl-indexer.exe $existingVersion already present: $binaryPath"
+      Write-Ok "bsl-indexer.exe $existingVersion already present and verified: $binaryPath"
       return
     }
     Write-Step "Existing bsl-indexer.exe version mismatch ($existingVersion); a pinned release artifact is required."
+  }
+
+  if ($Offline) {
+    throw "Offline setup requires bsl-indexer.exe at $binaryPath. Stage the approved artifact and pass its SHA256 as -IndexerSha256; no download was attempted."
   }
 
   if ([string]::IsNullOrWhiteSpace($ReleaseTag) -or $IndexerSha256 -notmatch '^[0-9a-fA-F]{64}$') {

@@ -11,7 +11,7 @@ dependency lock, and an optional verified offline wheelhouse. It never bundles
 proprietary 1C binaries, writes to a live 1C database, or installs optional
 integration packs.
 
-The target computer must already have 64-bit CPython 3.11. A production package
+The target computer must already have 64-bit CPython 3.12. A production package
 with the wheelhouse can create its virtual environment without network access:
 
 ```powershell
@@ -34,7 +34,7 @@ Install Inno Setup 6.7.3, build the Rust release binary, then run:
   -RequireOfflineWheelhouse
 ```
 
-The wheelhouse builder accepts only 64-bit CPython 3.11 on Windows, downloads
+The wheelhouse builder accepts only 64-bit CPython 3.12 on Windows, downloads
 binary wheels from the hash-locked requirements, and writes wheel and lock
 metadata. Generated wheels remain under `dist` and are not committed.
 
