@@ -30,6 +30,7 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(8);
 pub struct OwnedPathDaemon {
     pid: u32,
     child: Option<Child>,
+    lock_path: Option<PathBuf>,
     #[cfg(windows)]
     job: Option<JobHandle>,
 }
@@ -55,7 +56,69 @@ impl Drop for OwnedPathDaemon {
         {
             self.job.take();
         }
+        if let Some(lock_path) = self.lock_path.take() {
+            let _ = std::fs::remove_file(lock_path);
+        }
     }
+}
+
+const LOCK_NAME: &str = "serve-path.lock";
+
+/// One `serve --path` owns a `CODE_INDEX_HOME`. A second client must not
+/// attach to a daemon that the first client will stop on exit.
+struct HomeClaim {
+    path: PathBuf,
+}
+
+impl Drop for HomeClaim {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn claim_home(home: &Path) -> Result<HomeClaim> {
+    let path = home.join(LOCK_NAME);
+    for _ in 0..3 {
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                writeln!(file, "{}", std::process::id()).with_context(|| {
+                    format!("Не удалось записать {}", path.display())
+                })?;
+                return Ok(HomeClaim { path });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let owner = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|text| text.trim().parse::<u32>().ok());
+                if owner.is_some_and(pid_alive) {
+                    return Err(anyhow!(
+                        "Параллельный запуск не поддерживается: CODE_INDEX_HOME {} уже занят процессом serve --path pid {}. Второй клиент не подключается к демону, который остановится вместе с первой сессией. Следующий шаг: закройте первую сессию OpenCode и снова откройте эту, либо задайте отдельный CODE_INDEX_HOME.",
+                        home.display(),
+                        owner.unwrap_or(0)
+                    ));
+                }
+                let _ = std::fs::remove_file(&path);
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("Не удалось занять {}", path.display()));
+            }
+        }
+    }
+    Err(anyhow!(
+        "Не удалось занять {}. Следующий шаг: закройте другую сессию с этим CODE_INDEX_HOME и повторите запуск.",
+        path.display()
+    ))
+}
+
+fn refuse_if_daemon_running(home: &Path) -> Result<()> {
+    if let Some(health) = healthy_daemon() {
+        return Err(anyhow!(
+            "Параллельный запуск не поддерживается: в CODE_INDEX_HOME {} уже работает демон pid {}. Следующий шаг: остановите этот демон или задайте отдельный CODE_INDEX_HOME, затем снова откройте клиент.",
+            home.display(),
+            health.pid
+        ));
+    }
+    Ok(())
 }
 
 /// Refuse `serve --path` when the index database is missing or empty.
@@ -114,6 +177,7 @@ pub async fn ensure_for_path_launch(
     // when the client passed a path relative to the project directory.
     std::env::set_var(HOME_ENV, &home);
 
+    let claim = claim_home(&home)?;
     let config_path = home.join("daemon.toml");
     if !config_path.exists() {
         write_path_config(&config_path, entries)?;
@@ -121,12 +185,11 @@ pub async fn ensure_for_path_launch(
         require_config_covers(&config_path, entries)?;
     }
 
-    if let Some(health) = healthy_daemon() {
-        wait_until_ready(entries, health.pid).await?;
-        return Ok(None);
-    }
+    refuse_if_daemon_running(&home)?;
 
-    let owned = spawn_owned_daemon(&home)?;
+    let mut owned = spawn_owned_daemon(&home)?;
+    owned.lock_path = Some(claim.path.clone());
+    std::mem::forget(claim);
     wait_until_ready(entries, owned.pid).await?;
     Ok(Some(owned))
 }
@@ -275,7 +338,16 @@ fn spawn_owned_daemon(home: &Path) -> Result<OwnedPathDaemon> {
         .context("Не удалось запустить daemon run для serve --path")?;
     let pid = child.id();
     #[cfg(windows)]
-    let job = Some(JobHandle::attach(&child)?);
+    let job = match JobHandle::attach(&child) {
+        Ok(job) => Some(job),
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error).context(
+                "Не удалось привязать демон к Windows Job Object. Дочерний процесс остановлен. Следующий шаг: снова откройте клиент из каталога workbench.",
+            );
+        }
+    };
     if let Err(error) = wait_for_runtime(pid) {
         let _ = child.kill();
         let _ = child.wait();
@@ -284,6 +356,7 @@ fn spawn_owned_daemon(home: &Path) -> Result<OwnedPathDaemon> {
     Ok(OwnedPathDaemon {
         pid,
         child: Some(child),
+        lock_path: None,
         #[cfg(windows)]
         job,
     })
@@ -453,6 +526,9 @@ struct JobHandle(isize);
 impl JobHandle {
     fn attach(child: &Child) -> Result<Self> {
         use std::os::windows::io::AsRawHandle;
+        if std::env::var("CODE_INDEX_TEST_FAIL_JOB_ATTACH").ok().as_deref() == Some("1") {
+            return Err(anyhow!("тестовый отказ привязки Job Object"));
+        }
         let job = unsafe { CreateJobObjectW(std::ptr::null_mut(), std::ptr::null()) };
         if job.is_null() {
             return Err(anyhow!("CreateJobObjectW failed"));

@@ -26,16 +26,16 @@ QUOTE = "&НаСервере"
 
 
 def _indexer() -> Path:
-    candidates = []
-    if os.environ.get("BSL_INDEXER"):
-        candidates.append(Path(os.environ["BSL_INDEXER"]))
-    candidates.extend(
-        [
-            ROOT / "tools" / "code-index-mcp" / "target" / "release" / "bsl-indexer",
-            ROOT / "tools" / "code-index-mcp" / "target" / "release" / "bsl-indexer.exe",
-        ]
-    )
-    for path in candidates:
+    explicit = os.environ.get("BSL_INDEXER")
+    if explicit:
+        path = Path(explicit)
+        if not path.is_file():
+            pytest.fail(f"BSL_INDEXER does not exist: {path}")
+        return path
+    for path in (
+        ROOT / "tools" / "code-index-mcp" / "target" / "release" / "bsl-indexer",
+        ROOT / "tools" / "code-index-mcp" / "target" / "release" / "bsl-indexer.exe",
+    ):
         if path.is_file():
             return path
     pytest.skip("bsl-indexer is not built")
@@ -289,3 +289,183 @@ def test_stopped_daemon_names_reason_and_next_step():
             assert "Следующий шаг" in text
         finally:
             _close(proc)
+
+
+def _read_quote(rpc) -> str:
+    read = json.loads(
+        _tool_text(
+            rpc(
+                "tools/call",
+                {
+                    "name": "read_file",
+                    "arguments": {"repo": "onec", "path": MODULE, "line_start": 1, "line_end": 1},
+                },
+                5,
+            )
+        )
+    )
+    return read.get("result", read).get("content", "")
+
+
+def test_second_client_on_same_home_is_refused_until_first_closes():
+    exe = _indexer()
+    with tempfile.TemporaryDirectory(prefix="1с два клиента ") as raw:
+        root = Path(raw)
+        mirror = root / "зеркало"
+        home = root / "состояние"
+        shutil.copytree(FIXTURE, mirror)
+        home.mkdir()
+        _index(exe, mirror, home)
+        first = _serve(exe, root, mirror, home)
+        second = None
+        try:
+            first_rpc = _rpc_session(first)
+            assert QUOTE in _read_quote(first_rpc)
+            second = _serve(exe, root, mirror, home)
+            try:
+                second_code = second.wait(8)
+            except subprocess.TimeoutExpired:
+                second.kill()
+                second.wait(5)
+                raise AssertionError("second serve stayed connected to a daemon owned by the first client")
+            err = second.stderr.read() if second.stderr else ""
+            assert second_code != 0
+            assert "Параллельный запуск не поддерживается" in err
+            assert "Следующий шаг" in err
+            assert QUOTE in _read_quote(first_rpc)
+        finally:
+            _close(second)
+            _close(first)
+
+        again = _serve(exe, root, mirror, home)
+        try:
+            again_rpc = _rpc_session(again)
+            assert QUOTE in _read_quote(again_rpc)
+        finally:
+            _close(again)
+
+
+def test_foreign_daemon_in_another_home_keeps_answering():
+    exe = _indexer()
+    with tempfile.TemporaryDirectory(prefix="1с чужой демон ") as raw:
+        root = Path(raw)
+        mirror = root / "зеркало"
+        home = root / "состояние"
+        foreign_mirror = root / "чужое зеркало"
+        foreign_home = root / "чужое состояние"
+        shutil.copytree(FIXTURE, mirror)
+        shutil.copytree(FIXTURE, foreign_mirror)
+        home.mkdir()
+        foreign_home.mkdir()
+        _index(exe, mirror, home)
+        _index(exe, foreign_mirror, foreign_home)
+        (foreign_home / "daemon.toml").write_text(
+            '[daemon]\nhttp_host = "127.0.0.1"\nhttp_port = 0\n[[paths]]\npath = '
+            + json.dumps(foreign_mirror.as_posix(), ensure_ascii=False)
+            + '\nalias = "onec"\nlanguage = "bsl"\n',
+            encoding="utf-8",
+        )
+        foreign_env = dict(
+            os.environ,
+            CODE_INDEX_HOME=str(foreign_home),
+            CODE_INDEX_DAEMON_DETACHED="1",
+            NO_COLOR="1",
+        )
+        foreign = subprocess.Popen(
+            [str(exe), "daemon", "run"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=foreign_env,
+        )
+        proc = None
+        try:
+            deadline = time.monotonic() + 30
+            foreign_runtime = None
+            while time.monotonic() < deadline and foreign.poll() is None:
+                runtime_path = foreign_home / "daemon.json"
+                if runtime_path.is_file():
+                    foreign_runtime = json.loads(runtime_path.read_text(encoding="utf-8"))
+                    if foreign_runtime.get("pid") == foreign.pid:
+                        break
+                time.sleep(0.1)
+            assert foreign_runtime is not None
+            assert foreign_runtime["pid"] == foreign.pid
+            proc = _serve(exe, root, mirror, home)
+            rpc = _rpc_session(proc)
+            assert QUOTE in _read_quote(rpc)
+            _close(proc)
+            proc = None
+            assert foreign.poll() is None
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(
+                f"http://127.0.0.1:{foreign_runtime['http_port']}/health", timeout=3
+            ) as response:
+                health = json.load(response)
+            assert health["pid"] == foreign.pid
+            assert health["paths"][0]["status"] == "ready"
+        finally:
+            _close(proc)
+            if foreign.poll() is None:
+                foreign.terminate()
+                try:
+                    foreign.wait(5)
+                except subprocess.TimeoutExpired:
+                    foreign.kill()
+                    foreign.wait(5)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Job Object cleanup")
+def test_failed_job_attach_stops_the_child_daemon():
+    exe = _indexer()
+    with tempfile.TemporaryDirectory(prefix="1с job ") as raw:
+        root = Path(raw)
+        mirror = root / "зеркало"
+        home = root / "состояние"
+        shutil.copytree(FIXTURE, mirror)
+        home.mkdir()
+        _index(exe, mirror, home)
+        before = _bsl_pids()
+        proc = subprocess.run(
+            [str(exe), "serve", "--path", f"onec={mirror}", "--transport", "stdio"],
+            cwd=str(root),
+            env=dict(
+                os.environ,
+                CODE_INDEX_HOME=str(home),
+                CODE_INDEX_TEST_FAIL_JOB_ATTACH="1",
+                NO_COLOR="1",
+            ),
+            input="",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=20,
+        )
+        text = (proc.stderr or "") + (proc.stdout or "")
+        assert proc.returncode != 0
+        assert "Job Object" in text
+        assert "Дочерний процесс остановлен" in text
+        leftover = _bsl_pids() - before
+        assert not leftover
+        assert not (home / "daemon.json").exists()
+
+
+def _bsl_pids() -> set[int]:
+    if os.name != "nt":
+        return set()
+    probe = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'bsl-indexer.exe' } | ForEach-Object { $_.ProcessId }",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    pids = set()
+    for line in probe.stdout.splitlines():
+        line = line.strip()
+        if line.isdigit():
+            pids.add(int(line))
+    return pids
