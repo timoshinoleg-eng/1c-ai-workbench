@@ -675,6 +675,7 @@
       user-select: text;
       cursor: text;
     }
+    .srclink:focus-visible { outline-offset: -2px; }
     .copy-fail {
       margin: 4px 0 0;
       color: var(--err-ink);
@@ -1354,7 +1355,18 @@
             art.className = "artifact";
             var link = document.createElement("code");
             link.className = "srclink";
+            link.tabIndex = 0;
             link.textContent = sourceLink(hit);
+            link.addEventListener("focus", function () {
+              var range = document.createRange();
+              range.selectNodeContents(link);
+              var sel = window.getSelection();
+              sel.removeAllRanges();
+              sel.addRange(range);
+            });
+            link.addEventListener("keydown", function (event) {
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") event.stopPropagation();
+            });
             art.appendChild(link);
             body.appendChild(art);
           }
@@ -1517,6 +1529,8 @@
           }
           announce("Не удалось скопировать. Скопируйте ссылку вручную");
           renderWork();
+          var manual = resultsEl.querySelector(".srclink");
+          if (manual) manual.focus();
         };
         var viaFallback = function () {
           if (fallbackCopy(link)) succeed();
@@ -1720,7 +1734,7 @@
             search.focus();
           }
         } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && state.phase === "ready" && !typing && !dialog.open && matches().length) {
-          if (event.target && event.target.classList && event.target.classList.contains("card")) return;
+          if (event.target && event.target.classList && (event.target.classList.contains("card") || event.target.classList.contains("srclink"))) return;
           event.preventDefault();
           moveSelection(event.key === "ArrowDown" ? 1 : -1);
         }
