@@ -19,6 +19,10 @@ python scripts/29_render_document_passport.py path/to/findings.json --output pas
 python scripts/30_import_passport_draft.py --profile get_object_profile.json --grep-code grep_code.json --snapshot-id synthetic-prihod-import --snapshot-date 2026-12-20 --output draft.findings.json
 ```
 
+Из stdio сохраняется не вся строка JSON-RPC, а JSON инструмента. У `tools/call` он лежит в `result.content[0].text` (строка, её нужно разобрать). У `get_object_profile` то же значение уже объектом в `result.structuredContent`. У `grep_code` `structuredContent` нет. Сервер снимает `_meta` до выдачи клиенту, поэтому сохранённый объект — `{result: ...}` без `_meta`. Поля ответа не переписываются. Вся строка JSON-RPC импортёру не подходит: её `result` — конверт MCP (`content`, `isError`), а не ответ инструмента.
+
+Это проверка формата на синтетике репозитория, не прогон живой 1С. Снимок stdio и команда — в тесте `tests/test_passport_mcp_stdio.py`.
+
 Контракт сверен по коду этой сборки, не по живой 1С. `get_object_profile`
 описан в `tools/code-index-mcp/crates/bsl-extension/src/tools/get_object_profile.rs`
 и заворачивается в `{result, _meta}` в `tools/mod.rs`. Фрагмент BSL и номер
