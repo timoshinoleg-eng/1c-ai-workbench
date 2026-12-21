@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"result\":{\"data_links\":{\"writes_to_registers\":[\"AccumulationRegister.ОстаткиПроб\",\"InformationRegister.ЦеныПроб\"]},\"forms\":[],\"found\":true,\"full_name\":\"Document.ПеремещениеПроб\",\"meta_type\":\"Document\",\"modules\":[{\"code_path\":\"Documents/ПеремещениеПроб/Ext/ObjectModule.bsl\",\"extension_name\":\"\",\"module_type\":\"ObjectModule\"},{\"code_path\":\"extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl\",\"extension_name\":\"extensions/Расш_Пробы\",\"module_type\":\"ObjectModule\"}],\"name\":\"ПеремещениеПроб\",\"structure\":{\"attributes\":[],\"dimensions\":[],\"posting\":{\"Posting\":\"Allow\"},\"resources\":[],\"tabular_sections\":[]},\"synonym\":\"Перемещение проб\"}}"
+      }
+    ],
+    "isError": false
+  }
+}

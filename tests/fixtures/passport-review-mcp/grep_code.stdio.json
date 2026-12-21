@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"result\":{\"files\":{\"AccumulationRegisters/ОстаткиПроб.xml\":[\"5:       <Name>ОстаткиПроб</Name>\"],\"CommonModules/ПроведениеПоПодписке/Ext/Module.bsl\":[\"2:     Движение = Источник.Движения.ОстаткиПроб.Добавить();\",\"3:     Выполнить(ИмяМетода);\"],\"Documents/ПеремещениеПроб.xml\":[\"14:         <xr:Item xsi:type=\\\"xr:MDObjectRef\\\">AccumulationRegister.ОстаткиПроб</xr:Item>\",\"15:         <xr:Item xsi:type=\\\"xr:MDObjectRef\\\">InformationRegister.ЦеныПроб</xr:Item>\"],\"Documents/ПеремещениеПроб/Ext/ObjectModule.bsl\":[\"2:     Движения.ОстаткиПроб.Записывать = Истина;\",\"3:     Движение = Движения.ОстаткиПроб.Добавить();\",\"5:     Выполнить(ИмяМетода);\"],\"InformationRegisters/ЦеныПроб.xml\":[\"5:       <Name>ЦеныПроб</Name>\"],\"extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl\":[\"2:     Движения.ОстаткиПроб.Записывать = Истина;\",\"3:     Движение = Движения.ОстаткиПроб.ДобавитьПриход();\"]},\"limit\":30,\"shown\":10,\"truncated\":false}}"
+      }
+    ],
+    "isError": false
+  }
+}
