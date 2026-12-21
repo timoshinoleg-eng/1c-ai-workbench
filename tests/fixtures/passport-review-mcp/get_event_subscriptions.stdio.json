@@ -1,0 +1,4 @@
+{
+  "jsonrpc": "2.0", "id": 5,
+  "result": {"content": [{"type": "text", "text": "{\"result\":{\"subscriptions\":[{\"name\":\"ПроведениеПоПодписке\",\"event\":\"ОбработкаПроведения\",\"handler_module\":\"ПроведениеПоПодписке\",\"handler_proc\":\"ПроведениеПоПодпискеОбработкаПроведения\",\"sources_count\":1,\"matches_source\":true}],\"count\":1,\"total\":1,\"truncated\":false,\"limit\":50}}"}], "isError": false}
+}
