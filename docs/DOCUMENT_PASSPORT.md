@@ -59,7 +59,7 @@ python scripts/31_check_passport_links.py findings.json --export-root export --m
 | --- | --- | --- |
 | `get_object_profile` | Структура, формы, модули (`extension_name`, `code_path`), `data_links.writes_to_registers` | Процедура, диапазон строк, цитата. Регистры здесь — декларативные рёбра recorder |
 | `get_register_writers` | Имена в `writers` и `writes_to` | Код проведения. Отдельного инструмента `posting_map` в репозитории нет, карта движений — это этот ответ |
-| Поиск по расширениям | Пустое `extension_name` означает базу. `metadata_code_usages` даёт файл и строку, `search_text` — путь и snippet | Общей схемы с профилем и картой движений нет: нет владельца вместе с цитатой и статусом проверки |
+| Поиск по расширениям | Пустой `extension_name` означает базу. `metadata_code_usages` даёт файл и строку, `search_text` — путь и snippet | Общей схемы с профилем и картой движений нет: нет владельца вместе с цитатой и статусом проверки |
 
 Вход команды — схема `1c-document-passport-findings` версии 1, поле
 `provenance` равно `operator-reviewed-findings`. Прямой ответ MCP отвергается.
