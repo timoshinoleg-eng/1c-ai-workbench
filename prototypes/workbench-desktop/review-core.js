@@ -1,0 +1,203 @@
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.WorkbenchReview = api;
+}(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  const FINDINGS_SCHEMA = '1c-document-passport-findings';
+  const REPORT_SCHEMA = '1c-document-passport-link-check';
+  const PROVENANCE = new Set(['operator-reviewed-findings', 'imported-unreviewed']);
+
+  class ReviewInputError extends Error {
+    constructor(message) {
+      super(message);
+      this.name = 'ReviewInputError';
+    }
+  }
+
+  function isObject(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  }
+
+  function parseJson(text, label) {
+    if (typeof text !== 'string' || !text.trim()) {
+      throw new ReviewInputError(label + ': файл пуст. Выберите JSON с данными.');
+    }
+    let value;
+    try {
+      value = JSON.parse(text);
+    } catch (error) {
+      throw new ReviewInputError(label + ': не удалось разобрать JSON. ' + error.message);
+    }
+    if (!isObject(value)) {
+      throw new ReviewInputError(label + ': корень JSON должен быть объектом.');
+    }
+    return value;
+  }
+
+  function checkHeader(value, schema, label) {
+    if (value.schema !== schema) {
+      throw new ReviewInputError(label + ': неподдерживаемое поле schema; ожидается ' + schema + '.');
+    }
+    if (value.schema_version !== 1) {
+      throw new ReviewInputError(label + ': неподдерживаемая версия ' + String(value.schema_version) + '; поддерживается только версия 1.');
+    }
+  }
+
+  function parseFindings(text) {
+    const value = parseJson(text, 'findings.json');
+    checkHeader(value, FINDINGS_SCHEMA, 'findings.json');
+    if (!PROVENANCE.has(value.provenance)) {
+      throw new ReviewInputError('findings.json: неизвестное provenance.');
+    }
+    if (!isObject(value.snapshot) || typeof value.snapshot.id !== 'string' || !value.snapshot.id.trim()) {
+      throw new ReviewInputError('findings.json: snapshot.id должен быть непустой строкой.');
+    }
+    if (!isObject(value.object) || typeof value.object.full_name !== 'string' || !value.object.full_name.trim()) {
+      throw new ReviewInputError('findings.json: object.full_name должен быть непустой строкой.');
+    }
+    if (!Array.isArray(value.findings)) {
+      throw new ReviewInputError('findings.json: findings должен быть массивом.');
+    }
+    const ids = new Set();
+    value.findings.forEach((item) => {
+      if (!isObject(item) || typeof item.id !== 'string' || !item.id.trim()) {
+        throw new ReviewInputError('findings.json: каждая находка должна быть объектом с непустым id.');
+      }
+      if (ids.has(item.id)) {
+        throw new ReviewInputError('findings.json: идентификатор находки повторяется: ' + item.id + '.');
+      }
+      ids.add(item.id);
+    });
+    return value;
+  }
+
+  function parseLinkCheck(text) {
+    const value = parseJson(text, 'link-check.json');
+    checkHeader(value, REPORT_SCHEMA, 'link-check.json');
+    if (typeof value.snapshot_id !== 'string' || !value.snapshot_id.trim() || !PROVENANCE.has(value.provenance)) {
+      throw new ReviewInputError('link-check.json: нужны snapshot_id и известное provenance.');
+    }
+    if (!Array.isArray(value.results)) {
+      throw new ReviewInputError('link-check.json: results должен быть массивом.');
+    }
+    const ids = new Set();
+    value.results.forEach((item) => {
+      if (!isObject(item) || typeof item.id !== 'string' || !item.id.trim()) {
+        throw new ReviewInputError('link-check.json: каждый результат должен быть объектом с непустым id.');
+      }
+      if (ids.has(item.id)) {
+        throw new ReviewInputError('link-check.json: идентификатор результата повторяется: ' + item.id + '.');
+      }
+      ids.add(item.id);
+      for (const area of ['text', 'files', 'owner']) {
+        if (!isObject(item[area]) || typeof item[area].status !== 'string') {
+          throw new ReviewInputError('link-check.json: у результата ' + item.id + ' отсутствует статус ' + area + '.');
+        }
+      }
+    });
+    return value;
+  }
+
+  function normalizedPath(value) {
+    if (typeof value !== 'string') return null;
+    const text = value.trim().replace(/\\/g, '/');
+    if (!text || /[\u0000-\u001f\u007f`]/.test(text) || text.startsWith('/') || /^[A-Za-z]:/.test(text)) return null;
+    if (text.includes(':') || text.includes('?') || text.includes('#')) return null;
+    const parts = text.split('/');
+    if (parts.some((part) => !part || part === '.' || part === '..')) return null;
+    return text;
+  }
+
+  function joinReport(findings, report) {
+    if (report === null || typeof report === 'undefined') return null;
+    if (findings.snapshot.id !== report.snapshot_id) {
+      throw new ReviewInputError('link-check.json: snapshot_id не совпадает со снимком findings.json. Отчёт не применён.');
+    }
+    if (findings.provenance !== report.provenance) {
+      throw new ReviewInputError('link-check.json: provenance не совпадает с findings.json. Отчёт не применён.');
+    }
+    const expected = new Set(findings.findings.map((item) => item.id));
+    const actual = new Set(report.results.map((item) => item.id));
+    if (expected.size !== actual.size || [...expected].some((id) => !actual.has(id))) {
+      throw new ReviewInputError('link-check.json: набор id не совпадает с findings.json; есть отсутствующие, лишние или неизвестные записи. Отчёт не применён.');
+    }
+    const findingById = new Map(findings.findings.map((item) => [item.id, item]));
+    const joined = new Map();
+    report.results.forEach((result) => {
+      const finding = findingById.get(result.id);
+      const findingPath = normalizedPath(finding.path);
+      const resultPath = normalizedPath(result.path);
+      const bothPathsAbsent = (finding.path === null || typeof finding.path === 'undefined') && result.path === null;
+      if (!bothPathsAbsent && (findingPath === null || resultPath === null || findingPath !== resultPath)) {
+        throw new ReviewInputError('link-check.json: path результата ' + result.id + ' не совпадает с безопасным путём находки. Отчёт не применён.');
+      }
+      joined.set(result.id, result);
+    });
+    return joined;
+  }
+
+  function validRange(item) {
+    return Number.isInteger(item.line_start) && Number.isInteger(item.line_end) && item.line_start >= 1 && item.line_end >= item.line_start;
+  }
+
+  function sourceLink(snapshot, item) {
+    const path = normalizedPath(item.path);
+    const snapshotId = snapshot && typeof snapshot.id === 'string' ? snapshot.id.trim() : '';
+    if (!path || !validRange(item) || !snapshotId || /[\\/?#\u0000-\u001f\u007f]/.test(snapshotId)) return null;
+    return 'source://' + snapshotId + '/' + path + '#L' + item.line_start + '-L' + item.line_end;
+  }
+
+  function viewModel(findings, joined) {
+    return findings.findings.map((finding) => {
+      const report = joined ? joined.get(finding.id) : null;
+      const quoteMatched = Boolean(report && report.text.status === 'match');
+      const operatorReviewed = finding.status === 'confirmed' && findings.provenance === 'operator-reviewed-findings';
+      const ownerAmbiguous = Boolean(report && report.owner.status === 'ambiguous');
+      const allLinksMatch = Boolean(report && ['text', 'files', 'owner'].every((area) => report[area].status === 'match'));
+      const needsReview = !operatorReviewed || !allLinksMatch;
+      const attention = [];
+      if (!report) attention.push('Отчёт проверки ссылок не импортирован: цитата, файл и владелец не проверены.');
+      if (!operatorReviewed) attention.push('Оператор вывод не подтвердил; статус исходной находки: ' + String(finding.status || 'не указан') + '.');
+      if (report) {
+        for (const area of ['text', 'owner', 'files']) {
+          if (report[area].status !== 'match') {
+            attention.push((typeof report[area].message === 'string' ? report[area].message : 'Требуется сверка: ' + area + '.'));
+          }
+        }
+      }
+      return {
+        id: finding.id,
+        finding,
+        report,
+        path: normalizedPath(finding.path) || (typeof finding.path === 'string' ? finding.path : 'Путь не указан'),
+        quoteMatched,
+        operatorReviewed,
+        ownerAmbiguous,
+        needsReview,
+        attention,
+        link: sourceLink(findings.snapshot, finding)
+      };
+    });
+  }
+
+  function summary(rows) {
+    return {
+      quoteMatched: rows.filter((row) => row.quoteMatched).length,
+      operatorReviewed: rows.filter((row) => row.operatorReviewed).length,
+      needsReview: rows.filter((row) => row.needsReview).length
+    };
+  }
+
+  return {
+    ReviewInputError,
+    parseFindings,
+    parseLinkCheck,
+    joinReport,
+    normalizedPath,
+    sourceLink,
+    viewModel,
+    summary
+  };
+}));
