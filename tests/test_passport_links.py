@@ -140,6 +140,31 @@ def test_exact_match_has_independent_file_and_owner_statuses(tmp_path: Path) -> 
     assert json.dumps(payload, ensure_ascii=False, sort_keys=True) == original
 
 
+def test_findings_sha256_uses_the_same_exact_bytes_that_are_decoded(tmp_path: Path, monkeypatch: Any) -> None:
+    findings, export, _ = _inputs(tmp_path)
+    original = findings.read_bytes()
+    reads = 0
+    real_read_bytes = Path.read_bytes
+
+    def observing_read_bytes(path: Path) -> bytes:
+        nonlocal reads
+        if path == findings:
+            reads += 1
+        return real_read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", observing_read_bytes)
+    first = checker.check_links(findings, export)
+    assert reads == 1
+    assert first["schema_version"] == 1
+    assert first["findings_sha256"] == hashlib.sha256(original).hexdigest()
+
+    findings.write_bytes(original.replace(b"\n", b"\r\n"))
+    second = checker.check_links(findings, export)
+    assert second["findings_sha256"] == hashlib.sha256(findings.read_bytes()).hexdigest()
+    assert second["findings_sha256"] != first["findings_sha256"]
+    assert second["results"] == first["results"]
+
+
 def test_unique_shifted_quote_reports_its_actual_range(tmp_path: Path) -> None:
     content = "0\n1\n2\n3\n4\nПервая строка;\nВторая строка;\n7\n".encode()
     findings, export, _ = _inputs(tmp_path, content=content)

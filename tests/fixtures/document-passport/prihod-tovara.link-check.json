@@ -3,6 +3,7 @@
   "schema_version": 1,
   "snapshot_id": "synthetic-prihod-2026-12-20",
   "provenance": "operator-reviewed-findings",
+  "findings_sha256": "9a8e7f69e63c02d2c79979091f96a20171b467f56a0fe88a505fcc29be7b1b71",
   "scope": {
     "text_coverage": "findings_with_citations_only",
     "manifest_coverage": "listed_cited_files_only",

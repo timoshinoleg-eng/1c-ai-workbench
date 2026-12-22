@@ -1,0 +1,139 @@
+
+> workbench-desktop-offline-review@0.0.0 test
+> node --test tests/review-core.test.js
+
+✖ imports the published normal findings and link-check artifacts (4.2189ms)
+✖ a legacy report imports only as unverified assertions (1.0755ms)
+✔ keeps quote match separate from operator review (2.7509ms)
+✔ an ambiguous owner requires review even when text and operator status match (1.4898ms)
+✔ rejects empty and malformed JSON with a readable error (1.8429ms)
+✔ rejects unsupported findings and report versions (2.9037ms)
+✔ rejects wrong schemas and invalid roots (0.735ms)
+✔ joins only a complete exact id set without duplicates (0.8856ms)
+✔ refuses a report from another snapshot or provenance (0.9888ms)
+✔ refuses a report row whose path does not match its finding (0.7634ms)
+✔ does not create links for arbitrary protocols, absolute paths or traversal (0.6795ms)
+✔ normalizes safe Windows separators without opening the path (0.2761ms)
+✔ a missing report never confirms a citation (0.4837ms)
+✔ public invalid references remain visible but cannot produce a link (0.7591ms)
+✖ altered quote, lines and owner cannot keep positive statuses on a hash mismatch (4.1252ms)
+✖ reordered or reserialized JSON rows have a different byte binding (1.2125ms)
+✖ mixing two runs cannot establish a content binding (1.0116ms)
+✖ a present invalid findings hash is rejected (1.9674ms)
+✖ unavailable local SHA-256 is explicit and never counts as a match (0.6368ms)
+✖ UTF-8 and LF versus CRLF are hashed as exact bytes (0.6639ms)
+✖ a draft subscription without a quote never completes review (3.1497ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 12
+ℹ fail 9
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 316.7684
+
+✖ failing tests:
+
+test at tests\review-core.test.js:18:1
+✖ imports the published normal findings and link-check artifacts (4.2189ms)
+  TypeError: Review.findingsBinding is not a function
+      at TestContext.<anonymous> (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-core.test.js:22:32)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.start (node:internal/test_runner/test:1262:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17)
+
+test at tests\review-core.test.js:36:1
+✖ a legacy report imports only as unverified assertions (1.0755ms)
+  TypeError: Review.findingsBinding is not a function
+      at TestContext.<anonymous> (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-core.test.js:42:32)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+
+test at tests\review-core.test.js:176:1
+✖ altered quote, lines and owner cannot keep positive statuses on a hash mismatch (4.1252ms)
+  TypeError: Review.findingsBinding is not a function
+      at TestContext.<anonymous> (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-core.test.js:191:32)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at tests\review-core.test.js:201:1
+✖ reordered or reserialized JSON rows have a different byte binding (1.2125ms)
+  TypeError: Review.findingsBinding is not a function
+      at TestContext.<anonymous> (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-core.test.js:212:34)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at tests\review-core.test.js:218:1
+✖ mixing two runs cannot establish a content binding (1.0116ms)
+  TypeError: Review.findingsBinding is not a function
+      at TestContext.<anonymous> (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-core.test.js:222:32)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at tests\review-core.test.js:228:1
+✖ a present invalid findings hash is rejected (1.9674ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception.
+      at TestContext.<anonymous> (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-core.test.js:232:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: /findings_sha256|SHA-256/i,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at tests\review-core.test.js:236:1
+✖ unavailable local SHA-256 is explicit and never counts as a match (0.6368ms)
+  TypeError: Review.findingsBinding is not a function
+      at TestContext.<anonymous> (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-core.test.js:240:32)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at tests\review-core.test.js:251:1
+✖ UTF-8 and LF versus CRLF are hashed as exact bytes (0.6639ms)
+  TypeError: Review.findingsBinding is not a function
+      at TestContext.<anonymous> (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-core.test.js:253:27)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at tests\review-core.test.js:266:1
+✖ a draft subscription without a quote never completes review (3.1497ms)
+  TypeError: Review.findingsBinding is not a function
+      at TestContext.<anonymous> (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-core.test.js:294:32)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)

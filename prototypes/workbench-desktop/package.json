@@ -1,0 +1,13 @@
+{
+  "name": "workbench-desktop-offline-review",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Development-only tests for the dependency-free offline review screen",
+  "scripts": {
+    "test": "node --test tests/review-core.test.js",
+    "test:browser": "node tests/review-browser.js && node --test tests/review-async-browser.js"
+  },
+  "devDependencies": {
+    "playwright": "1.58.2"
+  }
+}
