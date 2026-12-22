@@ -286,13 +286,126 @@ def capture(export_root: Path, declaration_path: Path | None) -> dict[str, Any]:
         "format": "1c-designer-xml-hierarchical",
         "declaration": declaration,
         "declaration_sha256": declaration_sha256,
-        "file_count": len(files),
+        "file_count": manifest["file_count"],
         "issues": issues,
         "manifest": manifest,
         "evidence_limits": {
             "sha256": "SHA-256 доказывает только тождество учтённых исходных байтов; это не доказательство истинности метаданных, свежести или полноты выгрузки.",
             "extensions": "Активность расширений является декларацией оператора и никогда не выводится из наличия папки.",
             "versions": "Версии записаны из декларации оператора и не сверены с живой базой или метаданными.",
+            "format": "EDT, DT, CF и CFE не поддерживаются; содержимое BSL не анализируется и в отчёт не включается.",
+        },
+    }
+
+
+def _load_baseline(path: Path) -> dict[str, Any]:
+    payload = json.loads(path.read_bytes().decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise PreflightError("Исходный отчёт должен быть JSON-объектом.")
+    if payload.get("schema") != REPORT_SCHEMA or payload.get("schema_version") != SCHEMA_VERSION or payload.get("operation") != "capture":
+        raise PreflightError("Ожидается исходный capture-отчёт 1c-export-preflight-report версии 1.")
+    allowed_statuses = {
+        "ok",
+        "missing_configuration",
+        "declared_extension_missing",
+        "extension_activity_unknown",
+        "file_unavailable",
+        "unsupported_format",
+    }
+    if payload.get("status") not in allowed_statuses or not isinstance(payload.get("completeness_confirmed"), bool):
+        raise PreflightError("Исходный отчёт содержит неизвестный статус комплектности.")
+    if payload["completeness_confirmed"] != (payload["status"] == "ok"):
+        raise PreflightError("Исходный отчёт противоречит своему статусу комплектности.")
+    manifest = payload.get("manifest")
+    if not isinstance(manifest, dict) or manifest.get("schema") != MANIFEST_SCHEMA or manifest.get("schema_version") != SCHEMA_VERSION:
+        raise PreflightError("В исходном отчёте нет манифеста версии 1.")
+    rows = manifest.get("files")
+    if not isinstance(rows, list):
+        raise PreflightError("manifest.files исходного отчёта должен быть массивом.")
+    files: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {"path", "size", "sha256"}:
+            raise PreflightError("Каждая запись исходного манифеста задаётся полями path, size, sha256.")
+        relative = _safe_relative(row["path"])
+        size, sha256 = row["size"], row["sha256"]
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise PreflightError("Размер файла в исходном манифесте должен быть неотрицательным целым.")
+        if not isinstance(sha256, str) or len(sha256) != 64 or sha256 != sha256.lower():
+            raise PreflightError("SHA-256 файла в исходном манифесте имеет неверный формат.")
+        try:
+            int(sha256, 16)
+        except ValueError as exc:
+            raise PreflightError("SHA-256 файла в исходном манифесте имеет неверный формат.") from exc
+        if relative in seen:
+            raise PreflightError("Пути в исходном манифесте не должны повторяться.")
+        seen.add(relative)
+        files.append({"path": relative, "size": size, "sha256": sha256})
+    if [row["path"] for row in files] != sorted(seen):
+        raise PreflightError("Пути исходного манифеста не отсортированы канонически.")
+    core = {"schema": MANIFEST_SCHEMA, "schema_version": SCHEMA_VERSION, "files": files}
+    expected = hashlib.sha256(_canonical_bytes(core)).hexdigest()
+    if manifest.get("sha256") != expected or manifest.get("file_count") != len(files) or payload.get("file_count") != len(files):
+        raise PreflightError("Канонический дайджест или количество файлов исходного манифеста не совпадает.")
+    return {"payload": payload, "files": files, "manifest_sha256": expected}
+
+
+def verify(export_root: Path, baseline_path: Path) -> dict[str, Any]:
+    baseline = _load_baseline(baseline_path)
+    baseline_report = baseline["payload"]
+    baseline_files = baseline["files"]
+    files: list[dict[str, Any]] = []
+    issues: list[dict[str, str]] = []
+    try:
+        root_metadata = export_root.lstat()
+        if _is_reparse(export_root, root_metadata) or not stat.S_ISDIR(root_metadata.st_mode):
+            issues.append(_issue("export_root_unavailable", ".", "Текущий корень не является безопасной папкой выгрузки."))
+        else:
+            files, issues = scan_snapshot(export_root)
+    except OSError:
+        issues.append(_issue("export_root_unavailable", ".", "Текущий корень выгрузки недоступен."))
+
+    if not issues:
+        for row in baseline_files:
+            state, required_issue = _required_file_state(export_root, row["path"])
+            if state == "unavailable" and required_issue is not None:
+                issues.append(required_issue)
+    unique_issues = {(row["code"], row["path"]): row for row in issues}
+    issues = sorted(unique_issues.values(), key=lambda row: (row["path"], row["code"]))
+
+    old = {row["path"]: row for row in baseline_files}
+    new = {row["path"]: row for row in files}
+    changes = {
+        "added": sorted(new.keys() - old.keys()),
+        "removed": sorted(old.keys() - new.keys()),
+        "modified": sorted(path for path in old.keys() & new.keys() if (old[path]["size"], old[path]["sha256"]) != (new[path]["size"], new[path]["sha256"])),
+    }
+    if issues:
+        status = "file_unavailable"
+    elif any(changes.values()):
+        status = "snapshot_changed"
+    else:
+        status = "unchanged"
+    current_manifest = _manifest(files)
+    return {
+        "schema": REPORT_SCHEMA,
+        "schema_version": SCHEMA_VERSION,
+        "operation": "verify",
+        "status": status,
+        "completeness_confirmed": status == "unchanged" and baseline_report["completeness_confirmed"],
+        "format": "1c-designer-xml-hierarchical",
+        "baseline_status": baseline_report["status"],
+        "baseline_declaration_sha256": baseline_report.get("declaration_sha256"),
+        "baseline_manifest_sha256": baseline["manifest_sha256"],
+        "current_manifest_sha256": current_manifest["sha256"],
+        "file_count": len(files),
+        "changes": changes,
+        "issues": issues,
+        "current_manifest": current_manifest,
+        "evidence_limits": {
+            "sha256": "SHA-256 доказывает только тождество учтённых исходных байтов; это не доказательство истинности метаданных, свежести или полноты выгрузки.",
+            "extensions": "Активность расширений остаётся декларацией оператора из capture; verify её не проверяет и не повышает доверие.",
+            "versions": "Версии не сверяются с живой базой или метаданными при повторной проверке.",
             "format": "EDT, DT, CF и CFE не поддерживаются; содержимое BSL не анализируется и в отчёт не включается.",
         },
     }
@@ -327,6 +440,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     capture_parser.add_argument("--export-root", type=Path, required=True, help="Корень XML-выгрузки Конфигуратора")
     capture_parser.add_argument("--declaration", type=Path, help="JSON активных расширений и версий от оператора")
     capture_parser.add_argument("--output", type=Path, required=True, help="Новый JSON вне выгрузки; не перезаписывается")
+    verify_parser = subparsers.add_parser("verify", help="Сравнить текущий срез с исходным capture-манифестом")
+    verify_parser.add_argument("--export-root", type=Path, required=True, help="Корень текущей XML-выгрузки")
+    verify_parser.add_argument("--baseline", type=Path, required=True, help="Исходный capture JSON; не изменяется")
+    verify_parser.add_argument("--output", type=Path, required=True, help="Новый JSON сравнения вне выгрузки")
     return parser.parse_args(argv)
 
 
@@ -341,14 +458,17 @@ def main(argv: list[str] | None = None) -> int:
         print("Отказ: выходной путь уже существует; прежний отчёт не изменён.", file=sys.stderr)
         return 1
     try:
-        report = capture(export_root, args.declaration)
+        if args.command == "capture":
+            report = capture(export_root, args.declaration)
+        else:
+            report = verify(export_root, args.baseline)
         _create_new_file(output, (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError, PreflightError) as exc:
         print(f"Входной контроль не выполнен: {exc}", file=sys.stderr)
         return 1
     print(f"STATUS={report['status']}")
     print(f"FILES={report['file_count']}")
-    return 0 if report["status"] == "ok" else 2
+    return 0 if report["status"] in {"ok", "unchanged"} else 2
 
 
 if __name__ == "__main__":

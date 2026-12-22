@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "35_export_preflight.py"
 
 
-class ExportPreflightCaptureTests(unittest.TestCase):
+class ExportPreflightTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(prefix="preflight-тест-")
         self.home = Path(self.temporary.name)
@@ -66,6 +66,8 @@ class ExportPreflightCaptureTests(unittest.TestCase):
         self.assertTrue(target.is_file(), "JSON-отчёт не создан")
         return json.loads(target.read_text(encoding="utf-8"))
 
+
+class ExportPreflightCaptureTests(ExportPreflightTestCase):
     def test_valid_capture_is_canonical_and_privacy_safe(self) -> None:
         self.make_valid_export()
         self.write_declaration()
@@ -155,6 +157,7 @@ class ExportPreflightCaptureTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(self.read_report()["status"], "unsupported_format")
+        self.assertEqual(self.read_report()["file_count"], self.read_report()["manifest"]["file_count"])
 
     def test_archive_file_is_unsupported(self) -> None:
         archive = self.home / "выгрузка.dt"
@@ -252,6 +255,180 @@ class ExportPreflightCaptureTests(unittest.TestCase):
 
         self.assertEqual(second.returncode, 1)
         self.assertEqual(self.output.read_bytes(), before)
+
+
+class ExportPreflightVerifyTests(ExportPreflightTestCase):
+    def capture_baseline(self, with_declaration: bool = True) -> bytes:
+        self.make_valid_export()
+        if with_declaration:
+            self.write_declaration()
+        arguments: list[object] = ["capture", "--export-root", self.export]
+        if with_declaration:
+            arguments.extend(["--declaration", self.declaration])
+        arguments.extend(["--output", self.output])
+        result = self.run_cli(*arguments)
+        self.assertEqual(result.returncode, 0 if with_declaration else 2, result.stderr)
+        return self.output.read_bytes()
+
+    def run_verify(self, output: Path | None = None, baseline: Path | None = None) -> subprocess.CompletedProcess[str]:
+        return self.run_cli(
+            "verify",
+            "--export-root",
+            self.export,
+            "--baseline",
+            baseline or self.output,
+            "--output",
+            output or self.home / "результаты проверки" / "verify.json",
+        )
+
+    def test_unchanged_snapshot_preserves_baseline_and_sources(self) -> None:
+        baseline_before = self.capture_baseline()
+        sources_before = {path.relative_to(self.export).as_posix(): path.read_bytes() for path in self.export.rglob("*") if path.is_file()}
+        verified = self.home / "результаты проверки" / "verify.json"
+
+        result = self.run_verify()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = self.read_report(verified)
+        baseline = self.read_report(self.output)
+        self.assertEqual(report["status"], "unchanged")
+        self.assertTrue(report["completeness_confirmed"])
+        self.assertEqual(report["changes"], {"added": [], "removed": [], "modified": []})
+        self.assertEqual(report["baseline_manifest_sha256"], baseline["manifest"]["sha256"])
+        self.assertEqual(report["current_manifest_sha256"], baseline["manifest"]["sha256"])
+        self.assertEqual(self.output.read_bytes(), baseline_before)
+        sources_after = {path.relative_to(self.export).as_posix(): path.read_bytes() for path in self.export.rglob("*") if path.is_file()}
+        self.assertEqual(sources_after, sources_before)
+
+    def test_added_file_is_detected(self) -> None:
+        self.capture_baseline()
+        added = self.export / "CommonModules" / "Общий" / "Ext" / "New.bsl"
+        added.write_bytes(b"synthetic-added")
+
+        result = self.run_verify()
+
+        self.assertEqual(result.returncode, 2, result.stderr)
+        report = self.read_report(self.home / "результаты проверки" / "verify.json")
+        self.assertEqual(report["status"], "snapshot_changed")
+        self.assertFalse(report["completeness_confirmed"])
+        self.assertEqual(report["changes"]["added"], ["CommonModules/Общий/Ext/New.bsl"])
+        self.assertEqual(report["changes"]["removed"], [])
+        self.assertEqual(report["changes"]["modified"], [])
+
+    def test_removed_file_is_detected(self) -> None:
+        self.capture_baseline()
+        (self.export / "CommonModules" / "Общий" / "Ext" / "Module.bsl").unlink()
+
+        result = self.run_verify()
+
+        self.assertEqual(result.returncode, 2, result.stderr)
+        report = self.read_report(self.home / "результаты проверки" / "verify.json")
+        self.assertEqual(report["status"], "snapshot_changed")
+        self.assertEqual(report["changes"]["removed"], ["CommonModules/Общий/Ext/Module.bsl"])
+
+    def test_modified_file_is_detected_even_at_same_size(self) -> None:
+        self.capture_baseline()
+        configuration = self.export / "Configuration.xml"
+        before = configuration.read_bytes()
+        self.assertIn(b"main", before)
+        configuration.write_bytes(before.replace(b"main", b"MAIN"))
+        self.assertEqual(configuration.stat().st_size, len(before))
+
+        result = self.run_verify()
+
+        self.assertEqual(result.returncode, 2, result.stderr)
+        report = self.read_report(self.home / "результаты проверки" / "verify.json")
+        self.assertEqual(report["status"], "snapshot_changed")
+        self.assertEqual(report["changes"]["modified"], ["Configuration.xml"])
+        self.assertNotEqual(report["baseline_manifest_sha256"], report["current_manifest_sha256"])
+
+    def test_unavailable_current_file_is_distinct_from_drift(self) -> None:
+        self.capture_baseline()
+        configuration = self.export / "Configuration.xml"
+        configuration.unlink()
+        configuration.mkdir()
+
+        result = self.run_verify()
+
+        self.assertEqual(result.returncode, 2, result.stderr)
+        report = self.read_report(self.home / "результаты проверки" / "verify.json")
+        self.assertEqual(report["status"], "file_unavailable")
+        self.assertTrue(any(issue["code"] == "configuration_not_regular_file" for issue in report["issues"]))
+
+    def test_unconfirmed_baseline_does_not_become_confirmed(self) -> None:
+        self.capture_baseline(with_declaration=False)
+
+        result = self.run_verify()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = self.read_report(self.home / "результаты проверки" / "verify.json")
+        self.assertEqual(report["status"], "unchanged")
+        self.assertFalse(report["completeness_confirmed"])
+        self.assertEqual(report["baseline_status"], "extension_activity_unknown")
+
+    def test_malicious_baseline_path_is_rejected(self) -> None:
+        self.capture_baseline()
+        baseline = self.read_report()
+        baseline["manifest"]["files"].append({"path": "../outside.bsl", "size": 1, "sha256": "0" * 64})
+        self.output.write_text(json.dumps(baseline, ensure_ascii=False), encoding="utf-8")
+
+        result = self.run_verify()
+
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse((self.home / "результаты проверки" / "verify.json").exists())
+
+    def test_invalid_baseline_digest_is_rejected(self) -> None:
+        self.capture_baseline()
+        baseline = self.read_report()
+        baseline["manifest"]["sha256"] = "0" * 64
+        self.output.write_text(json.dumps(baseline, ensure_ascii=False), encoding="utf-8")
+
+        result = self.run_verify()
+
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse((self.home / "результаты проверки" / "verify.json").exists())
+
+    def test_wrong_baseline_schema_is_rejected(self) -> None:
+        self.capture_baseline()
+        baseline = self.read_report()
+        baseline["schema"] = "wrong"
+        self.output.write_text(json.dumps(baseline, ensure_ascii=False), encoding="utf-8")
+
+        result = self.run_verify()
+
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse((self.home / "результаты проверки" / "verify.json").exists())
+
+    def test_verify_does_not_overwrite_existing_report(self) -> None:
+        self.capture_baseline()
+        verified = self.home / "результаты проверки" / "verify.json"
+        verified.write_bytes(b"previous-verification")
+
+        result = self.run_verify()
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(verified.read_bytes(), b"previous-verification")
+
+    def test_repeat_verify_requires_new_output(self) -> None:
+        self.capture_baseline()
+        verified = self.home / "результаты проверки" / "verify.json"
+        first = self.run_verify()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        before = verified.read_bytes()
+
+        second = self.run_verify()
+
+        self.assertEqual(second.returncode, 1)
+        self.assertEqual(verified.read_bytes(), before)
+
+    def test_verify_report_inside_export_is_rejected(self) -> None:
+        self.capture_baseline()
+        inside = self.export / "reports" / "verify.json"
+
+        result = self.run_verify(output=inside)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(inside.exists())
 
 
 if __name__ == "__main__":

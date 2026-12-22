@@ -1,0 +1,49 @@
+{
+  "schema": "1c-export-preflight-report",
+  "schema_version": 1,
+  "operation": "verify",
+  "status": "unchanged",
+  "completeness_confirmed": true,
+  "format": "1c-designer-xml-hierarchical",
+  "baseline_status": "ok",
+  "baseline_declaration_sha256": "ab288a944e99ea001377a5a77811b61980c04bcf9d03f430f56daf8400125844",
+  "baseline_manifest_sha256": "0e365c16f14ef80ac71bb9c7284353db863212975b5b7becc642ad917aa27171",
+  "current_manifest_sha256": "0e365c16f14ef80ac71bb9c7284353db863212975b5b7becc642ad917aa27171",
+  "file_count": 3,
+  "changes": {
+    "added": [],
+    "removed": [],
+    "modified": []
+  },
+  "issues": [],
+  "current_manifest": {
+    "schema": "1c-export-file-manifest",
+    "schema_version": 1,
+    "files": [
+      {
+        "path": "CommonModules/Общий/Ext/Module.bsl",
+        "size": 77,
+        "sha256": "e483cb2514bc623c2d91ab32104ba0a3fb94fddb648ad5aba7e86afe716d0455"
+      },
+      {
+        "path": "Configuration.xml",
+        "size": 49,
+        "sha256": "52e72fee56c6eb3ced7d5be529ead2701d6ca4082c7ae76bf0831f67b519f7be"
+      },
+      {
+        "path": "extensions/Расш_Склад/Configuration.xml",
+        "size": 53,
+        "sha256": "eb923a5ec60d8a77e76b091e779724b1b4971a30201440355b4cf200867159f1"
+      }
+    ],
+    "file_count": 3,
+    "sha256": "0e365c16f14ef80ac71bb9c7284353db863212975b5b7becc642ad917aa27171",
+    "canonicalization": "UTF-8 JSON; sort_keys=true; separators=(',', ':'); paths sorted; file SHA-256 over original bytes"
+  },
+  "evidence_limits": {
+    "sha256": "SHA-256 доказывает только тождество учтённых исходных байтов; это не доказательство истинности метаданных, свежести или полноты выгрузки.",
+    "extensions": "Активность расширений остаётся декларацией оператора из capture; verify её не проверяет и не повышает доверие.",
+    "versions": "Версии не сверяются с живой базой или метаданными при повторной проверке.",
+    "format": "EDT, DT, CF и CFE не поддерживаются; содержимое BSL не анализируется и в отчёт не включается."
+  }
+}
