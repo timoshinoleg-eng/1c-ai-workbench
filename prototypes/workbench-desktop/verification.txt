@@ -1,0 +1,33 @@
+Offline findings review — verification record
+Date: 2026-12-22 (Europe/Moscow)
+Base SHA: 4a4611ee6b2a78176f2d5fc0e30fd32cc266bbb5 (draft PR #22)
+Public schema sources:
+- PR #27: 4d803bbae630670356236220f0383fc14840d62b
+- PR #30: b29f3b74b4471f43ce0fe3f24cdfed237714029a
+Environment: Windows, Node.js v24.21.0, npm 11.12.1, Playwright 1.58.2, Chromium 145.0.7632.6 (headless)
+
+Working directory: prototypes/workbench-desktop/
+
+1) npm test
+
+> workbench-desktop-offline-review@0.0.0 test
+> node --test tests/review-core.test.js
+
+13 tests passed, 0 failed.
+Covered: published normal artifacts; quote/operator separation; ambiguous owner; empty/malformed input; unsupported versions; wrong schema/root; duplicate/missing/extra ids; snapshot/provenance/path mismatch; arbitrary protocols, absolute paths, traversal and invalid ranges; missing report; public invalid references.
+
+2) npm run test:browser
+
+> workbench-desktop-offline-review@0.0.0 test:browser
+> node tests/review-browser.js
+
+PASS browser: normal, ambiguous owner, empty/invalid/version, keyboard, clipboard fallback, offline, 900×640
+
+The browser opened review.html through file://. It imported the published #27 findings.json and link-check.json without modification. The ambiguous case changed only results[0].owner in a temporary copy to the public #27 ambiguous-owner scenario. Empty, malformed and schema_version=99 files were rejected, followed by a successful recovery import. ArrowDown changed the selected record; Enter on the copy button passed the exact expected source:// text to the mocked clipboard. With writeText rejected and execCommand returning false, the readonly source field received focus and its entire value was selected. No HTTP(S) requests or JSON-derived hyperlinks were observed. Both import buttons, the demo link, copy button and source field were asserted inside the 900×640 viewport.
+
+Artifacts:
+- review-normal.svg — published 900×640 image, normal published synthetic artifacts; original capture: review-normal.png.
+- review-ambiguous.svg — published 900×640 image, ambiguous owner with quote match and operator status left unchanged; original capture: review-ambiguous.png.
+The SVG files embed the visually inspected captured pixels so the images can be published through the text-only GitHub API.
+
+Limits: local synthetic behavior only. No live 1C, real export, client data, physical Windows window, server or external LLM was used. System clipboard contents were not read. No automatic confirmation is performed.
