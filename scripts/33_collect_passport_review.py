@@ -93,6 +93,16 @@ def _canonical_document_source(value: object) -> str | None:
     return source if source.startswith("document.") else None
 
 
+def _canonical_defined_type_source(value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    source = value.strip()
+    if source.lower().startswith("cfg:"):
+        source = source[4:]
+    source = source.casefold()
+    return source if source.startswith("definedtype.") and len(source) > len("definedtype.") else None
+
+
 def _subscription_matches_document(row: dict[str, Any], document: str) -> bool:
     if row.get("matches_source") is not True:
         return False
@@ -100,8 +110,15 @@ def _subscription_matches_document(row: dict[str, Any], document: str) -> bool:
     # Старый источник-filtered ответ содержит только matches_source: true.
     # Новый ответ позволяет дополнительно сверить фактический объект строки.
     if matched_source is None:
+        return "matched_via" not in row and "defined_type" not in row
+    if _canonical_document_source(matched_source) == _canonical_document_source(document):
         return True
-    return _canonical_document_source(matched_source) == _canonical_document_source(document)
+    return (
+        row.get("matched_via") == "defined_type"
+        and _canonical_defined_type_source(matched_source) is not None
+        and _canonical_defined_type_source(matched_source)
+        == _canonical_defined_type_source(row.get("defined_type"))
+    )
 
 
 def plan_grep_requests(

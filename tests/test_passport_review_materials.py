@@ -16,6 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DUMP = ROOT / "tests" / "fixtures" / "passport-demo-dump"
 RESPONSES = ROOT / "tests" / "fixtures" / "passport-review-mcp"
 OBJECT = "Document.ПеремещениеПроб"
+DEFINED_TYPE_DUMP = ROOT / "tests" / "fixtures" / "passport-review-defined-type"
+DEFINED_TYPE_RESPONSES = ROOT / "tests" / "fixtures" / "passport-review-defined-type-mcp"
+DEFINED_TYPE_OBJECT = "Document.ЦелевойДокумент"
 
 
 def _load(name: str, path: Path) -> Any:
@@ -335,6 +338,64 @@ def test_missing_subscription_source_creates_no_transition() -> None:
     assert subscription_transitions(draft) == []
     notes = " ".join(item["note"] for item in draft["limits"]["source_gaps"])
     assert "источник" in notes and "не создана" in notes
+
+
+def test_defined_type_match_requires_consistent_index_evidence() -> None:
+    row = {
+        "matches_source": True,
+        "matched_source": "cfg:DefinedType.ПроверяемыйДокументРеглУчета",
+        "matched_via": "defined_type",
+        "defined_type": "DefinedType.ПроверяемыйДокументРеглУчета",
+    }
+    assert collector._subscription_matches_document(row, DEFINED_TYPE_OBJECT)
+
+    rejected = []
+    for key in ("matched_source", "matched_via", "defined_type"):
+        missing = dict(row)
+        del missing[key]
+        rejected.append(missing)
+    rejected.extend([
+        {**row, "matches_source": False},
+        {**row, "matched_via": "type_set"},
+        {**row, "matched_via": "unresolved"},
+        {**row, "defined_type": "DefinedType.ДругойТип"},
+        {**row, "matched_source": "cfg:DefinedType."},
+    ])
+    assert not any(collector._subscription_matches_document(item, DEFINED_TYPE_OBJECT) for item in rejected)
+
+
+def test_defined_type_subscription_saved_mcp_replay(tmp_path: Path) -> None:
+    output = tmp_path / "materials"
+    args = saved_args(output, DEFINED_TYPE_RESPONSES)
+    args[args.index(OBJECT)] = DEFINED_TYPE_OBJECT
+    args[args.index(str(DUMP))] = str(DEFINED_TYPE_DUMP)
+    args[args.index("synthetic-manual-review")] = "defined-type-subscriptions"
+    assert collector.main(args) == 0
+    findings = json.loads((output / "findings.json").read_text(encoding="utf-8"))
+    transitions = subscription_transitions(findings)
+    assert [item["subscription"] for item in transitions] == [
+        "ПроверкаВложенногоТипа",
+        "ПроверкаДокументовОбработкаПроведенияДокумента",
+        "ПроверкаПрямогоДокумента",
+        "ПроверкаРасширения",
+    ]
+    assert all(item["status"] == "draft" for item in transitions)
+    assert all("path" not in item and "quote" not in item for item in transitions)
+    assert all("line_start" not in item and "line_end" not in item for item in transitions)
+    assert not any(item["subscription"] in {"ПроверкаЧужогоДокумента", "ПроверкаНеразрешенногоТипа"} for item in transitions)
+    extension = next(item for item in transitions if item["subscription"] == "ПроверкаРасширения")
+    assert extension["owner"] == "extension"
+    assert extension["extension_name"] == "extensions/Расш_Проверка"
+    notes = " ".join(item["note"] for item in findings["limits"]["source_gaps"])
+    assert "complete: false" in notes
+    run = json.loads((output / "run.json").read_text(encoding="utf-8"))
+    assert run["automatic_confirmations"] == 0
+    review = (output / "review.md").read_text(encoding="utf-8")
+    assert "cfg:DefinedType.ПроверяемыйДокументРеглУчета" in review
+    assert "cfg:DefinedType.ВложенныйПроверяемыйДокумент" in review
+    assert "владелец: расширение extensions/Расш_Проверка" in review
+    for name in DEFINED_TYPE_RESPONSES.glob("*.stdio.json"):
+        assert (output / "raw" / name.name).read_bytes() == name.read_bytes()
 
 
 def test_output_cannot_be_created_inside_export(tmp_path: Path, capsys: Any) -> None:

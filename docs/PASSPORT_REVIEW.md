@@ -35,11 +35,14 @@ python scripts/33_collect_passport_review.py \
 
 `review.md` разделяет объявления, код-кандидаты и ручную сверку. Если доступен
 `get_event_subscriptions`, переходы создаются только для строк целевого документа:
-`matched_source` сверяется с `Document.X` / `cfg:DocumentObject.X`, а старый
-source-filtered ответ допускается по `matches_source: true`. Первая строка массива
-не является доказательством. Несколько подходящих обработчиков остаются отдельными
-находками с владельцем из ответа; чужие источники также не попадают в приоритетный
-`path_glob`.
+`matched_source` сверяется с `Document.X` / `cfg:DocumentObject.X`. Для доказанного
+индексом членства в определяемом типе дополнительно требуются
+`matched_via: defined_type` и согласованные `matched_source: cfg:DefinedType.X` /
+`defined_type: DefinedType.X`; одного имени типа или неразрешённого типа недостаточно.
+Старый source-filtered ответ без полей `matched_source`, `matched_via` и `defined_type`
+допускается по `matches_source: true`. Первая строка массива не является
+доказательством. Несколько подходящих обработчиков остаются отдельными находками
+с владельцем из ответа; чужие источники также не попадают в приоритетный `path_glob`.
 
 Текущий ответ подписок не содержит проверяемые путь и диапазон строк процедуры.
 Поэтому цитата `grep_code` не присоединяется к переходу по совпадению пути. Владелец,
@@ -61,7 +64,9 @@ SHA-256 в `citation-files.json` относится только к цитиру
 
 Опубликованный автономный пример: `demo-showcase/passport-review/saved/review.md`.
 Сырой двухстрочный ответ и replay до/после исправления источника:
-`demo-showcase/passport-review/subscription-source/`.
+`demo-showcase/passport-review/subscription-source/`. Синтетическая регрессия
+`DefinedType` и полный путь `raw MCP → findings → review`:
+`demo-showcase/passport-review/defined-type-2026-12-22/`.
 
 ## Офлайн-запуск Windows без модели
 
