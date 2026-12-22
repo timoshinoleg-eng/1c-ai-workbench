@@ -340,6 +340,30 @@ def test_missing_subscription_source_creates_no_transition() -> None:
     assert "источник" in notes and "не создана" in notes
 
 
+def test_defined_type_match_requires_consistent_index_evidence() -> None:
+    row = {
+        "matches_source": True,
+        "matched_source": "cfg:DefinedType.ПроверяемыйДокументРеглУчета",
+        "matched_via": "defined_type",
+        "defined_type": "DefinedType.ПроверяемыйДокументРеглУчета",
+    }
+    assert collector._subscription_matches_document(row, DEFINED_TYPE_OBJECT)
+
+    rejected = []
+    for key in ("matched_source", "matched_via", "defined_type"):
+        missing = dict(row)
+        del missing[key]
+        rejected.append(missing)
+    rejected.extend([
+        {**row, "matches_source": False},
+        {**row, "matched_via": "type_set"},
+        {**row, "matched_via": "unresolved"},
+        {**row, "defined_type": "DefinedType.ДругойТип"},
+        {**row, "matched_source": "cfg:DefinedType."},
+    ])
+    assert not any(collector._subscription_matches_document(item, DEFINED_TYPE_OBJECT) for item in rejected)
+
+
 def test_defined_type_subscription_saved_mcp_replay(tmp_path: Path) -> None:
     output = tmp_path / "materials"
     args = saved_args(output, DEFINED_TYPE_RESPONSES)
