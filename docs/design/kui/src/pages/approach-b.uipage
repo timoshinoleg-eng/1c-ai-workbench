@@ -1,0 +1,1927 @@
+name: Подход Б — пошаговый мастер
+
+children:
+  - id: note.b1
+    type: text
+    position: [ 0, 66 ]
+    size: [ hug, hug ]
+    fontSize: 32
+    fontWeight: 700
+    color: "#000000"
+    content: B1 Источник
+  - id: note.b2
+    type: text
+    position: [ 1020, 66 ]
+    size: [ hug, hug ]
+    fontSize: 32
+    fontWeight: 700
+    color: "#000000"
+    content: B2 Поиск
+  - id: note.b3
+    type: text
+    position: [ 0, 806 ]
+    size: [ hug, hug ]
+    fontSize: 32
+    fontWeight: 700
+    color: "#000000"
+    content: B3 Сверка
+  - id: note.b4
+    type: text
+    position: [ 1020, 806 ]
+    size: [ hug, hug ]
+    fontSize: 32
+    fontWeight: 700
+    color: "#000000"
+    content: B4 Ошибки
+
+  # ---------------- B1: шаг 1, источник ----------------
+  - id: screen.b1
+    type: frame
+    position: [ 0, 120 ]
+    size: [ 900, 640 ]
+    fill: $surface.paper
+    layout: { type: free, overflow: hidden }
+    children:
+      - id: b1.titlebar
+        type: frame
+        position: [ 0, 0 ]
+        size: [ 900, 36 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 10,
+            padding: [ 0, 10, 0, 12 ],
+            alignItems: center
+          }
+        fill: $brand.title
+        stroke: { color: $brand.action, width: [ 0, 0, 2, 0 ], alignment: inside }
+        children:
+          - id: b1.tb.icon
+            type: svg
+            size: [ 16, 16 ]
+            content: '<svg viewBox="0 0 16 16"><path d="M3 1.5h7l3 3V14.5H3z" fill="none"
+              stroke="#E7EEF5" stroke-width="1.2"/><path d="M10 1.5V4.5h3M5.2
+              8h5.2M5.2 10.4h5.2M5.2 12.6h3.2" fill="none" stroke="#E7EEF5"
+              stroke-width="1.2"/></svg>'
+          - id: b1.tb.title
+            type: text
+            size: [ hug, hug ]
+            fontSize: 15
+            fontWeight: 700
+            color: "#E7EEF5"
+            content: 1C AI Workbench
+          - id: b1.tb.spacer
+            type: frame
+            size: [ fill, 1 ]
+          - id: b1.tb.pill
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 1, 7 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: b1.tb.pill.t
+                type: text
+                size: [ hug, hug ]
+                fontFamily: JetBrains Mono
+                fontSize: 11
+                fontWeight: 700
+                letterSpacing: 1
+                color: "#E7EEF5"
+                content: ИМИТАЦИЯ
+          - id: b1.tb.theme
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 3, 8 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: b1.tb.theme.t
+                type: text
+                size: [ hug, hug ]
+                fontSize: 12
+                fontWeight: 600
+                color: "#E7EEF5"
+                content: Тёмная тема
+      - id: b1.simbar
+        type: frame
+        position: [ 0, 36 ]
+        size: [ 900, 24 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 8,
+            padding: [ 0, 12 ],
+            alignItems: center
+          }
+        fill: $sim.bg
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - { id: b1.sim.mark, type: rect, size: [ 7, 7 ], fill: $brand.action }
+          - id: b1.sim.t
+            type: text
+            size: [ hug, hug ]
+            fontSize: 11.5
+            color: $sim.ink
+            content: "Имитация на синтетических данных — файлы не покидают компьютер, модели
+              не вызываются."
+      - id: b1.progress
+        type: frame
+        position: [ 0, 60 ]
+        size: [ 900, 48 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 8,
+            alignItems: center,
+            justifyContent: center
+          }
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - id: b1.st1
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 7, alignItems: center }
+            children:
+              - id: b1.st1.c
+                type: frame
+                size: [ 22, 22 ]
+                layout: { type: flex, alignItems: center, justifyContent: center }
+                fill: $brand.action
+                cornerRadius: 11
+                children:
+                  - {
+                      id: b1.st1.n,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: $brand.onaction,
+                      content: "1"
+                    }
+              - {
+                  id: b1.st1.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: $text.ink,
+                  content: Источник
+                }
+          - { id: b1.ln1, type: rect, size: [ 36, 1 ], fill: $line.default }
+          - id: b1.st2
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 7, alignItems: center }
+            children:
+              - id: b1.st2.c
+                type: frame
+                size: [ 22, 22 ]
+                layout: { type: flex, alignItems: center, justifyContent: center }
+                stroke: { color: $line.field, width: 1 }
+                cornerRadius: 11
+                children:
+                  - {
+                      id: b1.st2.n,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 12,
+                      color: $text.muted,
+                      content: "2"
+                    }
+              - {
+                  id: b1.st2.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: Поиск
+                }
+          - { id: b1.ln2, type: rect, size: [ 36, 1 ], fill: $line.default }
+          - id: b1.st3
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 7, alignItems: center }
+            children:
+              - id: b1.st3.c
+                type: frame
+                size: [ 22, 22 ]
+                layout: { type: flex, alignItems: center, justifyContent: center }
+                stroke: { color: $line.field, width: 1 }
+                cornerRadius: 11
+                children:
+                  - {
+                      id: b1.st3.n,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 12,
+                      color: $text.muted,
+                      content: "3"
+                    }
+              - {
+                  id: b1.st3.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: Сверка паспорта
+                }
+      - id: b1.content
+        type: frame
+        position: [ 150, 124 ]
+        size: [ 600, hug ]
+        layout: { type: flex, direction: column, gap: 10 }
+        children:
+          - {
+              id: b1.eyebrow,
+              type: text,
+              size: [ hug, hug ],
+              fontFamily: JetBrains Mono,
+              fontSize: 11,
+              letterSpacing: 1,
+              color: $text.muted,
+              content: "ШАГ 1 ИЗ 3"
+            }
+          - {
+              id: b1.h1,
+              type: text,
+              size: [ fill, hug ],
+              fontSize: 24,
+              fontWeight: 700,
+              color: $text.ink,
+              content: "Откройте выгрузку конфигурации"
+            }
+          - id: b1.lead
+            type: text
+            size: [ fill, hug ]
+            fontSize: 14
+            color: $text.second
+            lineHeight: "145%"
+            content: "Workbench читает локальную файловую выгрузку XML/BSL и строит индекс
+              модулей и метаданных. База 1С не запускается, сеть и модели не
+              используются."
+          - id: b1.opt1
+            type: frame
+            size: [ fill, hug ]
+            layout:
+              {
+                type: flex,
+                direction: row,
+                gap: 12,
+                padding: [ 12, 14 ],
+                alignItems: center,
+                justifyContent: spaceBetween
+              }
+            fill: $surface.card
+            stroke: { color: $line.default, width: 1 }
+            cornerRadius: 4
+            children:
+              - id: b1.opt1.col
+                type: frame
+                size: [ 380, hug ]
+                layout: { type: flex, direction: column, gap: 3 }
+                children:
+                  - {
+                      id: b1.opt1.t,
+                      type: text,
+                      size: [ fill, hug ],
+                      fontSize: 15,
+                      fontWeight: 700,
+                      color: $text.ink,
+                      content: "Папка выгрузки с диска"
+                    }
+                  - id: b1.opt1.d
+                    type: text
+                    size: [ fill, hug ]
+                    fontSize: 12.5
+                    color: $text.second
+                    content: "Папка с Configuration.xml: файловая выгрузка, не рабочая база и не
+                      архив .dt."
+              - id: b1.btn.pick
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 7, 12 ] }
+                fill: $surface.card
+                stroke: { color: $line.field, width: 1 }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: b1.btn.pick.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: $text.ink,
+                      content: "Выбрать папку…"
+                    }
+          - id: b1.opt2
+            type: frame
+            size: [ fill, hug ]
+            layout:
+              {
+                type: flex,
+                direction: row,
+                gap: 12,
+                padding: [ 12, 14 ],
+                alignItems: center,
+                justifyContent: spaceBetween
+              }
+            fill: $surface.card
+            stroke: { color: $brand.action, width: 1 }
+            cornerRadius: 4
+            children:
+              - id: b1.opt2.col
+                type: frame
+                size: [ 380, hug ]
+                layout: { type: flex, direction: column, gap: 3 }
+                children:
+                  - {
+                      id: b1.opt2.t,
+                      type: text,
+                      size: [ fill, hug ],
+                      fontSize: 15,
+                      fontWeight: 700,
+                      color: $text.ink,
+                      content: "Пример «ТорговляДемо»"
+                    }
+                  - {
+                      id: b1.opt2.d,
+                      type: text,
+                      size: [ fill, hug ],
+                      fontSize: 12.5,
+                      color: $text.second,
+                      content: "Синтетические данные: 48 модулей, 126 процедур."
+                    }
+              - id: b1.btn.example
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 7, 12 ] }
+                fill: $brand.action
+                cornerRadius: 2
+                children:
+                  - {
+                      id: b1.btn.example.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: $brand.onaction,
+                      content: "Открыть пример"
+                    }
+          - id: b1.status
+            type: frame
+            size: [ fill, hug ]
+            layout:
+              {
+                type: flex,
+                direction: row,
+                gap: 8,
+                padding: [ 8, 12 ],
+                alignItems: center
+              }
+            fill: $surface.panel
+            cornerRadius: 4
+            children:
+              - id: b1.status.lamp
+                type: ellipse
+                size: [ 8, 8 ]
+                stroke: { color: $text.muted, width: 2 }
+              - id: b1.status.t
+                type: text
+                size: [ 560, hug ]
+                fontSize: 12.5
+                color: $text.second
+                content: "Локальный режим: файлы не покидают компьютер. Индекс: не построен."
+      - id: b1.footer
+        type: frame
+        position: [ 0, 596 ]
+        size: [ 900, 44 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 12,
+            padding: [ 0, 16 ],
+            alignItems: center,
+            justifyContent: spaceBetween
+          }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 1, 0, 0, 0 ], alignment: inside }
+        children:
+          - {
+              id: b1.ft.hint,
+              type: text,
+              size: [ hug, hug ],
+              fontSize: 11,
+              color: $text.muted,
+              content: "↑ ↓ — выбрать вариант; Enter — подтвердить"
+            }
+          - {
+              id: b1.ft.mode,
+              type: text,
+              size: [ hug, hug ],
+              fontSize: 11,
+              color: $text.muted,
+              content: "Одно действие за шаг"
+            }
+
+  # ---------------- B2: шаг 2, поиск ----------------
+  - id: screen.b2
+    type: frame
+    position: [ 1020, 120 ]
+    size: [ 900, 640 ]
+    fill: $surface.paper
+    layout: { type: free, overflow: hidden }
+    children:
+      - id: b2.titlebar
+        type: frame
+        position: [ 0, 0 ]
+        size: [ 900, 36 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 10,
+            padding: [ 0, 10, 0, 12 ],
+            alignItems: center
+          }
+        fill: $brand.title
+        stroke: { color: $brand.action, width: [ 0, 0, 2, 0 ], alignment: inside }
+        children:
+          - id: b2.tb.icon
+            type: svg
+            size: [ 16, 16 ]
+            content: '<svg viewBox="0 0 16 16"><path d="M3 1.5h7l3 3V14.5H3z" fill="none"
+              stroke="#E7EEF5" stroke-width="1.2"/><path d="M10 1.5V4.5h3M5.2
+              8h5.2M5.2 10.4h5.2M5.2 12.6h3.2" fill="none" stroke="#E7EEF5"
+              stroke-width="1.2"/></svg>'
+          - id: b2.tb.title
+            type: text
+            size: [ hug, hug ]
+            fontSize: 15
+            fontWeight: 700
+            color: "#E7EEF5"
+            content: 1C AI Workbench
+          - id: b2.tb.spacer
+            type: frame
+            size: [ fill, 1 ]
+          - id: b2.tb.pill
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 1, 7 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: b2.tb.pill.t
+                type: text
+                size: [ hug, hug ]
+                fontFamily: JetBrains Mono
+                fontSize: 11
+                fontWeight: 700
+                letterSpacing: 1
+                color: "#E7EEF5"
+                content: ИМИТАЦИЯ
+          - id: b2.tb.theme
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 3, 8 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: b2.tb.theme.t
+                type: text
+                size: [ hug, hug ]
+                fontSize: 12
+                fontWeight: 600
+                color: "#E7EEF5"
+                content: Тёмная тема
+      - id: b2.simbar
+        type: frame
+        position: [ 0, 36 ]
+        size: [ 900, 24 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 8,
+            padding: [ 0, 12 ],
+            alignItems: center
+          }
+        fill: $sim.bg
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - { id: b2.sim.mark, type: rect, size: [ 7, 7 ], fill: $brand.action }
+          - id: b2.sim.t
+            type: text
+            size: [ hug, hug ]
+            fontSize: 11.5
+            color: $sim.ink
+            content: "Имитация на синтетических данных — файлы не покидают компьютер, модели
+              не вызываются."
+      - id: b2.progress
+        type: frame
+        position: [ 0, 60 ]
+        size: [ 900, 48 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 8,
+            alignItems: center,
+            justifyContent: center
+          }
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - id: b2.st1
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 7, alignItems: center }
+            children:
+              - id: b2.st1.c
+                type: frame
+                size: [ 22, 22 ]
+                layout: { type: flex, alignItems: center, justifyContent: center }
+                fill: $ok.ink
+                cornerRadius: 11
+                children:
+                  - {
+                      id: b2.st1.n,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: "#FFFFFF",
+                      content: "✓"
+                    }
+              - {
+                  id: b2.st1.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: Источник
+                }
+          - { id: b2.ln1, type: rect, size: [ 36, 1 ], fill: $line.default }
+          - id: b2.st2
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 7, alignItems: center }
+            children:
+              - id: b2.st2.c
+                type: frame
+                size: [ 22, 22 ]
+                layout: { type: flex, alignItems: center, justifyContent: center }
+                fill: $brand.action
+                cornerRadius: 11
+                children:
+                  - {
+                      id: b2.st2.n,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: $brand.onaction,
+                      content: "2"
+                    }
+              - {
+                  id: b2.st2.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: $text.ink,
+                  content: Поиск
+                }
+          - { id: b2.ln2, type: rect, size: [ 36, 1 ], fill: $line.default }
+          - id: b2.st3
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 7, alignItems: center }
+            children:
+              - id: b2.st3.c
+                type: frame
+                size: [ 22, 22 ]
+                layout: { type: flex, alignItems: center, justifyContent: center }
+                stroke: { color: $line.field, width: 1 }
+                cornerRadius: 11
+                children:
+                  - {
+                      id: b2.st3.n,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 12,
+                      color: $text.muted,
+                      content: "3"
+                    }
+              - {
+                  id: b2.st3.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: Сверка паспорта
+                }
+      - id: b2.content
+        type: frame
+        position: [ 150, 116 ]
+        size: [ 600, hug ]
+        layout: { type: flex, direction: column, gap: 8 }
+        children:
+          - {
+              id: b2.eyebrow,
+              type: text,
+              size: [ hug, hug ],
+              fontFamily: JetBrains Mono,
+              fontSize: 11,
+              letterSpacing: 1,
+              color: $text.muted,
+              content: "ШАГ 2 ИЗ 3"
+            }
+          - {
+              id: b2.h1,
+              type: text,
+              size: [ fill, hug ],
+              fontSize: 22,
+              fontWeight: 700,
+              color: $text.ink,
+              content: "Найдите место в коде"
+            }
+          - id: b2.search
+            type: frame
+            size: [ fill, 40 ]
+            layout: { type: free }
+            fill: $surface.field
+            stroke: { color: $line.field, width: 1 }
+            cornerRadius: 2
+            children:
+              - id: b2.search.icon
+                type: svg
+                position: [ 12, 12 ]
+                size: [ 16, 16 ]
+                content: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none"
+                  stroke="#4E5C68" stroke-width="1.6"/><path d="M10.5 10.5 L14
+                  14" fill="none" stroke="#4E5C68" stroke-width="1.6"/></svg>'
+              - id: b2.search.t
+                type: text
+                position: [ 36, 11 ]
+                size: [ hug, hug ]
+                fontFamily: JetBrains Mono
+                fontSize: 14
+                color: $text.ink
+                content: сумма документа
+          - id: b2.stale
+            type: frame
+            size: [ fill, hug ]
+            layout:
+              {
+                type: flex,
+                direction: row,
+                gap: 10,
+                padding: [ 6, 10 ],
+                alignItems: center,
+                justifyContent: spaceBetween
+              }
+            fill: $warn.bg
+            stroke: { color: $warn.edge, width: 1 }
+            cornerRadius: 2
+            children:
+              - id: b2.stale.t
+                type: text
+                size: [ 460, hug ]
+                fontSize: 12
+                color: $warn.ink
+                content: "Индекс устарел: собран 2 ноября, файлы изменились 18 декабря."
+              - id: b2.stale.btn
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 3, 8 ] }
+                children:
+                  - {
+                      id: b2.stale.btn.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: $warn.ink,
+                      decoration: underline,
+                      content: Обновить
+                    }
+          - id: b2.card1
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: row, alignItems: stretch }
+            fill: $base.wash
+            stroke: { color: $brand.action, width: 1 }
+            cornerRadius: 4
+            children:
+              - { id: b2.card1.edge, type: rect, size: [ 3, fill ], fill: $base.edge }
+              - id: b2.card1.body
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: column, gap: 4, padding: [ 8, 10, 8, 10 ] }
+                children:
+                  - id: b2.card1.head
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, gap: 8, alignItems: center }
+                    children:
+                      - {
+                          id: b2.card1.title,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 15,
+                          fontWeight: 700,
+                          color: $text.ink,
+                          content: ОбновитьСуммуДокумента
+                        }
+                      - id: b2.card1.badge
+                        type: frame
+                        size: [ hug, hug ]
+                        layout: { type: flex, padding: [ 2, 6 ] }
+                        fill: $base.bg
+                        cornerRadius: 2
+                        children:
+                          - {
+                              id: b2.card1.badge.t,
+                              type: text,
+                              size: [ hug, hug ],
+                              fontSize: 11,
+                              fontWeight: 700,
+                              color: $base.ink,
+                              content: База
+                            }
+                      - { id: b2.card1.sp, type: frame, size: [ fill, 1 ] }
+                      - {
+                          id: b2.card1.lines,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: $text.ink,
+                          content: "Строки 84–112"
+                        }
+                  - {
+                      id: b2.card1.path,
+                      type: text,
+                      size: [ fill, hug ],
+                      fontFamily: JetBrains Mono,
+                      fontSize: 10.5,
+                      color: $text.muted,
+                      content: "Документ.ПродажаТоваров —
+                        Documents/ПродажаТоваров/Ext/ObjectModule.bsl"
+                    }
+                  - id: b2.card1.quote
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, padding: [ 5, 8 ] }
+                    fill: $surface.code
+                    stroke: { color: $line.default, width: 1 }
+                    cornerRadius: 2
+                    children:
+                      - id: b2.card1.quote.t
+                        type: text
+                        size: [ fill, hug ]
+                        fontFamily: JetBrains Mono
+                        fontSize: 10.5
+                        lineHeight: "150%"
+                        color: $text.ink
+                        content: |
+                          <p><span style="color:$text.muted;">84</span>  <span style="color:$code.kw; font-weight:700;">Процедура</span> ОбновитьСуммуДокумента()</p>
+                          <p><span style="color:$text.muted;">85</span>      СуммаДокумента = <span style="color:$code.num;">0</span>;</p>
+                          <p><span style="color:$text.muted;">86</span>      <span style="color:$code.kw; font-weight:700;">Для Каждого</span> СтрокаТовары <span style="color:$code.kw; font-weight:700;">Из</span> Товары <span style="color:$code.kw; font-weight:700;">Цикл</span></p>
+                          <p><span style="color:$text.muted;">…</span></p>
+                  - id: b2.card1.srcrow
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, gap: 7, alignItems: center }
+                    children:
+                      - id: b2.card1.field
+                        type: frame
+                        size: [ fill, 28 ]
+                        layout: { type: flex, padding: [ 0, 7 ], alignItems: center }
+                        fill: $surface.code
+                        stroke: { color: $line.field, width: 1 }
+                        cornerRadius: 3
+                        children:
+                          - id: b2.card1.field.t
+                            type: text
+                            size: [ fill, hug ]
+                            fontFamily: JetBrains Mono
+                            fontSize: 10
+                            color: $text.ink
+                            maxLines: 1
+                            content: "source://snapshot-20261220-1402/Documents/ПродажаТоваров/Ext/ObjectMo\
+                              dule.bsl#L84-L112"
+                      - id: b2.btn.copy
+                        type: frame
+                        size: [ hug, 28 ]
+                        layout: { type: flex, padding: [ 0, 10 ], alignItems: center }
+                        fill: $brand.action
+                        cornerRadius: 2
+                        children:
+                          - {
+                              id: b2.btn.copy.t,
+                              type: text,
+                              size: [ hug, hug ],
+                              fontSize: 12,
+                              fontWeight: 700,
+                              color: $brand.onaction,
+                              content: Копировать
+                            }
+          - id: b2.card2
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: row, alignItems: stretch }
+            fill: $surface.card
+            stroke: { color: $line.default, width: 1 }
+            cornerRadius: 4
+            children:
+              - { id: b2.card2.edge, type: rect, size: [ 3, fill ], fill: $ext.edge }
+              - id: b2.card2.body
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: column, gap: 3, padding: [ 8, 10, 8, 10 ] }
+                children:
+                  - id: b2.card2.head
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, gap: 8, alignItems: center }
+                    children:
+                      - {
+                          id: b2.card2.title,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 15,
+                          fontWeight: 700,
+                          color: $text.ink,
+                          content: Расш1_ОбновитьСуммуДокумента
+                        }
+                      - id: b2.card2.badge
+                        type: frame
+                        size: [ hug, hug ]
+                        layout: { type: flex, padding: [ 2, 6 ] }
+                        fill: $ext.bg
+                        cornerRadius: 2
+                        children:
+                          - {
+                              id: b2.card2.badge.t,
+                              type: text,
+                              size: [ hug, hug ],
+                              fontSize: 11,
+                              fontWeight: 700,
+                              color: $ext.ink,
+                              content: Расширение
+                            }
+                      - { id: b2.card2.sp, type: frame, size: [ fill, 1 ] }
+                      - {
+                          id: b2.card2.lines,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: $text.ink,
+                          content: "Строки 18–46"
+                        }
+                  - id: b2.card2.hook
+                    type: text
+                    size: [ fill, hug ]
+                    fontFamily: JetBrains Mono
+                    fontSize: 10.5
+                    color: $code.kw
+                    content: '&ИзменениеИКонтроль("ОбновитьСуммуДокумента")'
+                  - {
+                      id: b2.card2.path,
+                      type: text,
+                      size: [ fill, hug ],
+                      fontFamily: JetBrains Mono,
+                      fontSize: 10.5,
+                      color: $text.muted,
+                      content: "Extensions/СкидкиКлиентов/Documents/ПродажаТоваров/Ext/ObjectModule.b\
+                        sl"
+                    }
+      - id: b2.footer
+        type: frame
+        position: [ 0, 596 ]
+        size: [ 900, 44 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 12,
+            padding: [ 0, 16 ],
+            alignItems: center,
+            justifyContent: spaceBetween
+          }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 1, 0, 0, 0 ], alignment: inside }
+        children:
+          - id: b2.btn.back
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 6, 12 ] }
+            children:
+              - {
+                  id: b2.btn.back.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 13,
+                  color: $text.second,
+                  content: "Назад"
+                }
+          - id: b2.btn.next
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 8, 14 ] }
+            fill: $brand.action
+            cornerRadius: 2
+            children:
+              - {
+                  id: b2.btn.next.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 13,
+                  fontWeight: 700,
+                  color: $brand.onaction,
+                  content: "Далее — сверка паспорта"
+                }
+
+  # ---------------- B3: шаг 3, сверка ----------------
+  - id: screen.b3
+    type: frame
+    position: [ 0, 860 ]
+    size: [ 900, 640 ]
+    fill: $surface.paper
+    layout: { type: free, overflow: hidden }
+    children:
+      - id: b3.titlebar
+        type: frame
+        position: [ 0, 0 ]
+        size: [ 900, 36 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 10,
+            padding: [ 0, 10, 0, 12 ],
+            alignItems: center
+          }
+        fill: $brand.title
+        stroke: { color: $brand.action, width: [ 0, 0, 2, 0 ], alignment: inside }
+        children:
+          - id: b3.tb.icon
+            type: svg
+            size: [ 16, 16 ]
+            content: '<svg viewBox="0 0 16 16"><path d="M3 1.5h7l3 3V14.5H3z" fill="none"
+              stroke="#E7EEF5" stroke-width="1.2"/><path d="M10 1.5V4.5h3M5.2
+              8h5.2M5.2 10.4h5.2M5.2 12.6h3.2" fill="none" stroke="#E7EEF5"
+              stroke-width="1.2"/></svg>'
+          - id: b3.tb.title
+            type: text
+            size: [ hug, hug ]
+            fontSize: 15
+            fontWeight: 700
+            color: "#E7EEF5"
+            content: "1C AI Workbench — Сверка"
+          - id: b3.tb.spacer
+            type: frame
+            size: [ fill, 1 ]
+          - id: b3.tb.pill
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 1, 7 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: b3.tb.pill.t
+                type: text
+                size: [ hug, hug ]
+                fontFamily: JetBrains Mono
+                fontSize: 11
+                fontWeight: 700
+                letterSpacing: 1
+                color: "#E7EEF5"
+                content: ОФЛАЙН-СВЕРКА
+          - id: b3.tb.theme
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 3, 8 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: b3.tb.theme.t
+                type: text
+                size: [ hug, hug ]
+                fontSize: 12
+                fontWeight: 600
+                color: "#E7EEF5"
+                content: Тёмная тема
+      - id: b3.simbar
+        type: frame
+        position: [ 0, 36 ]
+        size: [ 900, 24 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 8,
+            padding: [ 0, 12 ],
+            alignItems: center
+          }
+        fill: $sim.bg
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - { id: b3.sim.mark, type: rect, size: [ 7, 7 ], fill: $brand.action }
+          - id: b3.sim.t
+            type: text
+            size: [ hug, hug ]
+            fontSize: 11.5
+            color: $sim.ink
+            content: "Офлайн-сверка · без сети и моделей: файлы читает это окно."
+      - id: b3.progress
+        type: frame
+        position: [ 0, 60 ]
+        size: [ 900, 48 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 8,
+            alignItems: center,
+            justifyContent: center
+          }
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - id: b3.st1
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 7, alignItems: center }
+            children:
+              - id: b3.st1.c
+                type: frame
+                size: [ 22, 22 ]
+                layout: { type: flex, alignItems: center, justifyContent: center }
+                fill: $ok.ink
+                cornerRadius: 11
+                children:
+                  - {
+                      id: b3.st1.n,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: "#FFFFFF",
+                      content: "✓"
+                    }
+              - {
+                  id: b3.st1.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: Источник
+                }
+          - { id: b3.ln1, type: rect, size: [ 36, 1 ], fill: $line.default }
+          - id: b3.st2
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 7, alignItems: center }
+            children:
+              - id: b3.st2.c
+                type: frame
+                size: [ 22, 22 ]
+                layout: { type: flex, alignItems: center, justifyContent: center }
+                fill: $ok.ink
+                cornerRadius: 11
+                children:
+                  - {
+                      id: b3.st2.n,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: "#FFFFFF",
+                      content: "✓"
+                    }
+              - {
+                  id: b3.st2.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: Поиск
+                }
+          - { id: b3.ln2, type: rect, size: [ 36, 1 ], fill: $line.default }
+          - id: b3.st3
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 7, alignItems: center }
+            children:
+              - id: b3.st3.c
+                type: frame
+                size: [ 22, 22 ]
+                layout: { type: flex, alignItems: center, justifyContent: center }
+                fill: $brand.action
+                cornerRadius: 11
+                children:
+                  - {
+                      id: b3.st3.n,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: $brand.onaction,
+                      content: "3"
+                    }
+              - {
+                  id: b3.st3.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: $text.ink,
+                  content: Сверка паспорта
+                }
+      - id: b3.content
+        type: frame
+        position: [ 150, 112 ]
+        size: [ 600, hug ]
+        layout: { type: flex, direction: column, gap: 6 }
+        children:
+          - {
+              id: b3.eyebrow,
+              type: text,
+              size: [ hug, hug ],
+              fontFamily: JetBrains Mono,
+              fontSize: 11,
+              letterSpacing: 1,
+              color: $text.muted,
+              content: "ШАГ 3 ИЗ 3"
+            }
+          - {
+              id: b3.h1,
+              type: text,
+              size: [ fill, hug ],
+              fontSize: 22,
+              fontWeight: 700,
+              color: $text.ink,
+              content: "Сверка паспорта документа"
+            }
+          - id: b3.imports
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: row, gap: 12, alignItems: stretch }
+            children:
+              - id: b3.imp1
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: column, gap: 4 }
+                children:
+                  - id: b3.imp1.btn
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 6, 12 ] }
+                    fill: $brand.action
+                    cornerRadius: 2
+                    children:
+                      - {
+                          id: b3.imp1.btn.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          color: $brand.onaction,
+                          content: "1. Открыть findings.json"
+                        }
+                  - {
+                      id: b3.imp1.state,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      color: $ok.ink,
+                      content: "14 записей, схема 1"
+                    }
+              - id: b3.imp2
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: column, gap: 4 }
+                children:
+                  - id: b3.imp2.btn
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 6, 12 ] }
+                    fill: $surface.card
+                    stroke: { color: $line.field, width: 1 }
+                    cornerRadius: 2
+                    children:
+                      - {
+                          id: b3.imp2.btn.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          color: $text.ink,
+                          content: "2. Добавить link-check.json"
+                        }
+                  - {
+                      id: b3.imp2.state,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      color: $ok.ink,
+                      content: "Отчёт версии 1"
+                    }
+          - id: b3.binding
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: column, gap: 2, padding: [ 8, 10 ] }
+            fill: $ok.bg
+            stroke: { color: $ok.edge, width: 1 }
+            cornerRadius: 4
+            children:
+              - {
+                  id: b3.binding.t,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  color: $ok.ink,
+                  content: "Привязка по SHA-256: файлы из одного запуска — выводы не подтверждены"
+                }
+              - {
+                  id: b3.binding.h,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontFamily: JetBrains Mono,
+                  fontSize: 10,
+                  color: $ok.ink,
+                  content: "findings_sha256 9f2c4d…8e41a = sha256(findings.json) 9f2c4d…8e41a"
+                }
+          - id: b3.card
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: column, gap: 5, padding: [ 8, 12 ] }
+            fill: $surface.card
+            stroke: { color: $line.default, width: 1 }
+            cornerRadius: 4
+            children:
+              - id: b3.card.top
+                type: frame
+                size: [ fill, hug ]
+                layout:
+                  {
+                    type: flex,
+                    direction: row,
+                    gap: 8,
+                    alignItems: center,
+                    justifyContent: spaceBetween
+                  }
+                children:
+                  - {
+                      id: b3.card.num,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      color: $text.muted,
+                      content: "Запись 3 из 14"
+                    }
+                  - id: b3.card.chip
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 2, 7 ] }
+                    fill: $warn.bg
+                    stroke: { color: $warn.edge, width: 1 }
+                    cornerRadius: 3
+                    children:
+                      - {
+                          id: b3.card.chip.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: $warn.ink,
+                          content: "Требует сверки"
+                        }
+              - {
+                  id: b3.card.title,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 15,
+                  fontWeight: 700,
+                  color: $text.ink,
+                  content: "Подписка на событие — кандидат"
+                }
+              - {
+                  id: b3.card.kind,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 10.5,
+                  color: $draft.ink,
+                  content: "Черновик — subscription_handler_candidate"
+                }
+              - id: b3.card.dl
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: column, gap: 2, padding: [ 5, 8 ] }
+                fill: $surface.code
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 3
+                children:
+                  - id: b3.card.r1
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, gap: 8 }
+                    children:
+                      - {
+                          id: b3.card.r1.dt,
+                          type: text,
+                          size: [ 160, hug ],
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: $text.muted,
+                          content: Событие
+                        }
+                      - {
+                          id: b3.card.r1.dd,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 10.5,
+                          color: $text.ink,
+                          content: ПриЗаписи
+                        }
+                  - id: b3.card.r2
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, gap: 8 }
+                    children:
+                      - {
+                          id: b3.card.r2.dt,
+                          type: text,
+                          size: [ 160, hug ],
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: $text.muted,
+                          content: Источник
+                        }
+                      - {
+                          id: b3.card.r2.dd,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 10.5,
+                          color: $text.ink,
+                          content: Документ.ПродажаТоваров
+                        }
+                  - id: b3.card.r3
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, gap: 8 }
+                    children:
+                      - {
+                          id: b3.card.r3.dt,
+                          type: text,
+                          size: [ 160, hug ],
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: $text.muted,
+                          content: Модуль обработчика
+                        }
+                      - {
+                          id: b3.card.r3.dd,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 10.5,
+                          color: $text.ink,
+                          content: "CommonModules/ОбработчикиСобытий/Ext/Module.bsl"
+                        }
+                  - id: b3.card.r4
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, gap: 8 }
+                    children:
+                      - {
+                          id: b3.card.r4.dt,
+                          type: text,
+                          size: [ 160, hug ],
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: $text.muted,
+                          content: Процедура
+                        }
+                      - {
+                          id: b3.card.r4.dd,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 10.5,
+                          color: $text.ink,
+                          content: ОбновитьСуммуДокумента_Обработчик
+                        }
+              - id: b3.card.statuses
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, gap: 5, wrap: true }
+                children:
+                  - id: b3.card.s1
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 2, 6 ] }
+                    fill: $warn.bg
+                    cornerRadius: 3
+                    children:
+                      - {
+                          id: b3.card.s1.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: $warn.ink,
+                          content: "Текст цитаты: нет"
+                        }
+                  - id: b3.card.s2
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 2, 6 ] }
+                    fill: $warn.bg
+                    cornerRadius: 3
+                    children:
+                      - {
+                          id: b3.card.s2.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: $warn.ink,
+                          content: "Файл: не проверен"
+                        }
+                  - id: b3.card.s3
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 2, 6 ] }
+                    fill: $warn.bg
+                    cornerRadius: 3
+                    children:
+                      - {
+                          id: b3.card.s3.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: $warn.ink,
+                          content: "Владелец: неоднозначен"
+                        }
+              - id: b3.card.srcrow
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, gap: 7, alignItems: center }
+                children:
+                  - id: b3.card.field
+                    type: frame
+                    size: [ fill, 28 ]
+                    layout: { type: flex, padding: [ 0, 7 ], alignItems: center }
+                    fill: $surface.code
+                    stroke: { color: $line.field, width: 1 }
+                    cornerRadius: 3
+                    children:
+                      - {
+                          id: b3.card.field.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 10.5,
+                          color: $text.muted,
+                          content: "source:// — пусто"
+                        }
+                  - id: b3.card.copy
+                    type: frame
+                    size: [ hug, 28 ]
+                    layout: { type: flex, padding: [ 0, 10 ], alignItems: center }
+                    fill: $brand.action
+                    cornerRadius: 2
+                    opacity: 0.55
+                    children:
+                      - {
+                          id: b3.card.copy.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: $brand.onaction,
+                          content: Копировать
+                        }
+              - {
+                  id: b3.card.hint,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 10,
+                  color: $text.muted,
+                  content: "Поле source:// пустое: сначала подтвердите путь, владельца и строки
+                    вручную."
+                }
+      - id: b3.footer
+        type: frame
+        position: [ 0, 596 ]
+        size: [ 900, 44 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 12,
+            padding: [ 0, 16 ],
+            alignItems: center,
+            justifyContent: spaceBetween
+          }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 1, 0, 0, 0 ], alignment: inside }
+        children:
+          - id: b3.btn.back
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 6, 12 ] }
+            children:
+              - {
+                  id: b3.btn.back.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 13,
+                  color: $text.second,
+                  content: "Назад"
+                }
+          - {
+              id: b3.ft.sum,
+              type: text,
+              size: [ hug, hug ],
+              fontSize: 11,
+              color: $text.muted,
+              content: "Подтверждено 0 — требует сверки 14"
+            }
+          - id: b3.btn.next
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 8, 14 ] }
+            fill: $brand.action
+            cornerRadius: 2
+            children:
+              - {
+                  id: b3.btn.next.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 13,
+                  fontWeight: 700,
+                  color: $brand.onaction,
+                  content: "Следующая запись"
+                }
+
+  # ---------------- B4: ошибки и краевые случаи ----------------
+  - id: screen.b4
+    type: frame
+    position: [ 1020, 860 ]
+    size: [ 900, 640 ]
+    fill: $surface.paper
+    layout: { type: free, overflow: hidden }
+    children:
+      - id: b4.titlebar
+        type: frame
+        position: [ 0, 0 ]
+        size: [ 900, 36 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 10,
+            padding: [ 0, 10, 0, 12 ],
+            alignItems: center
+          }
+        fill: $brand.title
+        stroke: { color: $brand.action, width: [ 0, 0, 2, 0 ], alignment: inside }
+        children:
+          - id: b4.tb.icon
+            type: svg
+            size: [ 16, 16 ]
+            content: '<svg viewBox="0 0 16 16"><path d="M3 1.5h7l3 3V14.5H3z" fill="none"
+              stroke="#E7EEF5" stroke-width="1.2"/><path d="M10 1.5V4.5h3M5.2
+              8h5.2M5.2 10.4h5.2M5.2 12.6h3.2" fill="none" stroke="#E7EEF5"
+              stroke-width="1.2"/></svg>'
+          - id: b4.tb.title
+            type: text
+            size: [ hug, hug ]
+            fontSize: 15
+            fontWeight: 700
+            color: "#E7EEF5"
+            content: 1C AI Workbench
+          - id: b4.tb.spacer
+            type: frame
+            size: [ fill, 1 ]
+          - id: b4.tb.pill
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 1, 7 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: b4.tb.pill.t
+                type: text
+                size: [ hug, hug ]
+                fontFamily: JetBrains Mono
+                fontSize: 11
+                fontWeight: 700
+                letterSpacing: 1
+                color: "#E7EEF5"
+                content: ИМИТАЦИЯ
+          - id: b4.tb.theme
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 3, 8 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: b4.tb.theme.t
+                type: text
+                size: [ hug, hug ]
+                fontSize: 12
+                fontWeight: 600
+                color: "#E7EEF5"
+                content: Тёмная тема
+      - id: b4.simbar
+        type: frame
+        position: [ 0, 36 ]
+        size: [ 900, 24 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 8,
+            padding: [ 0, 12 ],
+            alignItems: center
+          }
+        fill: $sim.bg
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - { id: b4.sim.mark, type: rect, size: [ 7, 7 ], fill: $brand.action }
+          - id: b4.sim.t
+            type: text
+            size: [ hug, hug ]
+            fontSize: 11.5
+            color: $sim.ink
+            content: "Имитация на синтетических данных — файлы не покидают компьютер, модели
+              не вызываются."
+      - id: b4.content
+        type: frame
+        position: [ 150, 88 ]
+        size: [ 600, hug ]
+        layout: { type: flex, direction: column, gap: 8 }
+        children:
+          - {
+              id: b4.eyebrow,
+              type: text,
+              size: [ hug, hug ],
+              fontFamily: JetBrains Mono,
+              fontSize: 11,
+              letterSpacing: 1,
+              color: $text.muted,
+              content: "КРАЕВЫЕ СЛУЧАИ"
+            }
+          - {
+              id: b4.h1,
+              type: text,
+              size: [ fill, hug ],
+              fontSize: 22,
+              fontWeight: 700,
+              color: $text.ink,
+              content: "Когда что-то пошло не так"
+            }
+          - id: b4.p1
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: column, gap: 5, padding: [ 10, 12 ] }
+            fill: $surface.card
+            stroke: { color: $line.default, width: 1, style: dash }
+            cornerRadius: 4
+            children:
+              - {
+                  id: b4.p1.t,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 14,
+                  fontWeight: 700,
+                  color: $text.ink,
+                  content: "Пустая выдача поиска"
+                }
+              - id: b4.p1.d
+                type: text
+                size: [ fill, hug ]
+                fontSize: 12.5
+                color: $text.second
+                lineHeight: "140%"
+                content: "По запросу «подписка на проведение» индекс вернул 0 записей. Пустой
+                  ответ индекса не доказывает отсутствие кода в конфигурации:
+                  индекс может быть неполным или устаревшим."
+              - id: b4.p1.actions
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, direction: row, gap: 8 }
+                children:
+                  - id: b4.p1.btn
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 6, 12 ] }
+                    fill: $brand.action
+                    cornerRadius: 2
+                    children:
+                      - {
+                          id: b4.p1.btn.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          color: $brand.onaction,
+                          content: Обновить индекс
+                        }
+                  - id: b4.p1.btn2
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 6, 12 ] }
+                    fill: $surface.card
+                    stroke: { color: $line.field, width: 1 }
+                    cornerRadius: 2
+                    children:
+                      - {
+                          id: b4.p1.btn2.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          color: $text.ink,
+                          content: Проверить выгрузку вручную
+                        }
+          - id: b4.p2
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: column, gap: 5, padding: [ 10, 12 ] }
+            fill: $surface.card
+            stroke: { color: $line.default, width: 1 }
+            cornerRadius: 4
+            children:
+              - {
+                  id: b4.p2.t,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 14,
+                  fontWeight: 700,
+                  color: $text.ink,
+                  content: "Буфер обмена недоступен"
+                }
+              - id: b4.p2.srcrow
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, gap: 7, alignItems: center }
+                children:
+                  - id: b4.p2.field
+                    type: frame
+                    size: [ fill, 32 ]
+                    layout: { type: flex, padding: [ 0, 7 ], alignItems: center }
+                    fill: $surface.code
+                    stroke: { color: $brand.action, width: 2 }
+                    cornerRadius: 3
+                    children:
+                      - id: b4.p2.field.t
+                        type: text
+                        size: [ fill, hug ]
+                        fontFamily: JetBrains Mono
+                        fontSize: 10
+                        color: $text.ink
+                        maxLines: 1
+                        content: '<span
+                          style="background-color:$surface.select;">source://snapshot-20261220-1402/Documents/ПродажаТоваров/Ext/ObjectModule.bsl#L84-L112</span>'
+                  - id: b4.p2.copy
+                    type: frame
+                    size: [ hug, 32 ]
+                    layout: { type: flex, padding: [ 0, 12 ], alignItems: center }
+                    fill: $brand.action
+                    cornerRadius: 2
+                    opacity: 0.55
+                    children:
+                      - {
+                          id: b4.p2.copy.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          color: $brand.onaction,
+                          content: Копировать
+                        }
+              - {
+                  id: b4.p2.note,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 11.5,
+                  color: $err.ink,
+                  content: "Системный буфер недоступен: поле выделено — нажмите Ctrl+C."
+                }
+          - id: b4.p3
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: column, gap: 5, padding: [ 10, 12 ] }
+            fill: $err.bg
+            stroke: { color: $err.ink, width: [ 0, 0, 0, 3 ], alignment: inside }
+            cornerRadius: 4
+            children:
+              - {
+                  id: b4.p3.t,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 14,
+                  fontWeight: 700,
+                  color: $err.ink,
+                  content: "Папка без Configuration.xml"
+                }
+              - id: b4.p3.d
+                type: text
+                size: [ fill, hug ]
+                fontSize: 12.5
+                color: $err.ink
+                lineHeight: "140%"
+                content: "Выбранная папка — не файловая выгрузка конфигурации (и не рабочая
+                  база, и не архив .dt). База 1С при этом не открывалась."
+              - id: b4.p3.btn
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 6, 12 ] }
+                fill: $brand.action
+                cornerRadius: 2
+                children:
+                  - {
+                      id: b4.p3.btn.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      color: $brand.onaction,
+                      content: Выбрать другую папку
+                    }
+      - id: b4.footer
+        type: frame
+        position: [ 0, 596 ]
+        size: [ 900, 44 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 12,
+            padding: [ 0, 16 ],
+            alignItems: center,
+            justifyContent: spaceBetween
+          }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 1, 0, 0, 0 ], alignment: inside }
+        children:
+          - id: b4.btn.back
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 6, 12 ] }
+            children:
+              - {
+                  id: b4.btn.back.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 13,
+                  color: $text.second,
+                  content: "Назад к поиску"
+                }
+          - {
+              id: b4.ft.hint,
+              type: text,
+              size: [ hug, hug ],
+              fontSize: 11,
+              color: $text.muted,
+              content: "Esc — назад"
+            }
+
+prototype: |
+  flow standB = "screen.b1" {
+    viewport: [900, 640]
+  }
+  on click("b1.btn.example") {
+    navigate("screen.b2", transition: none())
+  }
+  on click("b2.btn.next") {
+    navigate("screen.b3", transition: none())
+  }
+  on click("b2.btn.back") {
+    back(transition: none())
+  }
+  on click("b3.btn.back") {
+    back(transition: none())
+  }
+  on click("b3.btn.next") {
+    navigate("screen.b1", transition: none())
+  }
+  on click("b4.btn.back") {
+    back(transition: none())
+  }
