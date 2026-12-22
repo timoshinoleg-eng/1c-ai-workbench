@@ -1,0 +1,1779 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Поиск кода 1С — прототип</title>
+  <script>
+    (function () {
+      var theme = "light";
+      try {
+        var saved = localStorage.getItem("workbench-desktop-theme");
+        var query = new URLSearchParams(location.search).get("theme");
+        if (query === "dark" || query === "light") theme = query;
+        else if (saved === "dark") theme = "dark";
+      } catch (err) { /* оставляем светлую */ }
+      document.documentElement.setAttribute("data-theme", theme);
+    }());
+  </script>
+  <style>
+    :root {
+      color-scheme: light;
+      --sans: "Segoe UI", "Liberation Sans", "DejaVu Sans", sans-serif;
+      --display: "Segoe UI", "Liberation Sans Narrow", "Liberation Sans", sans-serif;
+      --mono: Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
+      --desk: #d5dbe3;
+      --paper: #f2f5f8;
+      --rule: #e3e9ef;
+      --panel: #e6ebf1;
+      --card: #ffffff;
+      --line: #c5d0db;
+      --ink: #15202b;
+      --text-2: #3a4652;
+      --muted: #4e5c68;
+      --action: #0e4f8a;
+      --action-hover: #0c4478;
+      --on-action: #ffffff;
+      --focus: #0e4f8a;
+      --focus-bar: #9dc4ff;
+      --base-bg: #d6e6f6;
+      --base-ink: #0c3a66;
+      --base-edge: #1d5c96;
+      --base-wash: #f4f8fc;
+      --ext-bg: #f6dfd0;
+      --ext-ink: #7a2e0c;
+      --ext-edge: #c25a22;
+      --ext-wash: #fbf7f4;
+      --ok: #0d6436;
+      --stale-bg: #fff1cc;
+      --stale-ink: #6a4508;
+      --err-bg: #fde8e6;
+      --err-ink: #7a221c;
+      --code-bg: #f7f9fb;
+      --code-fg: #15202b;
+      --kw: #143a86;
+      --str: #8f2424;
+      --num: #0c5c40;
+      --cmt: #1a6230;
+      --gutter: #4d5c68;
+      --title: #1c242d;
+      --title-fg: #e7eef5;
+      --sim-bg: #e7edf3;
+      --sim-ink: #243240;
+      --footer-bg: #e7edf3;
+      --field: #ffffff;
+      --field-border: #9aabba;
+      --bar: #d5dee8;
+      --chip-on: #ffffff;
+      --select-bg: #e5f0fa;
+      --hint-bg: rgba(255, 255, 255, 0.72);
+      --kbd-bg: #ffffff;
+      --shadow: 0 16px 40px rgba(16, 24, 32, 0.22);
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --desk: #0c0e11;
+      --paper: #171b20;
+      --rule: #222830;
+      --panel: #12161b;
+      --card: #1e242c;
+      --line: #3a4450;
+      --ink: #e8eef4;
+      --text-2: #c5d0da;
+      --muted: #b4c0cb;
+      --action: #7eb6ef;
+      --action-hover: #97c4f4;
+      --on-action: #061018;
+      --focus: #7eb6ef;
+      --focus-bar: #9dc4ff;
+      --base-bg: #16324a;
+      --base-ink: #d5e7f8;
+      --base-edge: #6ea2d4;
+      --base-wash: #1a2836;
+      --ext-bg: #4a2a1a;
+      --ext-ink: #f8dccb;
+      --ext-edge: #e08a58;
+      --ext-wash: #2a211c;
+      --ok: #8fd4a8;
+      --stale-bg: #3a3018;
+      --stale-ink: #f6e2b8;
+      --err-bg: #3d2422;
+      --err-ink: #f8d2cc;
+      --code-bg: #12161b;
+      --code-fg: #e8eef4;
+      --kw: #9ec4f8;
+      --str: #f0b0a2;
+      --num: #e2d09a;
+      --cmt: #9dceb0;
+      --gutter: #9aabba;
+      --title: #101418;
+      --title-fg: #e7eef5;
+      --sim-bg: #1c242c;
+      --sim-ink: #d5e0ea;
+      --footer-bg: #12161b;
+      --field: #101418;
+      --field-border: #5c6d7e;
+      --bar: #2c3540;
+      --chip-on: #061018;
+      --select-bg: #1c3348;
+      --hint-bg: rgba(30, 36, 44, 0.72);
+      --kbd-bg: #1e242c;
+      --shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+
+    html, body {
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: var(--desk);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.4;
+    }
+
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; opacity: 0.55; }
+    :focus { outline: none; }
+    :focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: 2px;
+    }
+
+    .app {
+      height: 100%;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--paper);
+      background-image: repeating-linear-gradient(
+        to bottom,
+        transparent 0,
+        transparent 23px,
+        var(--rule) 23px,
+        var(--rule) 24px
+      );
+    }
+
+    .titlebar {
+      flex: none;
+      height: 36px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 10px 0 12px;
+      background: var(--title);
+      color: var(--title-fg);
+      border-bottom: 2px solid var(--action);
+    }
+    .mod {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      display: block;
+    }
+    .titlebar h1 {
+      margin: 0;
+      min-width: 0;
+      font-family: var(--display);
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+    }
+    .pill {
+      margin-left: auto;
+      flex: none;
+      border: 1px solid #8aa0b4;
+      color: var(--title-fg);
+      border-radius: 2px;
+      padding: 1px 7px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .theme-toggle {
+      flex: none;
+      border: 1px solid #8aa0b4;
+      background: transparent;
+      color: var(--title-fg);
+      border-radius: 2px;
+      padding: 2px 8px;
+      min-height: 24px;
+      font-size: 12px;
+      font-weight: 650;
+    }
+    .theme-toggle[aria-pressed="true"] {
+      background: var(--action);
+      color: var(--on-action);
+      border-color: var(--action);
+    }
+    .titlebar :focus-visible { outline-color: var(--focus-bar); }
+
+    .sim {
+      flex: none;
+      min-height: 26px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 3px 12px;
+      background: var(--sim-bg);
+      color: var(--sim-ink);
+      border-bottom: 1px solid var(--line);
+      font-size: 12.5px;
+    }
+    .sim i {
+      width: 7px;
+      height: 7px;
+      flex: none;
+      background: var(--action);
+    }
+
+    .body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+    }
+
+    aside {
+      width: 268px;
+      flex: none;
+      background: var(--panel);
+      background-image: none;
+      border-right: 1px solid var(--line);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-height: 0;
+      overflow: auto;
+    }
+    aside h2 {
+      margin: 0 0 6px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .tree-root {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .tree-root::before { content: "▾ "; font-family: var(--mono); }
+    .source-name {
+      margin: 2px 0 2px 14px;
+      font-family: var(--display);
+      font-size: 16px;
+      line-height: 1.25;
+      font-weight: 700;
+    }
+    .source-name::before { content: "▸ "; color: var(--action); }
+    .path {
+      margin: 0 0 0 14px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.35;
+      color: var(--text-2);
+      overflow-wrap: anywhere;
+    }
+    .index-box {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 2px;
+      padding: 8px 10px;
+    }
+    .index-box strong {
+      display: block;
+      font-size: 15px;
+      margin: 0 0 4px;
+      font-weight: 700;
+    }
+    .index-box p { margin: 0; color: var(--text-2); font-size: 12.5px; }
+    .index-box .ok { color: var(--ok); }
+    .index-box .bad { color: var(--stale-ink); }
+    .index-box .fail { color: var(--err-ink); }
+    .index-box .pending { color: var(--text-2); }
+    .lamp {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      margin-right: 6px;
+      border-radius: 50%;
+      background: currentColor;
+      vertical-align: 1px;
+    }
+    .pending .lamp {
+      background: transparent;
+      box-shadow: inset 0 0 0 2px currentColor;
+    }
+    .side-actions, .state-switch { display: flex; flex-direction: column; gap: 6px; }
+
+    main {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: auto;
+    }
+
+    #welcome {
+      width: min(760px, calc(100% - 48px));
+      margin: 0;
+      padding: 28px 8px 20px 36px;
+    }
+    .kicker {
+      margin: 0 0 6px;
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .lead-title {
+      margin: 0 0 6px;
+      font-family: var(--display);
+      font-size: 30px;
+      line-height: 1.1;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      text-transform: none;
+      color: var(--ink);
+    }
+    .specimen {
+      margin: 0 0 10px;
+      font-family: var(--mono);
+      font-size: 14px;
+      color: var(--code-fg);
+    }
+    .specimen .tok-kw { color: var(--kw); font-weight: 700; }
+    .lead {
+      margin: 0 0 14px;
+      max-width: 62ch;
+      font-size: 15px;
+      color: var(--text-2);
+    }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn {
+      border-radius: 2px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      padding: 7px 12px;
+      min-height: 34px;
+      text-align: left;
+    }
+    .btn:hover { background: var(--select-bg); }
+    .btn.btn-primary {
+      background: var(--action);
+      border-color: var(--action);
+      color: var(--on-action);
+      font-weight: 700;
+    }
+    .btn.btn-primary:hover { background: var(--action-hover); color: var(--on-action); }
+    .btn.btn-primary:focus-visible { outline-color: var(--ink); }
+    .btn.lg { min-height: 40px; padding: 8px 14px; font-size: 15px; }
+    .btn-quiet { background: transparent; min-height: 30px; padding: 4px 8px; font-size: 13px; }
+
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin: 16px 0 0;
+      padding: 0;
+      list-style: none;
+    }
+    .steps li {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-top: 2px solid var(--action);
+      border-radius: 2px;
+      padding: 8px 10px;
+      font-size: 13px;
+      color: var(--text-2);
+    }
+    .steps b {
+      display: block;
+      margin-bottom: 2px;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .more {
+      margin-top: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .more p {
+      width: 100%;
+      margin: 0 0 2px;
+      color: var(--muted);
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    #indexing, #error-view {
+      flex: 1;
+      min-height: 0;
+      padding: 22px 28px 16px;
+    }
+    #indexing > h2 {
+      margin: 0 0 4px;
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    #indexing .lead-title { font-size: 26px; }
+    .step-list {
+      list-style: none;
+      margin: 12px 0 0;
+      padding: 0;
+      width: min(560px, 100%);
+      font-family: var(--mono);
+      font-size: 13px;
+    }
+    .step-list li {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      padding: 6px 0;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+    }
+    .step-list li.done { color: var(--ok); }
+    .step-list li.now { color: var(--ink); font-weight: 700; }
+    .mark {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 2px solid currentColor;
+      flex: none;
+    }
+    .step-list li.done .mark { background: currentColor; box-shadow: inset 0 0 0 3px var(--paper); }
+    .bar {
+      width: min(560px, 100%);
+      height: 4px;
+      border-radius: 0;
+      background: var(--bar);
+      margin-top: 14px;
+      overflow: hidden;
+    }
+    .bar span { display: block; height: 100%; background: var(--action); width: 0; }
+
+    #work {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 10px 12px 6px;
+      gap: 8px;
+    }
+    .search-row { position: relative; }
+    .search-row svg {
+      position: absolute;
+      left: 10px;
+      top: 9px;
+      width: 16px;
+      height: 16px;
+      stroke: var(--muted);
+      fill: none;
+      stroke-width: 1.6;
+    }
+    #search {
+      width: 100%;
+      height: 34px;
+      border-radius: 2px;
+      border: 1px solid var(--field-border);
+      background: var(--field);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 13px;
+      padding: 0 10px 0 32px;
+      appearance: none;
+    }
+    #search::placeholder { color: var(--muted); opacity: 1; }
+    #search:focus-visible { outline-offset: 1px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip {
+      min-height: 26px;
+      border-radius: 2px;
+      border: 1px solid var(--line);
+      background: transparent;
+      padding: 2px 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    .chip[aria-pressed="true"] {
+      background: var(--ink);
+      color: var(--chip-on);
+      border-color: var(--ink);
+    }
+    .banner {
+      border-radius: 2px;
+      padding: 8px 10px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+      border: 1px solid var(--stale-ink);
+    }
+    .banner p { margin: 0; font-size: 13px; }
+    .banner.stale { background: var(--stale-bg); color: var(--stale-ink); }
+    .banner .btn { flex: none; }
+    .hint, .empty {
+      border: 1px dashed var(--line);
+      border-radius: 2px;
+      padding: 14px 16px;
+      background: var(--hint-bg);
+    }
+    .hint h2, .empty h2, #error-view .lead-title {
+      margin: 0 0 4px;
+      text-transform: none;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      font-family: var(--display);
+      font-size: 22px;
+      font-weight: 700;
+    }
+    .hint p, .empty p { margin: 0 0 8px; color: var(--text-2); }
+    #results {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-right: 2px;
+    }
+    .count {
+      margin: 0;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-left: 3px solid var(--line);
+      border-radius: 2px;
+      padding: 6px 8px 6px 0;
+      display: grid;
+      grid-template-columns: 52px minmax(0, 1fr);
+      column-gap: 6px;
+      scroll-margin: 6px;
+    }
+    .card[aria-selected="true"] {
+      border-top-color: var(--focus);
+      border-right-color: var(--focus);
+      border-bottom-color: var(--focus);
+    }
+    .card.base { border-left-color: var(--base-edge); }
+    .card.ext { border-left-color: var(--ext-edge); }
+    .card.base[aria-selected="true"] { background: var(--base-wash); }
+    .card.ext[aria-selected="true"] { background: var(--ext-wash); }
+    .gutter {
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.3;
+      color: var(--gutter);
+      text-align: right;
+      padding-top: 2px;
+    }
+    .card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card h3 {
+      margin: 0;
+      font-size: 15px;
+      line-height: 1.3;
+      font-weight: 700;
+    }
+    .badge {
+      flex: none;
+      border-radius: 2px;
+      padding: 2px 6px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+    }
+    .badge.base { background: var(--base-bg); color: var(--base-ink); }
+    .badge.ext { background: var(--ext-bg); color: var(--ext-ink); }
+    .meta, .card .path { margin: 1px 0 0; }
+    .meta { color: var(--text-2); font-size: 12.5px; }
+    .card .path { margin-left: 0; color: var(--ink); }
+    .card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 4px;
+    }
+    .lines {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .card .btn { min-height: 28px; padding: 3px 8px; font-size: 12.5px; }
+    .snippet {
+      margin: 6px 0 0;
+      background: var(--code-bg);
+      color: var(--code-fg);
+      border: 1px solid var(--line);
+      border-radius: 2px;
+      padding: 4px 8px 4px 0;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.45;
+      overflow: auto;
+      max-height: 92px;
+    }
+    .ln-row { display: block; white-space: pre; }
+    .ln {
+      display: inline-block;
+      width: 46px;
+      margin-right: 8px;
+      text-align: right;
+      color: var(--gutter);
+      user-select: none;
+    }
+    .tok-kw, .tok-dir { color: var(--kw); font-weight: 700; }
+    .tok-str { color: var(--str); }
+    .tok-num { color: var(--num); }
+    .tok-cmt { color: var(--cmt); }
+    .artifact {
+      margin-top: 4px;
+      border: 1px solid var(--line);
+      background: var(--code-bg);
+      border-radius: 2px;
+      overflow: auto;
+    }
+    .srclink {
+      display: block;
+      padding: 4px 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text-2);
+      white-space: nowrap;
+      user-select: text;
+      cursor: text;
+    }
+    .srclink:focus-visible { outline-offset: -2px; }
+    .copy-fail {
+      margin: 4px 0 0;
+      color: var(--err-ink);
+      font-size: 13px;
+    }
+    #error-view .panel {
+      max-width: 640px;
+      background: var(--err-bg);
+      color: var(--err-ink);
+      border-radius: 2px;
+      border-left: 3px solid var(--err-ink);
+      padding: 14px 16px;
+    }
+    #error-view .lead-title { font-size: 24px; color: var(--err-ink); }
+    #error-view p { margin: 8px 0; overflow-wrap: anywhere; }
+    #error-view .actions { margin-top: 10px; }
+    .footer {
+      flex: none;
+      min-height: 28px;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      padding: 4px 12px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 12px;
+      background: var(--footer-bg);
+      background-image: none;
+    }
+    kbd {
+      font-family: var(--sans);
+      font-size: 11px;
+      border: 1px solid var(--line);
+      border-bottom-width: 2px;
+      border-radius: 2px;
+      padding: 0 4px;
+      background: var(--kbd-bg);
+      color: var(--ink);
+    }
+    dialog {
+      border: 1px solid var(--line);
+      border-radius: 2px;
+      padding: 0;
+      width: min(560px, calc(100% - 40px));
+      background: var(--card);
+      color: var(--ink);
+      box-shadow: var(--shadow);
+    }
+    dialog::backdrop { background: rgba(12, 16, 20, 0.55); }
+    .dlg-h, .dlg-f { padding: 12px 14px; }
+    .dlg-h { border-bottom: 1px solid var(--line); }
+    .dlg-h h2 {
+      font-family: var(--display);
+      text-transform: none;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      font-size: 20px;
+      margin: 0 0 4px;
+    }
+    .dlg-h p, .dlg-f p { margin: 0; color: var(--muted); font-size: 12.5px; }
+    .folders { display: flex; flex-direction: column; padding: 6px; gap: 4px; }
+    .folder {
+      text-align: left;
+      border-radius: 2px;
+      border: 1px solid transparent;
+      background: transparent;
+      padding: 7px 8px;
+    }
+    .folder b {
+      display: block;
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .folder span { display: block; color: var(--muted); font-size: 12.5px; }
+    .folder[aria-selected="true"] {
+      background: var(--select-bg);
+      border-color: var(--focus);
+      box-shadow: inset 3px 0 0 var(--action);
+    }
+    .dlg-f {
+      border-top: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .dlg-f .actions { margin-left: auto; }
+    .live {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+    }
+    @media (max-width: 980px) {
+      aside { width: 220px; }
+      #welcome { width: calc(100% - 28px); padding: 16px 8px 12px 16px; }
+      .lead-title { font-size: 26px; }
+      .card-foot { flex-wrap: wrap; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app" id="app" data-phase="welcome">
+    <header class="titlebar">
+      <svg class="mod" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M3 1.5h7l3 3V14.5H3z" fill="none" stroke="currentColor" stroke-width="1.2"></path>
+        <path d="M10 1.5V4.5h3M5.2 8h5.2M5.2 10.4h5.2M5.2 12.6h3.2" fill="none" stroke="currentColor" stroke-width="1.2"></path>
+      </svg>
+      <h1>Поиск кода 1С</h1>
+      <span class="pill">Имитация</span>
+      <a class="theme-toggle" id="review-mode" href="review.html">Сверка JSON</a>
+      <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false">Тёмная тема</button>
+    </header>
+    <div class="sim" role="note"><i aria-hidden="true"></i>Это имитация на синтетических данных. Окно не запускает 1С, не читает диск, не ходит в сеть и не вызывает модели.</div>
+    <div class="body">
+      <aside id="aside" hidden>
+        <div>
+          <h2>Источник</h2>
+          <p class="tree-root">Выгрузка в файлы</p>
+          <p class="source-name" id="source-name"></p>
+          <p class="path" id="source-path"></p>
+        </div>
+        <div class="index-box" id="index-box" aria-live="polite"></div>
+        <div class="side-actions">
+          <button type="button" class="btn" id="change-folder">Выбрать папку выгрузки</button>
+          <button type="button" class="btn btn-quiet" id="restart">Начать сначала</button>
+        </div>
+        <div class="state-switch">
+          <h2>Показать состояние</h2>
+          <button type="button" class="btn btn-quiet" id="side-empty">Пустая выдача</button>
+          <button type="button" class="btn btn-quiet" id="side-stale">Устаревший индекс</button>
+          <button type="button" class="btn btn-quiet" id="side-error">Ошибка чтения</button>
+        </div>
+      </aside>
+      <main>
+        <section id="welcome">
+          <p class="kicker">Модуль · процедура · строки</p>
+          <h2 class="lead-title">Найдите место в коде 1С</h2>
+          <p class="specimen" aria-hidden="true"><span class="tok-kw">Процедура</span> ОбновитьСуммуДокумента()</p>
+          <p class="lead">Откройте выгрузку конфигурации в файлы — или короткий пример. Окно покажет процедуру, кому она принадлежит, файл и строки. Терминал для этого не нужен.</p>
+          <div class="actions">
+            <button type="button" class="btn btn-primary lg" id="try-example">Попробовать на примере</button>
+            <button type="button" class="btn lg" id="pick-folder">Выбрать папку выгрузки</button>
+          </div>
+          <ol class="steps">
+            <li><b>01 · Источник</b>Пример или папка выгрузки.</li>
+            <li><b>02 · Индекс</b>Оглавление модулей, без запуска базы.</li>
+            <li><b>03 · Карточка</b>Владелец, путь, строки и ссылка.</li>
+          </ol>
+          <div class="more">
+            <p>Другие состояния на тех же синтетических данных</p>
+            <button type="button" class="btn btn-quiet" id="welcome-empty">Пустая выдача</button>
+            <button type="button" class="btn btn-quiet" id="welcome-stale">Устаревший индекс</button>
+            <button type="button" class="btn btn-quiet" id="welcome-error">Ошибка чтения</button>
+          </div>
+        </section>
+
+        <section id="indexing" hidden>
+          <h2>Состояние индекса</h2>
+          <p class="lead-title" id="index-heading">Собираем индекс</p>
+          <p class="lead" id="index-lead"></p>
+          <div class="bar" aria-hidden="true"><span id="index-bar"></span></div>
+          <ol class="step-list" id="index-steps"></ol>
+        </section>
+
+        <section id="error-view" hidden>
+          <div class="panel">
+            <h2 class="lead-title" id="error-title">Папку прочитать не удалось</h2>
+            <p id="error-text"></p>
+            <p>База 1С при этом не открывалась. Чтобы увидеть удачный поиск, откройте пример.</p>
+            <div class="actions">
+              <button type="button" class="btn btn-primary" id="error-example">Попробовать на примере</button>
+              <button type="button" class="btn" id="error-folder">Выбрать другую папку</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="work" hidden>
+          <form id="search-form" role="search">
+            <div class="search-row">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="M10.5 10.5 L14 14"></path></svg>
+              <label class="live" for="search">Что найти в коде</label>
+              <input id="search" name="q" type="text" autocomplete="off" spellcheck="false" placeholder="Например: сумма документа" enterkeyhint="search">
+            </div>
+          </form>
+          <div class="chips" role="group" aria-label="Примеры запросов">
+            <button type="button" class="chip" data-query="сумма документа">Сумма документа</button>
+            <button type="button" class="chip" data-query="движения продажи">Движения продажи</button>
+            <button type="button" class="chip" data-query="скидка клиента">Скидка клиента</button>
+          </div>
+          <div class="banner stale" id="stale" hidden>
+            <p id="stale-text"></p>
+            <button type="button" class="btn btn-primary" id="refresh-index">Обновить индекс</button>
+          </div>
+          <p class="count" id="count" hidden></p>
+          <div class="hint" id="hint"></div>
+          <div class="empty" id="empty" hidden></div>
+          <div id="results" hidden></div>
+        </section>
+      </main>
+    </div>
+    <footer class="footer">
+      <span><kbd>Enter</kbd> подтвердить</span>
+      <span><kbd>↑</kbd><kbd>↓</kbd> карточки</span>
+      <span><kbd>/</kbd> поиск</span>
+      <span><kbd>Esc</kbd> назад</span>
+    </footer>
+  </div>
+
+  <dialog id="folder-dialog" aria-labelledby="dlg-title">
+    <div class="dlg-h">
+      <h2 id="dlg-title">Выбрать папку выгрузки</h2>
+      <p>Список имитирован. Настоящая папка с диска не открывается и не индексируется.</p>
+    </div>
+    <div class="folders" id="folder-list" role="listbox" aria-label="Имитированные папки"></div>
+    <div class="dlg-f">
+      <p>Нужна выгрузка в файлы, не рабочая база и не архив .dt.</p>
+      <div class="actions">
+        <button type="button" class="btn btn-quiet" id="folder-cancel">Отмена</button>
+        <button type="button" class="btn btn-primary" id="folder-ok">Выбрать</button>
+      </div>
+    </div>
+  </dialog>
+  <div class="live" id="live" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var STEPS = [
+        "Ищем Configuration.xml",
+        "Читаем модули объектов и форм",
+        "Отделяем код базы от расширения",
+        "Собираем оглавление процедур"
+      ];
+
+      var SOURCES = {
+        example: {
+          id: "example",
+          title: "Пример «ТорговляДемо»",
+          path: "C:\\Выгрузки\\ТорговляДемо",
+          indexedAt: "20 декабря 2026, 14:02",
+          changedAt: "20 декабря 2026, 14:02",
+          modules: 48,
+          procedures: 126,
+          fresh: true
+        },
+        stale: {
+          id: "stale",
+          title: "Архив «ТорговляДемо»",
+          path: "C:\\Архив\\ТорговляДемо_ноябрь",
+          indexedAt: "2 ноября 2026, 09:14",
+          changedAt: "18 декабря 2026, 16:40",
+          modules: 48,
+          procedures: 126,
+          fresh: false
+        },
+        bad: {
+          id: "bad",
+          title: "Письмо от заказчика",
+          path: "F:\\Обмен\\письмо_от_заказчика",
+          fresh: false
+        }
+      };
+
+      var HITS = [
+        {
+          id: "sum-base",
+          name: "ОбновитьСуммуДокумента",
+          kind: "Процедура",
+          ownerKind: "base",
+          objectName: "Документ.ПродажаТоваров",
+          moduleName: "Модуль объекта",
+          path: "Documents/ПродажаТоваров/Ext/ObjectModule.bsl",
+          lineStart: 84,
+          lineEnd: 112,
+          extra: "сумма документа обновить сумму",
+          snippet: "Процедура ОбновитьСуммуДокумента()\n    СуммаДокумента = 0;\n    Для Каждого СтрокаТовары Из Товары Цикл\n        СтрокаТовары.Сумма = СтрокаТовары.Количество * СтрокаТовары.Цена;\n        СуммаДокумента = СуммаДокумента + СтрокаТовары.Сумма;\n    КонецЦикла;\nКонецПроцедуры"
+        },
+        {
+          id: "sum-ext",
+          name: "Расш1_ОбновитьСуммуДокумента",
+          kind: "Процедура расширения",
+          ownerKind: "extension",
+          objectName: "Документ.ПродажаТоваров",
+          moduleName: "Модуль объекта расширения",
+          path: "Extensions/СкидкиКлиентов/Documents/ПродажаТоваров/Ext/ObjectModule.bsl",
+          lineStart: 18,
+          lineEnd: 46,
+          extra: "сумма документа скидка клиента расширение",
+          snippet: "&ИзменениеИКонтроль(\"ОбновитьСуммуДокумента\")\nПроцедура Расш1_ОбновитьСуммуДокумента()\n    ОбновитьСуммуДокумента();\n    СуммаДокумента = СуммаДокумента - РассчитатьСкидкуКлиента(Контрагент);\nКонецПроцедуры"
+        },
+        {
+          id: "moves",
+          name: "СформироватьДвиженияПродажи",
+          kind: "Процедура",
+          ownerKind: "base",
+          objectName: "Документ.ПродажаТоваров",
+          moduleName: "Модуль объекта",
+          path: "Documents/ПродажаТоваров/Ext/ObjectModule.bsl",
+          lineStart: 156,
+          lineEnd: 189,
+          extra: "движения продажи",
+          snippet: "Процедура СформироватьДвиженияПродажи()\n    Движения.Продажи.Записывать = Истина;\n    Движение = Движения.Продажи.Добавить();\n    Движение.Период = Дата;\n    Движение.Номенклатура = СтрокаТовары.Номенклатура;\nКонецПроцедуры"
+        },
+        {
+          id: "discount",
+          name: "РассчитатьСкидкуКлиента",
+          kind: "Функция",
+          ownerKind: "extension",
+          objectName: "ОбщийМодуль.РасчетСкидок",
+          moduleName: "Общий модуль",
+          path: "Extensions/СкидкиКлиентов/CommonModules/РасчетСкидок/Ext/Module.bsl",
+          lineStart: 41,
+          lineEnd: 67,
+          extra: "скидка клиента",
+          snippet: "Функция РассчитатьСкидкуКлиента(Контрагент, Сумма) Экспорт\n    Если Контрагент.Категория = \"Опт\" Тогда\n        Возврат Окр(Сумма * 5 / 100, 2);\n    КонецЕсли;\n    Возврат 0;\nКонецФункции"
+        },
+        {
+          id: "form",
+          name: "ТоварыЦенаПриИзменении",
+          kind: "Процедура",
+          ownerKind: "base",
+          objectName: "Документ.ПродажаТоваров",
+          moduleName: "Модуль формы",
+          path: "Documents/ПродажаТоваров/Forms/ФормаДокумента/Ext/Form/Module.bsl",
+          lineStart: 23,
+          lineEnd: 31,
+          extra: "сумма документа цена",
+          snippet: "Процедура ТоварыЦенаПриИзменении(Элемент)\n    ТекущиеДанные = Элементы.Товары.ТекущиеДанные;\n    ТекущиеДанные.Сумма = ТекущиеДанные.Количество * ТекущиеДанные.Цена;\n    ОбновитьСуммуДокумента();\nКонецПроцедуры"
+        }
+      ];
+
+      var FOLDERS = [
+        { sourceId: "example", path: "C:\\Выгрузки\\ТорговляДемо", note: "Пример. Индекс соберётся и будет свежим." },
+        { sourceId: "stale", path: "C:\\Архив\\ТорговляДемо_ноябрь", note: "Сохранённый индекс старше файлов выгрузки." },
+        { sourceId: "bad", path: "F:\\Обмен\\письмо_от_заказчика", note: "Не выгрузка. Покажем ошибку чтения." }
+      ];
+
+      var state = {
+        phase: "welcome",
+        sourceId: null,
+        refreshed: false,
+        step: 0,
+        query: "",
+        selected: 0,
+        folderPick: 0,
+        lastCopied: "",
+        copyFailed: "",
+        frozen: false
+      };
+
+      var timer = null;
+      var app = document.getElementById("app");
+      var live = document.getElementById("live");
+      var search = document.getElementById("search");
+      var resultsEl = document.getElementById("results");
+      var dialog = document.getElementById("folder-dialog");
+      var folderList = document.getElementById("folder-list");
+
+      function norm(value) {
+        return String(value || "").toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
+      }
+
+      function placeCount(n) {
+        var mod10 = n % 10;
+        var mod100 = n % 100;
+        var word = "мест";
+        if (mod10 === 1 && mod100 !== 11) word = "место";
+        else if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) word = "места";
+        return "Нашли " + n + " " + word;
+      }
+
+      function ownerLabel(hit) {
+        return hit.ownerKind === "extension" ? "Расширение «СкидкиКлиентов»" : "База «ТорговляДемо»";
+      }
+
+      function sourceLink(hit) {
+        return "source://ТорговляДемо/" + hit.path + "#L" + hit.lineStart + "-L" + hit.lineEnd;
+      }
+
+      function haystack(hit) {
+        return norm([hit.name, hit.kind, hit.objectName, hit.moduleName, hit.path, hit.snippet, hit.extra, ownerLabel(hit)].join(" "));
+      }
+
+      function currentSource() {
+        return state.sourceId ? SOURCES[state.sourceId] : null;
+      }
+
+      function isFresh() {
+        var source = currentSource();
+        if (!source || source.id === "bad") return false;
+        return source.fresh || state.refreshed;
+      }
+
+      function matches() {
+        var q = norm(state.query);
+        if (!q) return [];
+        var tokens = q.split(" ").filter(Boolean);
+        var compact = q.replace(/ /g, "");
+        return HITS.filter(function (hit) {
+          var hay = haystack(hit);
+          var squeezed = hay.replace(/ /g, "");
+          if (tokens.every(function (token) { return hay.indexOf(token) !== -1; })) return true;
+          return compact.length > 2 && squeezed.indexOf(compact) !== -1;
+        });
+      }
+
+      function publish() {
+        var found = state.phase === "ready" ? matches() : [];
+        window.__demo = {
+          phase: state.phase,
+          sourceId: state.sourceId,
+          query: state.query,
+          fresh: state.phase === "ready" ? isFresh() : null,
+          resultCount: found.length,
+          selectedId: found[state.selected] ? found[state.selected].id : "",
+          lastCopied: state.lastCopied
+        };
+      }
+
+      function announce(text) {
+        if (live.textContent !== text) live.textContent = text;
+      }
+
+      function clearTimer() {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      }
+
+      function show(id, visible) {
+        document.getElementById(id).hidden = !visible;
+      }
+
+      var KEYWORDS = {
+        "Процедура": 1, "Функция": 1, "КонецПроцедуры": 1, "КонецФункции": 1,
+        "Если": 1, "Тогда": 1, "Иначе": 1, "КонецЕсли": 1,
+        "Для": 1, "Каждого": 1, "Из": 1, "Цикл": 1, "КонецЦикла": 1,
+        "Возврат": 1, "Новый": 1, "Экспорт": 1, "И": 1, "Или": 1, "Не": 1
+      };
+
+      function paintLine(parent, line) {
+        var re = /\/\/.*|&[A-Za-zА-Яа-яЁё]+(?:\("[^"]*"\))?|"[^"]*"|\b\d+(?:[.,]\d+)?\b|[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_]*/g;
+        var last = 0;
+        var match;
+        while ((match = re.exec(line))) {
+          if (match.index > last) parent.appendChild(document.createTextNode(line.slice(last, match.index)));
+          var raw = match[0];
+          var span = document.createElement("span");
+          if (raw.charAt(0) === '"') span.className = "tok-str";
+          else if (raw.charAt(0) === "&") span.className = "tok-dir";
+          else if (raw.slice(0, 2) === "//") span.className = "tok-cmt";
+          else if (raw.charAt(0) >= "0" && raw.charAt(0) <= "9") span.className = "tok-num";
+          else if (KEYWORDS[raw]) span.className = "tok-kw";
+          span.textContent = raw;
+          parent.appendChild(span);
+          last = match.index + raw.length;
+        }
+        if (last < line.length) parent.appendChild(document.createTextNode(line.slice(last)));
+      }
+
+      function highlightBsl(text, lineStart) {
+        var pre = document.createElement("pre");
+        pre.className = "snippet";
+        text.split("\n").forEach(function (line, index) {
+          var row = document.createElement("span");
+          row.className = "ln-row";
+          var gutter = document.createElement("span");
+          gutter.className = "ln";
+          gutter.textContent = String(lineStart + index);
+          var code = document.createElement("span");
+          code.className = "ln-code";
+          paintLine(code, line);
+          row.appendChild(gutter);
+          row.appendChild(code);
+          pre.appendChild(row);
+          pre.appendChild(document.createTextNode("\n"));
+        });
+        return pre;
+      }
+
+      function renderAside() {
+        var source = currentSource();
+        var box = document.getElementById("index-box");
+        document.getElementById("aside").hidden = state.phase === "welcome" || !source;
+        if (!source) return;
+        document.getElementById("source-name").textContent = source.title;
+        document.getElementById("source-path").textContent = source.path;
+        box.replaceChildren();
+        var label = document.createElement("h2");
+        label.textContent = "Состояние индекса";
+        box.appendChild(label);
+        var status = document.createElement("strong");
+        var lamp = document.createElement("span");
+        lamp.className = "lamp";
+        lamp.setAttribute("aria-hidden", "true");
+        status.appendChild(lamp);
+        var detail = document.createElement("p");
+        if (state.phase === "indexing") {
+          status.className = "pending";
+          status.appendChild(document.createTextNode("Считаем…"));
+          detail.textContent = STEPS[Math.min(state.step, STEPS.length - 1)];
+        } else if (state.phase === "error" || source.id === "bad") {
+          status.className = "fail";
+          status.appendChild(document.createTextNode("Не построен"));
+          detail.textContent = "В папке нет Configuration.xml.";
+        } else if (!isFresh()) {
+          status.className = "bad";
+          status.appendChild(document.createTextNode("Устарел"));
+          detail.textContent = "Индекс: " + source.indexedAt + ". Выгрузка менялась: " + source.changedAt + ".";
+        } else {
+          status.className = "ok";
+          status.appendChild(document.createTextNode("Готов, свежий"));
+          var when = state.refreshed ? "20 декабря 2026, 14:06" : source.indexedAt;
+          detail.textContent = "Собран " + when + ". " + source.modules + " модулей, " + source.procedures + " процедур. База и одно расширение.";
+        }
+        box.appendChild(status);
+        box.appendChild(detail);
+      }
+
+      function renderIndexing() {
+        var source = currentSource();
+        document.getElementById("index-heading").textContent = source && source.id === "bad" ? "Проверяем папку" : "Собираем индекс";
+        document.getElementById("index-lead").textContent = source && source.id === "bad"
+          ? "Смотрим, похожа ли папка на выгрузку конфигурации в файлы. Диск на самом деле не читается."
+          : "Оглавление, по которому окно потом ищет процедуру, файл и строки. Шаги заданы заранее.";
+        var list = document.getElementById("index-steps");
+        list.replaceChildren();
+        var limit = source && source.id === "bad" ? 1 : STEPS.length;
+        var shown = source && source.id === "bad" ? ["Ищем Configuration.xml", "Папка не похожа на выгрузку"] : STEPS;
+        shown.forEach(function (text, index) {
+          if (source && source.id === "bad" && index > 1) return;
+          var li = document.createElement("li");
+          if (index < state.step) li.className = "done";
+          else if (index === state.step) li.className = "now";
+          var mark = document.createElement("span");
+          mark.className = "mark";
+          li.appendChild(mark);
+          li.appendChild(document.createTextNode(text));
+          list.appendChild(li);
+        });
+        var pct = limit === 0 ? 0 : Math.round((state.step / shown.length) * 100);
+        document.getElementById("index-bar").style.width = pct + "%";
+      }
+
+      function renderError() {
+        var source = currentSource() || SOURCES.bad;
+        document.getElementById("error-title").textContent = "Папку прочитать не удалось";
+        document.getElementById("error-text").textContent = "В «" + source.path + "» нет Configuration.xml. Для поиска нужна выгрузка конфигурации в файлы, а не рабочая база, письмо или архив .dt.";
+      }
+
+      function renderWork() {
+        var found = matches();
+        var q = norm(state.query);
+        document.querySelectorAll(".chip").forEach(function (chip) {
+          chip.setAttribute("aria-pressed", norm(chip.dataset.query) === q ? "true" : "false");
+        });
+        var stale = document.getElementById("stale");
+        var fresh = isFresh();
+        stale.hidden = fresh || state.phase !== "ready";
+        if (!fresh) {
+          var source = currentSource();
+          document.getElementById("stale-text").textContent = "Индекс устарел: он от " + source.indexedAt + ", а файлы выгрузки менялись " + source.changedAt + ". Строки на карточках могут не совпасть с текущими файлами.";
+        }
+        var hint = document.getElementById("hint");
+        var empty = document.getElementById("empty");
+        var count = document.getElementById("count");
+        if (!q) {
+          hint.hidden = false;
+          hint.replaceChildren();
+          var h = document.createElement("h2");
+          h.textContent = fresh ? "Индекс готов" : "Индекс открыт, но устарел";
+          var p = document.createElement("p");
+          p.textContent = fresh
+            ? "Введите часть имени процедуры или нажмите пример. Запрос «сумма документа» показывает и базу, и расширение."
+            : "Искать уже можно, но строки могли съехать. Обновление индекса в этом окне тоже имитировано.";
+          hint.appendChild(h);
+          hint.appendChild(p);
+          empty.hidden = true;
+          resultsEl.hidden = true;
+          count.hidden = true;
+          resultsEl.replaceChildren();
+          return;
+        }
+        hint.hidden = true;
+        if (!found.length) {
+          empty.hidden = false;
+          resultsEl.hidden = true;
+          count.hidden = true;
+          resultsEl.replaceChildren();
+          empty.replaceChildren();
+          var eh = document.createElement("h2");
+          eh.textContent = "По запросу ничего не найдено";
+          var ep = document.createElement("p");
+          ep.textContent = "Запрос «" + state.query.trim() + "» ничего не дал по текущему индексу. Пустая выдача не доказывает, что такого кода нет. Прототип не додумывает место в коде.";
+          var eb = document.createElement("button");
+          eb.type = "button";
+          eb.className = "btn";
+          eb.id = "clear-query";
+          eb.textContent = "Очистить запрос";
+          eb.addEventListener("click", function () {
+            state.query = "";
+            search.value = "";
+            render();
+            search.focus();
+          });
+          empty.appendChild(eh);
+          empty.appendChild(ep);
+          empty.appendChild(eb);
+          return;
+        }
+        empty.hidden = true;
+        resultsEl.hidden = false;
+        count.hidden = false;
+        count.textContent = placeCount(found.length);
+        if (state.selected >= found.length) state.selected = 0;
+        var active = document.activeElement;
+        var activeKey = active && active.dataset ? active.dataset.key : "";
+        resultsEl.replaceChildren();
+        found.forEach(function (hit, index) {
+          var selected = index === state.selected;
+          var card = document.createElement("article");
+          card.className = "card " + (hit.ownerKind === "extension" ? "ext" : "base");
+          card.dataset.key = "card-" + hit.id;
+          card.tabIndex = selected ? 0 : -1;
+          card.setAttribute("aria-selected", selected ? "true" : "false");
+          var gutter = document.createElement("div");
+          gutter.className = "gutter";
+          gutter.textContent = String(hit.lineStart);
+          var body = document.createElement("div");
+          body.className = "card-body";
+          var head = document.createElement("div");
+          head.className = "card-head";
+          var title = document.createElement("h3");
+          title.textContent = hit.name;
+          var badge = document.createElement("span");
+          badge.className = "badge " + (hit.ownerKind === "extension" ? "ext" : "base");
+          badge.textContent = ownerLabel(hit);
+          head.appendChild(title);
+          head.appendChild(badge);
+          var meta = document.createElement("p");
+          meta.className = "meta";
+          meta.textContent = hit.kind + " · " + hit.objectName + " · " + hit.moduleName;
+          var path = document.createElement("p");
+          path.className = "path";
+          path.textContent = hit.path;
+          var foot = document.createElement("div");
+          foot.className = "card-foot";
+          var lines = document.createElement("span");
+          lines.className = "lines";
+          lines.textContent = "строки " + hit.lineStart + "–" + hit.lineEnd;
+          var copy = document.createElement("button");
+          copy.type = "button";
+          copy.className = selected ? "btn btn-primary" : "btn";
+          copy.dataset.key = "copy-" + hit.id;
+          copy.dataset.link = sourceLink(hit);
+          copy.textContent = state.lastCopied === sourceLink(hit) ? "Скопировано" : "Копировать ссылку на источник";
+          copy.addEventListener("click", function () { copyLink(hit); });
+          foot.appendChild(lines);
+          foot.appendChild(copy);
+          body.appendChild(head);
+          body.appendChild(meta);
+          body.appendChild(path);
+          body.appendChild(foot);
+          if (selected) {
+            body.appendChild(highlightBsl(hit.snippet, hit.lineStart));
+            var art = document.createElement("div");
+            art.className = "artifact";
+            var link = document.createElement("code");
+            link.className = "srclink";
+            link.tabIndex = 0;
+            link.textContent = sourceLink(hit);
+            link.addEventListener("focus", function () {
+              var range = document.createRange();
+              range.selectNodeContents(link);
+              var sel = window.getSelection();
+              sel.removeAllRanges();
+              sel.addRange(range);
+            });
+            link.addEventListener("keydown", function (event) {
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") event.stopPropagation();
+            });
+            art.appendChild(link);
+            body.appendChild(art);
+          }
+          if (state.copyFailed === sourceLink(hit)) {
+            var missed = document.createElement("p");
+            missed.className = "copy-fail";
+            missed.textContent = "Не удалось скопировать. Скопируйте ссылку вручную";
+            body.appendChild(missed);
+          }
+          card.appendChild(gutter);
+          card.appendChild(body);
+          card.addEventListener("click", function (event) {
+            if (event.target.closest("button")) return;
+            state.selected = index;
+            renderWork();
+            var next = resultsEl.querySelector('[data-key="card-' + hit.id + '"]');
+            if (next) next.focus();
+          });
+          card.addEventListener("keydown", function (event) {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              event.stopPropagation();
+              moveSelection(event.key === "ArrowDown" ? 1 : -1);
+            } else if (event.key === "Enter" && event.target === card) {
+              event.preventDefault();
+              copyLink(hit);
+            }
+          });
+          resultsEl.appendChild(card);
+        });
+
+        if (activeKey) {
+          var again = resultsEl.querySelector('[data-key="' + activeKey + '"]');
+          if (again) again.focus();
+        }
+        publish();
+      }
+
+      function render() {
+        app.dataset.phase = state.phase;
+        show("welcome", state.phase === "welcome");
+        show("indexing", state.phase === "indexing");
+        show("error-view", state.phase === "error");
+        show("work", state.phase === "ready");
+        renderAside();
+        if (state.phase === "indexing") renderIndexing();
+        if (state.phase === "error") renderError();
+        if (state.phase === "ready") {
+          if (search.value !== state.query) search.value = state.query;
+          renderWork();
+        }
+        window.__protoReady = true;
+        publish();
+      }
+
+      function finishIndex() {
+        var source = currentSource();
+        if (source && source.id === "bad") {
+          state.phase = "error";
+          announce("Папку прочитать не удалось. Это имитация, диск не открывался.");
+          render();
+          document.getElementById("error-example").focus();
+          return;
+        }
+        state.phase = "ready";
+        state.query = "";
+        state.selected = 0;
+        announce(isFresh()
+          ? "Индекс готов. Можно искать процедуру по примеру."
+          : "Открыт устаревший индекс. Результаты могут не совпасть с файлами.");
+        render();
+        search.focus();
+      }
+
+      function startIndex(sourceId, options) {
+        options = options || {};
+        clearTimer();
+        state.sourceId = sourceId;
+        state.refreshed = !!options.refreshed;
+        state.query = options.query || "";
+        state.selected = 0;
+        state.lastCopied = "";
+        state.copyFailed = "";
+        state.frozen = !!options.frozen;
+        state.step = options.step || 0;
+        state.phase = "indexing";
+        render();
+        if (state.frozen) return;
+        var source = currentSource();
+        var total = source && source.id === "bad" ? 2 : STEPS.length;
+        var tick = function () {
+          state.step += 1;
+          if (state.step >= total) {
+            finishIndex();
+            if (options.query) {
+              state.query = options.query;
+              render();
+              var cards = resultsEl.querySelector(".card");
+              if (cards) cards.focus();
+              else if (document.getElementById("clear-query")) document.getElementById("clear-query").focus();
+            }
+            return;
+          }
+          render();
+          timer = setTimeout(tick, 420);
+        };
+        timer = setTimeout(tick, 420);
+      }
+
+      function openReady(sourceId, query) {
+        clearTimer();
+        state.sourceId = sourceId;
+        state.refreshed = false;
+        state.phase = "ready";
+        state.query = query || "";
+        state.selected = 0;
+        state.lastCopied = "";
+        state.copyFailed = "";
+        announce(query ? "Показаны результаты синтетического поиска." : "Индекс открыт. Это имитация.");
+        render();
+        if (query) {
+          var card = resultsEl.querySelector(".card");
+          if (card) card.focus();
+          else {
+            var clear = document.getElementById("clear-query");
+            if (clear) clear.focus();
+          }
+        } else {
+          search.focus();
+        }
+      }
+
+      function openError() {
+        clearTimer();
+        state.sourceId = "bad";
+        state.phase = "error";
+        state.query = "";
+        announce("Ошибка чтения папки. Имитация, без обращения к диску.");
+        render();
+        document.getElementById("error-example").focus();
+      }
+
+      function copyLink(hit) {
+        var link = sourceLink(hit);
+        var succeed = function () {
+          state.lastCopied = link;
+          state.copyFailed = "";
+          announce("Ссылка на источник скопирована: " + link);
+          renderWork();
+        };
+        var fail = function () {
+          state.lastCopied = "";
+          state.copyFailed = link;
+          var foundNow = matches();
+          for (var i = 0; i < foundNow.length; i++) {
+            if (foundNow[i].id === hit.id) {
+              state.selected = i;
+              break;
+            }
+          }
+          announce("Не удалось скопировать. Скопируйте ссылку вручную");
+          renderWork();
+          var manual = resultsEl.querySelector(".srclink");
+          if (manual) manual.focus();
+        };
+        var viaFallback = function () {
+          if (fallbackCopy(link)) succeed();
+          else fail();
+        };
+        var clip = navigator.clipboard;
+        if (clip && typeof clip.writeText === "function") {
+          try {
+            var pending = clip.writeText(link);
+            if (pending && typeof pending.then === "function") {
+              pending.then(succeed, viaFallback);
+              return;
+            }
+          } catch (err) { /* буфер недоступен, пробуем запасной путь */ }
+        }
+        viaFallback();
+      }
+
+      function fallbackCopy(link) {
+        var area = document.createElement("textarea");
+        area.value = link;
+        area.setAttribute("readonly", "");
+        area.style.position = "fixed";
+        area.style.left = "-9999px";
+        document.body.appendChild(area);
+        area.select();
+        var ok = false;
+        try { ok = document.execCommand("copy") === true; } catch (err) { ok = false; }
+        area.remove();
+        return ok;
+      }
+
+      function moveSelection(delta) {
+        var found = matches();
+        if (!found.length) return;
+        state.selected = (state.selected + delta + found.length) % found.length;
+        renderWork();
+        var hit = found[state.selected];
+        var card = resultsEl.querySelector('[data-key="card-' + hit.id + '"]');
+        if (card) {
+          card.focus();
+          card.scrollIntoView({ block: "nearest" });
+        }
+      }
+
+      function openFolderDialog() {
+        state.folderPick = 0;
+        renderFolders();
+        dialog.showModal();
+      }
+
+      function renderFolders() {
+        folderList.replaceChildren();
+        FOLDERS.forEach(function (folder, index) {
+          var button = document.createElement("button");
+          button.type = "button";
+          button.className = "folder";
+          button.role = "option";
+          button.dataset.index = String(index);
+          button.setAttribute("aria-selected", index === state.folderPick ? "true" : "false");
+          button.tabIndex = index === state.folderPick ? 0 : -1;
+          var title = document.createElement("b");
+          title.textContent = folder.path;
+          var note = document.createElement("span");
+          note.textContent = folder.note;
+          button.appendChild(title);
+          button.appendChild(note);
+          button.addEventListener("click", function () {
+            state.folderPick = index;
+            renderFolders();
+            var again = folderList.querySelector('[data-index="' + index + '"]');
+            if (again) again.focus();
+          });
+          button.addEventListener("dblclick", function () {
+            state.folderPick = index;
+            confirmFolder();
+          });
+          folderList.appendChild(button);
+        });
+      }
+
+      function moveFolder(delta) {
+        state.folderPick = (state.folderPick + delta + FOLDERS.length) % FOLDERS.length;
+        renderFolders();
+        var again = folderList.querySelector('[data-index="' + state.folderPick + '"]');
+        if (again) again.focus();
+      }
+
+      function confirmFolder() {
+        var folder = FOLDERS[state.folderPick];
+        if (dialog.open) dialog.close();
+        if (folder.sourceId === "stale") {
+          startIndex("stale");
+          return;
+        }
+        startIndex(folder.sourceId);
+      }
+
+      document.getElementById("try-example").addEventListener("click", function () { startIndex("example"); });
+      document.getElementById("pick-folder").addEventListener("click", openFolderDialog);
+      document.getElementById("change-folder").addEventListener("click", openFolderDialog);
+      document.getElementById("error-folder").addEventListener("click", openFolderDialog);
+      document.getElementById("error-example").addEventListener("click", function () { startIndex("example"); });
+      document.getElementById("restart").addEventListener("click", function () {
+        clearTimer();
+        state.phase = "welcome";
+        state.sourceId = null;
+        state.query = "";
+        state.refreshed = false;
+        announce("Снова начало. Источник не выбран.");
+        render();
+        document.getElementById("try-example").focus();
+      });
+      document.getElementById("welcome-empty").addEventListener("click", function () {
+        startIndex("example", { query: "номенклатура поставщика" });
+      });
+      document.getElementById("side-empty").addEventListener("click", function () {
+        if (state.phase === "error" || !state.sourceId || state.sourceId === "bad") {
+          openReady("example", "номенклатура поставщика");
+        } else {
+          state.query = "номенклатура поставщика";
+          state.selected = 0;
+          state.phase = "ready";
+          announce("По запросу ничего не найдено.");
+          render();
+          document.getElementById("clear-query").focus();
+        }
+      });
+      document.getElementById("welcome-stale").addEventListener("click", function () { startIndex("stale"); });
+      document.getElementById("side-stale").addEventListener("click", function () { openReady("stale", state.query); });
+      document.getElementById("welcome-error").addEventListener("click", function () { startIndex("bad"); });
+      document.getElementById("side-error").addEventListener("click", openError);
+      document.getElementById("refresh-index").addEventListener("click", function () {
+        startIndex(state.sourceId || "stale", { refreshed: true, query: state.query });
+      });
+      document.getElementById("folder-cancel").addEventListener("click", function () { dialog.close(); });
+      document.getElementById("folder-ok").addEventListener("click", confirmFolder);
+      folderList.addEventListener("keydown", function (event) {
+        if (event.key === "ArrowDown") { event.preventDefault(); moveFolder(1); }
+        else if (event.key === "ArrowUp") { event.preventDefault(); moveFolder(-1); }
+        else if (event.key === "Enter") { event.preventDefault(); confirmFolder(); }
+      });
+
+      document.getElementById("search-form").addEventListener("submit", function (event) {
+        event.preventDefault();
+        state.query = search.value;
+        state.selected = 0;
+        state.lastCopied = "";
+        state.copyFailed = "";
+        render();
+        var card = resultsEl.querySelector(".card");
+        if (card) card.focus();
+        else if (!norm(state.query)) search.focus();
+        else {
+          var clear = document.getElementById("clear-query");
+          if (clear) clear.focus();
+        }
+      });
+      search.addEventListener("input", function () {
+        state.query = search.value;
+        state.selected = 0;
+        state.lastCopied = "";
+        state.copyFailed = "";
+        renderWork();
+      });
+      search.addEventListener("keydown", function (event) {
+        if (event.key === "ArrowDown" && matches().length) {
+          event.preventDefault();
+          state.selected = 0;
+          renderWork();
+          resultsEl.querySelector(".card").focus();
+        }
+      });
+      document.querySelectorAll(".chip").forEach(function (chip) {
+        chip.addEventListener("click", function () {
+          state.query = chip.dataset.query;
+          state.selected = 0;
+          state.lastCopied = "";
+        state.copyFailed = "";
+          search.value = state.query;
+          render();
+          var card = resultsEl.querySelector(".card");
+          if (card) card.focus();
+        });
+      });
+
+      document.addEventListener("keydown", function (event) {
+        var tag = event.target && event.target.tagName;
+        var typing = tag === "INPUT" || tag === "TEXTAREA";
+        if (event.key === "/" && !typing && !dialog.open) {
+          if (state.phase === "ready") {
+            event.preventDefault();
+            search.focus();
+            var end = search.value.length;
+            try { search.setSelectionRange(end, end); } catch (err) { /* пустое поле */ }
+          }
+        } else if (event.key === "Escape") {
+          if (dialog.open) return;
+          if (state.phase === "ready" && document.activeElement !== search) {
+            event.preventDefault();
+            search.focus();
+          }
+        } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && state.phase === "ready" && !typing && !dialog.open && matches().length) {
+          if (event.target && event.target.classList && (event.target.classList.contains("card") || event.target.classList.contains("srclink"))) return;
+          event.preventDefault();
+          moveSelection(event.key === "ArrowDown" ? 1 : -1);
+        }
+      });
+
+      function applyHash() {
+        var hash = (location.hash || "").replace(/^#/, "");
+        if (!hash) return;
+        if (hash === "indexing") startIndex("example", { frozen: true, step: 2 });
+        else if (hash === "ready") openReady("example", "");
+        else if (hash === "results") openReady("example", "сумма документа");
+        else if (hash === "empty") openReady("example", "номенклатура поставщика");
+        else if (hash === "stale") openReady("stale", "сумма документа");
+        else if (hash === "error") openError();
+        else if (hash === "folder") openFolderDialog();
+      }
+
+      render();
+      (function () {
+        var toggle = document.getElementById("theme-toggle");
+        function syncThemeButton() {
+          var dark = document.documentElement.getAttribute("data-theme") === "dark";
+          toggle.setAttribute("aria-pressed", dark ? "true" : "false");
+          toggle.textContent = dark ? "Светлая тема" : "Тёмная тема";
+        }
+        syncThemeButton();
+        toggle.addEventListener("click", function () {
+          var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+          document.documentElement.setAttribute("data-theme", next);
+          try { localStorage.setItem("workbench-desktop-theme", next); } catch (err) { /* прототип без хранилища */ }
+          syncThemeButton();
+          announce(next === "dark" ? "Включена тёмная тема." : "Включена светлая тема.");
+        });
+      }());
+      document.getElementById("try-example").focus();
+      applyHash();
+      window.__protoReady = true;
+    }());
+  </script>
+</body>
+</html>

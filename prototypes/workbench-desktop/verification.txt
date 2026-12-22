@@ -1,0 +1,36 @@
+Offline findings review — verification record
+Date: 2026-12-22 (Europe/Moscow)
+Integration base: PR #39, 624ad1a66e130f9ae9459529760e1316f01682c5
+Prototype source: PR #40, 01619bf53ae5bd1045f27eba05e8c66fdc181ca7 (includes required #22 files)
+Contract commit: feb5f71 (full SHA is recorded in the integration draft PR)
+Environment: Windows, Node.js v24.21.0, npm 11.12.1, Playwright 1.58.2, Chromium 145.0.7632.6 (headless)
+
+Working directory: prototypes/workbench-desktop/
+
+1) RED against original #40 code
+
+npm test
+21 tests: 12 passed, 9 failed. Missing Review.findingsBinding and missing invalid-hash rejection were reproduced.
+Saved output: ../../demo-showcase/passport-review/evidence-binding-2026-12-22/logs/javascript-binding-red.txt
+
+PLAYWRIGHT_BROWSERS_PATH=0 npm run test:browser
+FAIL: #binding-status was absent from the original screen.
+Saved output: ../../demo-showcase/passport-review/evidence-binding-2026-12-22/logs/browser-binding-red.txt
+
+2) GREEN after the integration
+
+npm test
+21 tests passed, 0 failed.
+Saved output: ../../demo-showcase/passport-review/evidence-binding-2026-12-22/logs/javascript-binding-green.txt
+
+PLAYWRIGHT_BROWSERS_PATH=0 npm run test:browser
+PASS browser: bound pair, legacy, altered/reordered/mixed runs, invalid/unavailable SHA-256, ambiguous owner, draft subscription, UTF-8, LF/CRLF, keyboard, clipboard fallback, offline, 900×640
+Saved output: ../../demo-showcase/passport-review/evidence-binding-2026-12-22/logs/browser-green.txt
+
+Artifacts:
+- ../../demo-showcase/passport-review/evidence-binding-2026-12-22/review-normal.png — actual 900×640 bound-pair capture.
+- ../../demo-showcase/passport-review/evidence-binding-2026-12-22/review-mismatch.png — actual 900×640 mixed-artifacts capture.
+
+The browser opened review.html through file:// and observed no HTTP(S) requests. Exact imported bytes are hashed locally; legacy reports remain unverified; mismatched or invalid reports do not leave positive statuses on screen. No finding status is changed.
+
+Limits: local synthetic behavior only. No live 1C, real export, client data, physical Windows window, server or external LLM was used. System clipboard contents were not read. Live Windows and live 1C are NOT_RUN.

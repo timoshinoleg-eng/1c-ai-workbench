@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Сверка результатов 1С — офлайн</title>
+  <link rel="stylesheet" href="review.css">
+  <script src="review-core.js" defer></script>
+  <script src="review.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div>
+        <h1>Сверка результатов</h1>
+        <p>Просмотр существующих материалов проверки</p>
+      </div>
+      <span class="offline">Офлайн · без отправки файлов</span>
+      <a id="demo-mode" href="index.html">Режим «Имитация»</a>
+    </header>
+
+    <main>
+      <section class="imports" aria-label="Локальные файлы">
+        <div class="import-item">
+          <button id="import-findings" class="primary" type="button">1. Открыть findings.json</button>
+          <input id="findings-file" type="file" accept=".json,application/json" hidden>
+          <span id="findings-state" class="file-state">Обязательный файл</span>
+        </div>
+        <div class="import-item">
+          <button id="import-report" type="button">2. Добавить link-check.json</button>
+          <input id="report-file" type="file" accept=".json,application/json" hidden>
+          <span id="report-state" class="file-state">Необязательно · только версия 1</span>
+        </div>
+        <p class="local-note">Файлы читает этот браузер. Сервер, сеть, индексатор и чат не используются.</p>
+      </section>
+
+      <div id="error" class="error" role="alert" tabindex="-1" hidden></div>
+
+      <section id="empty-state" class="empty-state">
+        <h2>Что можно сверить</h2>
+        <p>Откройте готовый <code>findings.json</code> и <code>link-check.json</code> из одного запуска. Экран сравнит SHA-256 фактических байтов findings с полем findings_sha256 отчёта.</p>
+        <ul>
+          <li><strong>Привязка артефактов</strong> — совпадение двух файлов по байтам, а не доказательство подлинности, свежести индекса или смысла BSL.</li>
+          <li><strong>Текст, файл и владелец</strong> — отдельные утверждения проверки ссылок; старый отчёт без хеша остаётся непроверенным.</li>
+          <li><strong>Статус оператора</strong> — утверждение исходного findings.json, а не независимо проверенный факт.</li>
+          <li><strong>Требует сверки</strong> — остаётся для старого формата, черновиков, расхождений, неоднозначного владельца и отсутствующих цитат.</li>
+        </ul>
+      </section>
+
+      <section id="review-screen" aria-label="Результаты сверки" hidden>
+        <div class="review-heading">
+          <div>
+            <span class="eyebrow">Документ и снимок</span>
+            <h2 id="document-title"></h2>
+            <p id="snapshot-title"></p>
+          </div>
+          <div id="summary" class="summary" aria-label="Сводка"></div>
+        </div>
+
+        <div id="binding-panel" class="binding-panel" role="note">
+          <span id="binding-status" class="status warn">Привязка артефактов: отчёт не загружен</span>
+          <p id="binding-detail">Добавьте link-check.json из того же запуска.</p>
+        </div>
+
+        <div class="filters" role="group" aria-label="Фильтр находок">
+          <button id="filter-all" type="button" aria-pressed="true">Все записи</button>
+          <button id="filter-review" type="button" aria-pressed="false">Требует сверки</button>
+          <span>↑ ↓ — выбрать запись · Enter — открыть · Tab — к действиям</span>
+        </div>
+
+        <div class="workspace">
+          <div id="findings-list" class="findings-list" role="listbox" aria-label="Находки" aria-orientation="vertical"></div>
+
+          <article class="detail" aria-label="Выбранная находка">
+            <div class="detail-head">
+              <div>
+                <h2 id="finding-title"></h2>
+                <p id="finding-id" class="mono"></p>
+              </div>
+              <span id="finding-kind" class="kind"></span>
+            </div>
+            <p id="finding-path" class="path mono"></p>
+            <p id="finding-owner" class="path"></p>
+
+            <div class="statuses" aria-label="Статусы находки">
+              <span id="quote-status" class="status"></span>
+              <span id="files-status" class="status"></span>
+              <span id="owner-status" class="status"></span>
+              <span id="operator-status" class="status"></span>
+              <span id="review-status" class="status"></span>
+            </div>
+
+            <div id="owner-warning" class="warning" role="note" hidden></div>
+            <ul id="attention" class="attention"></ul>
+
+            <h3>Цитата из исходного файла</h3>
+            <pre id="quote" tabindex="0"></pre>
+
+            <section id="subscription-details" class="subscription-details" aria-label="Переход подписки" hidden>
+              <h3>Переход подписки</h3>
+              <dl>
+                <dt>Имя</dt><dd id="subscription-name"></dd>
+                <dt>Событие</dt><dd id="subscription-event"></dd>
+                <dt>Источник</dt><dd id="subscription-source"></dd>
+                <dt>Точный источник</dt><dd id="subscription-matched-source"></dd>
+                <dt>Модуль обработчика</dt><dd id="subscription-handler-module"></dd>
+                <dt>Процедура обработчика</dt><dd id="subscription-handler-proc"></dd>
+                <dt>review_note</dt><dd id="subscription-review-note"></dd>
+              </dl>
+            </section>
+
+            <div class="source-block">
+              <label for="source-link">Ссылка на фрагмент · только копирование</label>
+              <div class="copy-row">
+                <input id="source-link" class="mono" type="text" readonly spellcheck="false">
+                <button id="copy-link" class="primary" type="button">Копировать ссылку</button>
+              </div>
+              <p id="link-hint">Схема фиксирована: source://. Путь не открывается.</p>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span id="live-status" role="status" aria-live="polite">Выберите локальный findings.json.</span>
+      <span>Ничто не подтверждается автоматически</span>
+    </footer>
+  </div>
+</body>
+</html>
