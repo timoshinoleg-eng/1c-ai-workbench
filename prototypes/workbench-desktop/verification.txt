@@ -33,4 +33,16 @@ Artifacts:
 
 The browser opened review.html through file:// and observed no HTTP(S) requests. Exact imported bytes are hashed locally; legacy reports remain unverified; mismatched or invalid reports do not leave positive statuses on screen. No finding status is changed.
 
+3) Async import generation regressions
+
+PLAYWRIGHT_BROWSERS_PATH=0 node --test tests/review-async-browser.js
+RED before the fix: 5 tests, 0 passed, 5 failed. The stale A digest matched B, the older report won, previous positives remained pending, the older findings read won, and a stale digest cleared the newer findings error.
+Saved output: ../../demo-showcase/passport-review/evidence-binding-2026-12-22/logs/browser-async-red.txt
+
+GREEN after generation guards and a captured findings/bytes pair: 5 passed, 0 failed.
+Saved output: ../../demo-showcase/passport-review/evidence-binding-2026-12-22/logs/browser-async-green.txt
+
+Final combined run: 21 core JS tests passed; the original browser scenario passed; all 5 async browser tests passed.
+Saved output: ../../demo-showcase/passport-review/evidence-binding-2026-12-22/logs/async-final-tests.txt
+
 Limits: local synthetic behavior only. No live 1C, real export, client data, physical Windows window, server or external LLM was used. System clipboard contents were not read. Live Windows and live 1C are NOT_RUN.

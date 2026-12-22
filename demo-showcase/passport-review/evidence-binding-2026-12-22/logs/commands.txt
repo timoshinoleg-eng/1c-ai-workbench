@@ -121,3 +121,31 @@ PASS browser с fresh public replay и real mixed replays.
 NOT_RUN: Live Windows, живая 1С/Конфигуратор, физическое окно и чтение
 содержимого системного буфера. Браузерные проверки выполнены в headless Chromium
 через file://; внешних HTTP(S)-запросов не зарегистрировано.
+
+11. RED: пять асинхронных гонок на коде 332b1b8
+
+PLAYWRIGHT_BROWSERS_PATH=0 node --test prototypes/workbench-desktop/tests/review-async-browser.js
+
+Фактический результат: 5 tests, 0 passed, 5 failed.
+Воспроизведены: matched устаревшего digest A на изменённом B, победа старого
+отчёта при обратном завершении, прежние положительные статусы во время импорта,
+победа старого чтения findings и очистка новой ошибки устаревшим digest.
+Полный вывод: browser-async-red.txt
+
+12. GREEN: поколения импорта и согласованная пара findings/bytes
+
+PLAYWRIGHT_BROWSERS_PATH=0 node --test prototypes/workbench-desktop/tests/review-async-browser.js
+
+Фактический результат: 5 passed, 0 failed.
+Полный вывод: browser-async-green.txt
+
+13. Финальный JS и браузерный прогон после исправления гонок
+
+npm --prefix prototypes/workbench-desktop test
+PLAYWRIGHT_BROWSERS_PATH=0 npm --prefix prototypes/workbench-desktop run test:browser
+
+Фактический результат: exit 0 для всей последовательности;
+21 core JS tests passed, 0 failed;
+исходный browser scenario PASS;
+5 async browser tests passed, 0 failed.
+Полный вывод: async-final-tests.txt

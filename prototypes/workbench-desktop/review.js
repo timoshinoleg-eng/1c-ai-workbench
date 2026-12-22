@@ -14,6 +14,7 @@
     filter: 'all'
   };
   const MAX_FILE_BYTES = 5 * 1024 * 1024;
+  let importGeneration = 0;
 
   function text(id, value) {
     $(id).textContent = value;
@@ -169,6 +170,7 @@
     const binding = state.binding || { status: 'no-report' };
     const labels = {
       'no-report': 'Привязка артефактов: отчёт не загружен',
+      pending: 'Привязка артефактов: проверка SHA-256',
       matched: 'Привязка артефактов: SHA-256 совпал',
       mismatch: 'Привязка артефактов: SHA-256 не совпал',
       legacy: 'Привязка артефактов: не проверена (старый формат)',
@@ -179,6 +181,7 @@
     const label = labels[binding.status] || labels['not-applied'];
     setStatus('binding-status', label, binding.status === 'matched' ? 'ok' : (binding.status === 'mismatch' || binding.status === 'invalid' ? 'bad' : 'warn'));
     let detail = 'Добавьте link-check.json из того же запуска.';
+    if (binding.status === 'pending') detail = 'Прежний отчёт снят. До завершения проверки его положительные статусы не применяются.';
     if (binding.status === 'matched') detail = 'findings_sha256: ' + binding.actual;
     if (binding.status === 'mismatch') detail = 'Ожидался ' + binding.expected + '; фактический ' + binding.actual + '. Отчёт не применён.';
     if (binding.status === 'legacy') detail = 'Поле findings_sha256 отсутствует. Хеш не восстанавливается; отчёт показан только как непроверенные утверждения.';
@@ -280,10 +283,12 @@
   }
 
   async function importFindings(file) {
+    const generation = ++importGeneration;
     reset();
     clearError();
     try {
       const local = await readLocal(file);
+      if (generation !== importGeneration) return;
       const data = Review.parseFindings(local.text);
       state.findings = data;
       state.findingsBytes = local.bytes;
@@ -292,6 +297,7 @@
       renderAll();
       text('live-status', 'Открыто записей: ' + state.rows.length + '. Добавьте отчёт ссылок или выберите запись.');
     } catch (error) {
+      if (generation !== importGeneration) return;
       reset();
       showError('findings.json не открыт. ' + error.message);
     }
@@ -303,11 +309,22 @@
       showError('Сначала откройте findings.json, затем добавьте link-check.json.');
       return;
     }
+    const generation = ++importGeneration;
+    const findings = state.findings;
+    const findingsBytes = state.findingsBytes;
+    state.report = null;
+    state.joined = null;
+    state.binding = { status: 'pending', expected: null, actual: null };
+    text('report-state', fileName(file) + ' · проверка SHA-256');
+    $('report-state').className = 'file-state';
+    renderAll();
     try {
       const local = await readLocal(file);
+      if (generation !== importGeneration) return;
       const report = Review.parseLinkCheck(local.text);
       const subtle = window.crypto && window.crypto.subtle;
-      const binding = await Review.findingsBinding(report, state.findingsBytes, subtle);
+      const binding = await Review.findingsBinding(report, findingsBytes, subtle);
+      if (generation !== importGeneration) return;
       state.report = report;
       state.binding = binding;
       if (binding.status === 'mismatch') {
@@ -319,7 +336,7 @@
         text('live-status', 'Файлы не относятся к одной паре по SHA-256. Проверьте, не смешаны ли запуски.');
         return;
       }
-      const joined = Review.joinReport(state.findings, report);
+      const joined = Review.joinReport(findings, report);
       state.joined = joined;
       if (binding.status === 'matched') {
         text('report-state', fileName(file) + ' · SHA-256 совпал');
@@ -336,6 +353,7 @@
         ? 'Привязка двух артефактов совпала. Смысл находок автоматически не подтверждён.'
         : 'Отчёт импортирован только как непроверенные утверждения; требуется ручная сверка.');
     } catch (error) {
+      if (generation !== importGeneration) return;
       state.report = null;
       state.joined = null;
       state.binding = { status: 'invalid', expected: null, actual: null };
