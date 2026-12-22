@@ -264,7 +264,11 @@ def check_links(
 ) -> dict[str, Any]:
     """Построить отчёт по ссылкам, ничего не меняя во входном findings.json."""
 
-    payload = _read_json(findings_path)
+    findings_bytes = findings_path.read_bytes()
+    payload = json.loads(findings_bytes.decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise LinkCheckError(f"{findings_path}: корень JSON должен быть объектом.")
+    findings_sha256 = hashlib.sha256(findings_bytes).hexdigest()
     if payload.get("schema") != FINDINGS_SCHEMA or payload.get("schema_version") != 1:
         raise LinkCheckError("Ожидается 1c-document-passport-findings версии 1.")
     provenance = payload.get("provenance")
@@ -316,6 +320,7 @@ def check_links(
         "schema_version": 1,
         "snapshot_id": snapshot["id"],
         "provenance": provenance,
+        "findings_sha256": findings_sha256,
         "scope": {
             "text_coverage": "findings_with_citations_only",
             "manifest_coverage": "not_checked" if manifest is None else "listed_cited_files_only",

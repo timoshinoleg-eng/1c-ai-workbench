@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import shutil
@@ -80,6 +81,7 @@ def test_saved_responses_one_command_builds_unconfirmed_review_materials(tmp_pat
     assert link_check["scope"]["whole_export_verified"] is False
     assert link_check["scope"]["manifest_coverage"] == "listed_cited_files_only"
     assert link_check["scope"]["semantic_confirmation"] == "unchanged_operator_only"
+    assert link_check["findings_sha256"] == hashlib.sha256((output / "findings.json").read_bytes()).hexdigest()
     common_owner = next(item for item in link_check["results"] if item["id"] == common["id"])
     assert common_owner["owner"]["status"] == "not_found"
     manifest = json.loads((output / "citation-files.json").read_text(encoding="utf-8"))
