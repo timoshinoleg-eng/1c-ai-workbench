@@ -1,0 +1,91 @@
+version: v1
+name: 1C AI Workbench — концепт-стенд
+
+modes: [ light, dark ]
+defaultMode: light
+
+customFonts:
+  - {
+      family: JetBrains Mono,
+      src: "https://fonts.googleapis.com/css2?family=JetBrains+Mono"
+    }
+
+tokens:
+  surface.paper: { type: color, values: { light: "#F2F5F8", dark: "#171B20" } }
+  surface.panel: { type: color, values: { light: "#E6EBF1", dark: "#12161B" } }
+  surface.card: { type: color, values: { light: "#FFFFFF", dark: "#1E242C" } }
+  surface.code: { type: color, values: { light: "#F7F9FB", dark: "#12161B" } }
+  surface.field: { type: color, values: { light: "#FFFFFF", dark: "#101418" } }
+  surface.select: { type: color, values: { light: "#E5F0FA", dark: "#1C3348" } }
+  line.default: { type: color, values: { light: "#C5D0DB", dark: "#3A4450" } }
+  line.field: { type: color, values: { light: "#9AABBA", dark: "#5C6D7E" } }
+  text.ink: { type: color, values: { light: "#15202B", dark: "#E8EEF4" } }
+  text.second: { type: color, values: { light: "#3A4652", dark: "#C5D0DA" } }
+  text.muted: { type: color, values: { light: "#4E5C68", dark: "#B4C0CB" } }
+  brand.action: { type: color, values: { light: "#0E4F8A", dark: "#7EB6EF" } }
+  brand.onaction: { type: color, values: { light: "#FFFFFF", dark: "#061018" } }
+  brand.title: { type: color, values: { light: "#1C242D", dark: "#101418" } }
+  base.bg: { type: color, values: { light: "#D6E6F6", dark: "#16324A" } }
+  base.ink: { type: color, values: { light: "#0C3A66", dark: "#D5E7F8" } }
+  base.edge: { type: color, values: { light: "#1D5C96", dark: "#6EA2D4" } }
+  base.wash: { type: color, values: { light: "#F4F8FC", dark: "#1A2836" } }
+  ext.bg: { type: color, values: { light: "#F6DFD0", dark: "#4A2A1A" } }
+  ext.ink: { type: color, values: { light: "#7A2E0C", dark: "#F8DCCB" } }
+  ext.edge: { type: color, values: { light: "#C25A22", dark: "#E08A58" } }
+  ext.wash: { type: color, values: { light: "#FBF7F4", dark: "#2A211C" } }
+  ok.ink: { type: color, values: { light: "#0D6436", dark: "#8FD4A8" } }
+  ok.bg: { type: color, values: { light: "#E6F4EB", dark: "#1A2E22" } }
+  ok.edge: { type: color, values: { light: "#9CC8AE", dark: "#3F6B50" } }
+  warn.ink: { type: color, values: { light: "#6A4508", dark: "#F6E2B8" } }
+  warn.bg: { type: color, values: { light: "#FFF1CC", dark: "#3A3018" } }
+  warn.edge: { type: color, values: { light: "#DFBD7B", dark: "#8A6B2E" } }
+  err.ink: { type: color, values: { light: "#7A221C", dark: "#F8D2CC" } }
+  err.bg: { type: color, values: { light: "#FDE8E6", dark: "#3D2422" } }
+  err.edge: { type: color, values: { light: "#E0AAA5", dark: "#7A4A44" } }
+  draft.bg: { type: color, values: { light: "#EDF1F4", dark: "#2A313A" } }
+  draft.ink: { type: color, values: { light: "#526170", dark: "#B4C0CB" } }
+  code.kw: { type: color, values: { light: "#143A86", dark: "#9EC4F8" } }
+  code.str: { type: color, values: { light: "#8F2424", dark: "#F0B0A2" } }
+  code.num: { type: color, values: { light: "#0C5C40", dark: "#E2D09A" } }
+  sim.bg: { type: color, values: { light: "#E7EDF3", dark: "#1C242C" } }
+  sim.ink: { type: color, values: { light: "#243240", dark: "#D5E0EA" } }
+  t.h2:
+    type: typography
+    values:
+      {
+        fontFamily: Arial,
+        fontSize: 22,
+        fontWeight: 700,
+        color: $text.ink,
+        lineHeight: "115%"
+      }
+  t.body:
+    type: typography
+    values: { fontFamily: Arial, fontSize: 13, color: $text.ink, lineHeight: "140%" }
+  t.small:
+    type: typography
+    values: { fontFamily: Arial, fontSize: 12, color: $text.second, lineHeight: "135%" }
+  t.mono:
+    type: typography
+    values:
+      {
+        fontFamily: JetBrains Mono,
+        fontSize: 12,
+        color: $text.ink,
+        lineHeight: "140%"
+      }
+  t.label:
+    type: typography
+    values:
+      {
+        fontFamily: Arial,
+        fontSize: 11,
+        fontWeight: 700,
+        letterSpacing: 1,
+        color: $text.muted
+      }
+
+pages:
+  - pages/hybrid.uipage
+  - pages/approach-a.uipage
+  - pages/approach-b.uipage
