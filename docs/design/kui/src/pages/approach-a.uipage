@@ -1,0 +1,4095 @@
+name: Подход А — инженерный верстак
+
+children:
+  - id: note.a1
+    type: text
+    position: [ 0, 66 ]
+    size: [ hug, hug ]
+    fontSize: 32
+    fontWeight: 700
+    color: "#000000"
+    content: A1 Первый запуск
+  - id: note.a2
+    type: text
+    position: [ 1400, 66 ]
+    size: [ hug, hug ]
+    fontSize: 32
+    fontWeight: 700
+    color: "#000000"
+    content: A2 Поиск
+  - id: note.a3
+    type: text
+    position: [ 2800, 66 ]
+    size: [ hug, hug ]
+    fontSize: 32
+    fontWeight: 700
+    color: "#000000"
+    content: A3 Сверка
+  - id: note.a4
+    type: text
+    position: [ 0, 906 ]
+    size: [ hug, hug ]
+    fontSize: 32
+    fontWeight: 700
+    color: "#000000"
+    content: A4 SHA mismatch
+  - id: note.a5
+    type: text
+    position: [ 1400, 906 ]
+    size: [ hug, hug ]
+    fontSize: 32
+    fontWeight: 700
+    color: "#000000"
+    content: A5 Пустой поиск
+  - id: note.a6
+    type: text
+    position: [ 2800, 906 ]
+    size: [ hug, hug ]
+    fontSize: 32
+    fontWeight: 700
+    color: "#000000"
+    content: A6 Ошибка папки
+
+  # ---------------- A1: первый запуск ----------------
+  - id: screen.a1
+    type: frame
+    position: [ 0, 120 ]
+    size: [ 1280, 720 ]
+    fill: $surface.paper
+    layout: { type: free, overflow: hidden }
+    children:
+      - id: a1.titlebar
+        type: frame
+        position: [ 0, 0 ]
+        size: [ 1280, 36 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 10,
+            padding: [ 0, 10, 0, 12 ],
+            alignItems: center
+          }
+        fill: $brand.title
+        stroke: { color: $brand.action, width: [ 0, 0, 2, 0 ], alignment: inside }
+        children:
+          - id: a1.tb.icon
+            type: svg
+            size: [ 16, 16 ]
+            content: '<svg viewBox="0 0 16 16"><path d="M3 1.5h7l3 3V14.5H3z" fill="none"
+              stroke="#E7EEF5" stroke-width="1.2"/><path d="M10 1.5V4.5h3M5.2
+              8h5.2M5.2 10.4h5.2M5.2 12.6h3.2" fill="none" stroke="#E7EEF5"
+              stroke-width="1.2"/></svg>'
+          - id: a1.tb.title
+            type: text
+            size: [ hug, hug ]
+            fontFamily: Arial
+            fontSize: 15
+            fontWeight: 700
+            color: "#E7EEF5"
+            content: 1C AI Workbench
+          - id: a1.tb.spacer
+            type: frame
+            size: [ fill, 1 ]
+          - id: a1.tb.pill
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 1, 7 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: a1.tb.pill.t
+                type: text
+                size: [ hug, hug ]
+                fontFamily: JetBrains Mono
+                fontSize: 11
+                fontWeight: 700
+                letterSpacing: 1
+                color: "#E7EEF5"
+                content: ИМИТАЦИЯ
+          - id: a1.tb.review
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 3, 8 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: a1.tb.review.t
+                type: text
+                size: [ hug, hug ]
+                fontSize: 12
+                fontWeight: 600
+                color: "#E7EEF5"
+                content: Сверка JSON
+          - id: a1.tb.theme
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 3, 8 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: a1.tb.theme.t
+                type: text
+                size: [ hug, hug ]
+                fontSize: 12
+                fontWeight: 600
+                color: "#E7EEF5"
+                content: Тёмная тема
+      - id: a1.simbar
+        type: frame
+        position: [ 0, 36 ]
+        size: [ 1280, 26 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 8,
+            padding: [ 0, 12 ],
+            alignItems: center
+          }
+        fill: $sim.bg
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - id: a1.sim.mark
+            type: rect
+            size: [ 7, 7 ]
+            fill: $brand.action
+          - id: a1.sim.t
+            type: text
+            size: [ hug, hug ]
+            fontSize: 12.5
+            color: $sim.ink
+            content: "Это имитация на синтетических данных: окно не запускает 1С, не читает
+              диск, не ходит в сеть и не вызывает модели."
+      - id: a1.aside
+        type: frame
+        position: [ 0, 62 ]
+        size: [ 268, 630 ]
+        layout: { type: flex, direction: column, gap: 12, padding: 12 }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 0, 1, 0, 0 ], alignment: inside }
+        children:
+          - id: a1.aside.h
+            type: text
+            size: [ fill, hug ]
+            style: $t.label
+            content: ИСТОЧНИК
+          - id: a1.aside.none
+            type: text
+            size: [ fill, hug ]
+            style: $t.small
+            content: Выгрузка не выбрана
+          - id: a1.aside.index
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: column, gap: 4, padding: [ 8, 10 ] }
+            fill: $surface.card
+            stroke: { color: $line.default, width: 1 }
+            cornerRadius: 2
+            children:
+              - id: a1.aside.index.row
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, gap: 6, alignItems: center }
+                children:
+                  - id: a1.aside.index.lamp
+                    type: ellipse
+                    size: [ 8, 8 ]
+                    stroke: { color: $text.muted, width: 2 }
+                  - id: a1.aside.index.t
+                    type: text
+                    size: [ hug, hug ]
+                    fontSize: 15
+                    fontWeight: 700
+                    color: $text.ink
+                    content: Индекс не построен
+              - id: a1.aside.index.p
+                type: text
+                size: [ fill, hug ]
+                fontSize: 12.5
+                color: $text.second
+                content: Ожидание выгрузки в файлы
+          - id: a1.btn.pick
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, padding: [ 7, 12 ] }
+            fill: $surface.card
+            stroke: { color: $line.default, width: 1 }
+            cornerRadius: 2
+            children:
+              - id: a1.btn.pick.t
+                type: text
+                size: [ hug, hug ]
+                fontSize: 13
+                color: $text.ink
+                content: Выбрать папку выгрузки
+          - id: a1.btn.restart
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 4, 8 ] }
+            children:
+              - id: a1.btn.restart.t
+                type: text
+                size: [ hug, hug ]
+                fontSize: 13
+                color: $text.second
+                content: Начать сначала
+      - id: a1.main
+        type: frame
+        position: [ 268, 62 ]
+        size: [ 1012, 630 ]
+        layout: { type: flex, direction: column, gap: 10, padding: [ 28, 36, 20, 36 ] }
+        children:
+          - id: a1.kicker
+            type: text
+            size: [ hug, hug ]
+            fontFamily: JetBrains Mono
+            fontSize: 12
+            letterSpacing: 1
+            color: $text.muted
+            content: МОДУЛЬ — ПРОЦЕДУРА — СТРОКИ
+          - id: a1.h1
+            type: text
+            size: [ hug, hug ]
+            fontSize: 30
+            fontWeight: 700
+            color: $text.ink
+            content: Найдите место в коде 1С
+          - id: a1.specimen
+            type: text
+            size: [ hug, hug ]
+            fontFamily: JetBrains Mono
+            fontSize: 14
+            color: $text.ink
+            content: '<span style="color:$code.kw; font-weight:700;">Процедура</span>
+              ОбновитьСуммуДокумента()'
+          - id: a1.lead
+            type: text
+            size: [ 660, hug ]
+            fontSize: 15
+            color: $text.second
+            lineHeight: "145%"
+            content: "Откройте выгрузку конфигурации в файлы — или короткий пример. Окно
+              покажет процедуру, владельца кода (база или расширение), файл и
+              строки."
+          - id: a1.actions
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 8 }
+            children:
+              - id: a1.btn.pick.main
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 9, 16 ] }
+                fill: $brand.action
+                cornerRadius: 2
+                children:
+                  - id: a1.btn.pick.main.t
+                    type: text
+                    size: [ hug, hug ]
+                    fontSize: 15
+                    fontWeight: 700
+                    color: $brand.onaction
+                    content: Выбрать папку выгрузки
+              - id: a1.btn.example
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 9, 16 ] }
+                fill: $surface.card
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 2
+                children:
+                  - id: a1.btn.example.t
+                    type: text
+                    size: [ hug, hug ]
+                    fontSize: 15
+                    color: $text.ink
+                    content: Попробовать на примере
+          - id: a1.steps
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: row, gap: 8 }
+            margin: [ 6, 0, 0, 0 ]
+            children:
+              - id: a1.step1
+                type: frame
+                size: [ fill, 64 ]
+                layout: { type: free }
+                fill: $surface.card
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a1.step1.bar,
+                      type: rect,
+                      position: [ 0, 0 ],
+                      size: [ 306, 2 ],
+                      fill: $brand.action
+                    }
+                  - id: a1.step1.b
+                    type: text
+                    position: [ 10, 8 ]
+                    size: [ 286, hug ]
+                    fontFamily: JetBrains Mono
+                    fontSize: 12
+                    fontWeight: 700
+                    color: $text.ink
+                    content: 01 — Источник
+                  - id: a1.step1.p
+                    type: text
+                    position: [ 10, 28 ]
+                    size: [ 286, hug ]
+                    fontSize: 13
+                    color: $text.second
+                    content: Пример или папка выгрузки
+              - id: a1.step2
+                type: frame
+                size: [ fill, 64 ]
+                layout: { type: free }
+                fill: $surface.card
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a1.step2.bar,
+                      type: rect,
+                      position: [ 0, 0 ],
+                      size: [ 306, 2 ],
+                      fill: $brand.action
+                    }
+                  - id: a1.step2.b
+                    type: text
+                    position: [ 10, 8 ]
+                    size: [ 286, hug ]
+                    fontFamily: JetBrains Mono
+                    fontSize: 12
+                    fontWeight: 700
+                    color: $text.ink
+                    content: 02 — Индекс
+                  - id: a1.step2.p
+                    type: text
+                    position: [ 10, 28 ]
+                    size: [ 286, hug ]
+                    fontSize: 13
+                    color: $text.second
+                    content: Оглавление модулей без запуска базы
+              - id: a1.step3
+                type: frame
+                size: [ fill, 64 ]
+                layout: { type: free }
+                fill: $surface.card
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a1.step3.bar,
+                      type: rect,
+                      position: [ 0, 0 ],
+                      size: [ 306, 2 ],
+                      fill: $brand.action
+                    }
+                  - id: a1.step3.b
+                    type: text
+                    position: [ 10, 8 ]
+                    size: [ 286, hug ]
+                    fontFamily: JetBrains Mono
+                    fontSize: 12
+                    fontWeight: 700
+                    color: $text.ink
+                    content: 03 — Карточка
+                  - id: a1.step3.p
+                    type: text
+                    position: [ 10, 28 ]
+                    size: [ 286, hug ]
+                    fontSize: 13
+                    color: $text.second
+                    content: Владелец, путь, строки и ссылка
+          - id: a1.note
+            type: text
+            size: [ 660, hug ]
+            fontSize: 12
+            color: $text.muted
+            content: "Поиск кода сейчас — имитация на синтетических данных: живой индекс не
+              подключён."
+      - id: a1.footer
+        type: frame
+        position: [ 0, 692 ]
+        size: [ 1280, 28 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 14,
+            padding: [ 0, 12 ],
+            alignItems: center
+          }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 1, 0, 0, 0 ], alignment: inside }
+        children:
+          - id: a1.ft.i1
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 5, alignItems: center }
+            children:
+              - id: a1.ft.k1
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 0, 5 ] }
+                fill: $surface.card
+                stroke: { color: $line.default, width: [ 1, 1, 2, 1 ] }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a1.ft.k1.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      color: $text.ink,
+                      content: Enter
+                    }
+              - {
+                  id: a1.ft.i1.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: подтвердить
+                }
+          - id: a1.ft.i2
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 5, alignItems: center }
+            children:
+              - id: a1.ft.k2
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 0, 5 ] }
+                fill: $surface.card
+                stroke: { color: $line.default, width: [ 1, 1, 2, 1 ] }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a1.ft.k2.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      color: $text.ink,
+                      content: "↑ ↓"
+                    }
+              - {
+                  id: a1.ft.i2.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: карточки
+                }
+          - id: a1.ft.i3
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 5, alignItems: center }
+            children:
+              - id: a1.ft.k3
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 0, 5 ] }
+                fill: $surface.card
+                stroke: { color: $line.default, width: [ 1, 1, 2, 1 ] }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a1.ft.k3.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      color: $text.ink,
+                      content: "/"
+                    }
+              - {
+                  id: a1.ft.i3.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: поиск
+                }
+          - id: a1.ft.i4
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 5, alignItems: center }
+            children:
+              - id: a1.ft.k4
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 0, 5 ] }
+                fill: $surface.card
+                stroke: { color: $line.default, width: [ 1, 1, 2, 1 ] }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a1.ft.k4.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      color: $text.ink,
+                      content: Esc
+                    }
+              - {
+                  id: a1.ft.i4.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: назад
+                }
+      - id: a1.backdrop
+        type: rect
+        position: [ 0, 0 ]
+        size: [ 1280, 720 ]
+        fill: "#0C10148C"
+      - id: a1.dialog
+        type: frame
+        position: [ 494, 200 ]
+        size: [ 560, hug ]
+        layout: { type: flex, direction: column }
+        fill: $surface.card
+        stroke: { color: $line.default, width: 1 }
+        cornerRadius: 2
+        effects: { type: shadow, color: "#10182038", offset: [ 0, 16 ], blur: 40 }
+        children:
+          - id: a1.dlg.h
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: column, gap: 4, padding: [ 12, 14 ] }
+            stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+            children:
+              - id: a1.dlg.title
+                type: text
+                size: [ fill, hug ]
+                fontSize: 20
+                fontWeight: 700
+                color: $text.ink
+                content: Выбрать папку выгрузки
+              - id: a1.dlg.sub
+                type: text
+                size: [ fill, hug ]
+                fontSize: 12.5
+                color: $text.muted
+                content: "Список имитирован: настоящая папка с диска не открывается и не
+                  индексируется."
+          - id: a1.dlg.folders
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: column, gap: 4, padding: 6 }
+            children:
+              - id: a1.folder.demo
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: column, gap: 2, padding: [ 7, 8 ] }
+                fill: $surface.select
+                stroke: { color: $brand.action, width: 1 }
+                cornerRadius: 2
+                children:
+                  - id: a1.folder.demo.b
+                    type: text
+                    size: [ fill, hug ]
+                    fontFamily: JetBrains Mono
+                    fontSize: 13
+                    fontWeight: 700
+                    color: $text.ink
+                    content: ТорговляДемо
+                  - id: a1.folder.demo.s
+                    type: text
+                    size: [ fill, hug ]
+                    fontSize: 12.5
+                    color: $text.muted
+                    content: "C:\\Выгрузки\\ТорговляДемо — файловая выгрузка, Configuration.xml на
+                      месте"
+              - id: a1.folder.stale
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: column, gap: 2, padding: [ 7, 8 ] }
+                cornerRadius: 2
+                children:
+                  - id: a1.folder.stale.b
+                    type: text
+                    size: [ fill, hug ]
+                    fontFamily: JetBrains Mono
+                    fontSize: 13
+                    fontWeight: 700
+                    color: $text.ink
+                    content: Архив «ТорговляДемо», ноябрь
+                  - id: a1.folder.stale.s
+                    type: text
+                    size: [ fill, hug ]
+                    fontSize: 12.5
+                    color: $text.muted
+                    content: "C:\\Архив\\ТорговляДемо_ноябрь — индекс будет устаревшим"
+              - id: a1.folder.bad
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: column, gap: 2, padding: [ 7, 8 ] }
+                cornerRadius: 2
+                children:
+                  - id: a1.folder.bad.b
+                    type: text
+                    size: [ fill, hug ]
+                    fontFamily: JetBrains Mono
+                    fontSize: 13
+                    fontWeight: 700
+                    color: $text.ink
+                    content: Письмо от заказчика
+                  - id: a1.folder.bad.s
+                    type: text
+                    size: [ fill, hug ]
+                    fontSize: 12.5
+                    color: $text.muted
+                    content: "F:\\Обмен\\письмо_от_заказчика — нет Configuration.xml"
+          - id: a1.dlg.f
+            type: frame
+            size: [ fill, hug ]
+            layout:
+              {
+                type: flex,
+                direction: row,
+                gap: 12,
+                padding: [ 12, 14 ],
+                alignItems: center,
+                justifyContent: spaceBetween
+              }
+            stroke: { color: $line.default, width: [ 1, 0, 0, 0 ], alignment: inside }
+            children:
+              - id: a1.dlg.f.note
+                type: text
+                size: [ 270, hug ]
+                fontSize: 12.5
+                color: $text.muted
+                content: "Нужна выгрузка в файлы — не рабочая база и не архив .dt."
+              - id: a1.dlg.f.actions
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, direction: row, gap: 8 }
+                children:
+                  - id: a1.dlg.cancel
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 5, 10 ] }
+                    children:
+                      - {
+                          id: a1.dlg.cancel.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 13,
+                          color: $text.second,
+                          content: Отмена
+                        }
+                  - id: a1.dlg.ok
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 7, 14 ] }
+                    fill: $brand.action
+                    cornerRadius: 2
+                    children:
+                      - {
+                          id: a1.dlg.ok.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 13,
+                          fontWeight: 700,
+                          color: $brand.onaction,
+                          content: Выбрать
+                        }
+
+  # ---------------- A2: результат поиска ----------------
+  - id: screen.a2
+    type: frame
+    position: [ 1400, 120 ]
+    size: [ 1280, 720 ]
+    fill: $surface.paper
+    layout: { type: free, overflow: hidden }
+    children:
+      - id: a2.titlebar
+        type: frame
+        position: [ 0, 0 ]
+        size: [ 1280, 36 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 10,
+            padding: [ 0, 10, 0, 12 ],
+            alignItems: center
+          }
+        fill: $brand.title
+        stroke: { color: $brand.action, width: [ 0, 0, 2, 0 ], alignment: inside }
+        children:
+          - id: a2.tb.icon
+            type: svg
+            size: [ 16, 16 ]
+            content: '<svg viewBox="0 0 16 16"><path d="M3 1.5h7l3 3V14.5H3z" fill="none"
+              stroke="#E7EEF5" stroke-width="1.2"/><path d="M10 1.5V4.5h3M5.2
+              8h5.2M5.2 10.4h5.2M5.2 12.6h3.2" fill="none" stroke="#E7EEF5"
+              stroke-width="1.2"/></svg>'
+          - id: a2.tb.title
+            type: text
+            size: [ hug, hug ]
+            fontSize: 15
+            fontWeight: 700
+            color: "#E7EEF5"
+            content: 1C AI Workbench
+          - id: a2.tb.spacer
+            type: frame
+            size: [ fill, 1 ]
+          - id: a2.tb.pill
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 1, 7 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: a2.tb.pill.t
+                type: text
+                size: [ hug, hug ]
+                fontFamily: JetBrains Mono
+                fontSize: 11
+                fontWeight: 700
+                letterSpacing: 1
+                color: "#E7EEF5"
+                content: ИМИТАЦИЯ
+          - id: a2.tb.review
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 3, 8 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: a2.tb.review.t
+                type: text
+                size: [ hug, hug ]
+                fontSize: 12
+                fontWeight: 600
+                color: "#E7EEF5"
+                content: Сверка JSON
+          - id: a2.tb.theme
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 3, 8 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: a2.tb.theme.t
+                type: text
+                size: [ hug, hug ]
+                fontSize: 12
+                fontWeight: 600
+                color: "#E7EEF5"
+                content: Тёмная тема
+      - id: a2.simbar
+        type: frame
+        position: [ 0, 36 ]
+        size: [ 1280, 26 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 8,
+            padding: [ 0, 12 ],
+            alignItems: center
+          }
+        fill: $sim.bg
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - { id: a2.sim.mark, type: rect, size: [ 7, 7 ], fill: $brand.action }
+          - id: a2.sim.t
+            type: text
+            size: [ hug, hug ]
+            fontSize: 12.5
+            color: $sim.ink
+            content: "Это имитация на синтетических данных: окно не запускает 1С, не читает
+              диск, не ходит в сеть и не вызывает модели."
+      - id: a2.aside
+        type: frame
+        position: [ 0, 62 ]
+        size: [ 268, 630 ]
+        layout: { type: flex, direction: column, gap: 12, padding: 12 }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 0, 1, 0, 0 ], alignment: inside }
+        children:
+          - {
+              id: a2.aside.h,
+              type: text,
+              size: [ fill, hug ],
+              style: $t.label,
+              content: ИСТОЧНИК
+            }
+          - {
+              id: a2.aside.root,
+              type: text,
+              size: [ fill, hug ],
+              fontFamily: JetBrains Mono,
+              fontSize: 12,
+              color: $text.muted,
+              content: "▾ Выгрузка в файлы"
+            }
+          - id: a2.aside.name
+            type: text
+            size: [ fill, hug ]
+            fontSize: 16
+            fontWeight: 700
+            color: $text.ink
+            content: '<span style="color:$brand.action;">▸</span> ТорговляДемо'
+          - {
+              id: a2.aside.path,
+              type: text,
+              size: [ fill, hug ],
+              fontFamily: JetBrains Mono,
+              fontSize: 12,
+              color: $text.second,
+              content: "C:\\Выгрузки\\ТорговляДемо"
+            }
+          - id: a2.aside.index
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: column, gap: 4, padding: [ 8, 10 ] }
+            fill: $surface.card
+            stroke: { color: $line.default, width: 1 }
+            cornerRadius: 2
+            children:
+              - id: a2.aside.index.row
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, gap: 6, alignItems: center }
+                children:
+                  - { id: a2.aside.index.lamp, type: ellipse, size: [ 8, 8 ], fill: $warn.ink }
+                  - {
+                      id: a2.aside.index.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 15,
+                      fontWeight: 700,
+                      color: $warn.ink,
+                      content: Индекс устарел
+                    }
+              - {
+                  id: a2.aside.index.p1,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 12.5,
+                  color: $text.second,
+                  content: "Собран: 2 ноября 2026, 09:14"
+                }
+              - {
+                  id: a2.aside.index.p2,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 12.5,
+                  color: $warn.ink,
+                  content: "Файлы изменились: 18 декабря, 16:40"
+                }
+              - {
+                  id: a2.aside.index.p3,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 12.5,
+                  color: $text.second,
+                  content: "Модули: 48, процедуры: 126"
+                }
+          - id: a2.btn.pick
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, padding: [ 7, 12 ] }
+            fill: $surface.card
+            stroke: { color: $line.default, width: 1 }
+            cornerRadius: 2
+            children:
+              - {
+                  id: a2.btn.pick.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 13,
+                  color: $text.ink,
+                  content: Выбрать папку выгрузки
+                }
+          - id: a2.btn.restart
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 4, 8 ] }
+            children:
+              - {
+                  id: a2.btn.restart.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 13,
+                  color: $text.second,
+                  content: Начать сначала
+                }
+      - id: a2.main
+        type: frame
+        position: [ 268, 62 ]
+        size: [ 1012, 630 ]
+        layout: { type: flex, direction: column, gap: 8, padding: [ 10, 12, 6, 12 ] }
+        children:
+          - id: a2.search
+            type: frame
+            size: [ fill, 34 ]
+            layout: { type: free }
+            fill: $surface.field
+            stroke: { color: $line.field, width: 1 }
+            cornerRadius: 2
+            children:
+              - id: a2.search.icon
+                type: svg
+                position: [ 10, 9 ]
+                size: [ 16, 16 ]
+                content: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none"
+                  stroke="#4E5C68" stroke-width="1.6"/><path d="M10.5 10.5 L14
+                  14" fill="none" stroke="#4E5C68" stroke-width="1.6"/></svg>'
+              - id: a2.search.t
+                type: text
+                position: [ 32, 7 ]
+                size: [ hug, hug ]
+                fontFamily: JetBrains Mono
+                fontSize: 13
+                color: $text.ink
+                content: сумма документа
+          - id: a2.chips
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 6 }
+            children:
+              - id: a2.chip1
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 3, 8 ] }
+                fill: $text.ink
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a2.chip1.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontFamily: JetBrains Mono,
+                      fontSize: 12,
+                      color: $brand.onaction,
+                      content: Сумма документа
+                    }
+              - id: a2.chip2
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 3, 8 ] }
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a2.chip2.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontFamily: JetBrains Mono,
+                      fontSize: 12,
+                      color: $text.ink,
+                      content: Движения продажи
+                    }
+              - id: a2.chip3
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 3, 8 ] }
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a2.chip3.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontFamily: JetBrains Mono,
+                      fontSize: 12,
+                      color: $text.ink,
+                      content: Скидка клиента
+                    }
+          - id: a2.stale
+            type: frame
+            size: [ fill, hug ]
+            layout:
+              {
+                type: flex,
+                direction: row,
+                gap: 10,
+                padding: [ 8, 10 ],
+                alignItems: center,
+                justifyContent: spaceBetween
+              }
+            fill: $warn.bg
+            stroke: { color: $warn.edge, width: 1 }
+            cornerRadius: 2
+            children:
+              - id: a2.stale.t
+                type: text
+                size: [ 700, hug ]
+                fontSize: 13
+                color: $warn.ink
+                content: "Индекс собран 2 ноября, файлы изменились 18 декабря: результаты могут
+                  не отражать текущий код."
+              - id: a2.stale.btn
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 5, 10 ] }
+                fill: $brand.action
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a2.stale.btn.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      color: $brand.onaction,
+                      content: Обновить индекс
+                    }
+          - {
+              id: a2.count,
+              type: text,
+              size: [ hug, hug ],
+              fontFamily: JetBrains Mono,
+              fontSize: 12,
+              color: $text.muted,
+              content: "Найдено 3 записи — индекс устарел"
+            }
+          - id: a2.content
+            type: frame
+            size: [ fill, fill ]
+            layout: { type: flex, direction: row, gap: 8, alignItems: stretch }
+            children:
+              - id: a2.list
+                type: frame
+                size: [ 460, hug ]
+                layout: { type: flex, direction: column, gap: 6 }
+                children:
+                  - id: a2.card1
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, alignItems: stretch }
+                    fill: $base.wash
+                    stroke: { color: $brand.action, width: 1 }
+                    cornerRadius: 2
+                    children:
+                      - { id: a2.card1.edge, type: rect, size: [ 3, fill ], fill: $base.edge }
+                      - id: a2.card1.body
+                        type: frame
+                        size: [ fill, hug ]
+                        layout: { type: flex, direction: column, gap: 2, padding: [ 6, 8, 6, 9 ] }
+                        children:
+                          - id: a2.card1.head
+                            type: frame
+                            size: [ fill, hug ]
+                            layout:
+                              {
+                                type: flex,
+                                direction: row,
+                                alignItems: center,
+                                justifyContent: spaceBetween
+                              }
+                            children:
+                              - {
+                                  id: a2.card1.title,
+                                  type: text,
+                                  size: [ hug, hug ],
+                                  fontSize: 15,
+                                  fontWeight: 700,
+                                  color: $text.ink,
+                                  content: ОбновитьСуммуДокумента
+                                }
+                              - id: a2.card1.badge
+                                type: frame
+                                size: [ hug, hug ]
+                                layout: { type: flex, padding: [ 2, 6 ] }
+                                fill: $base.bg
+                                cornerRadius: 2
+                                children:
+                                  - {
+                                      id: a2.card1.badge.t,
+                                      type: text,
+                                      size: [ hug, hug ],
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      color: $base.ink,
+                                      content: База
+                                    }
+                          - {
+                              id: a2.card1.meta,
+                              type: text,
+                              size: [ fill, hug ],
+                              maxLines: 1,
+                              fontSize: 12.5,
+                              color: $text.second,
+                              content: "Документ.ПродажаТоваров — Модуль объекта"
+                            }
+                          - {
+                              id: a2.card1.path,
+                              type: text,
+                              size: [ fill, hug ],
+                              maxLines: 1,
+                              fontFamily: JetBrains Mono,
+                              fontSize: 11.5,
+                              color: $text.ink,
+                              content: "Documents/ПродажаТоваров/Ext/ObjectModule.bsl"
+                            }
+                          - id: a2.card1.foot
+                            type: frame
+                            size: [ fill, hug ]
+                            layout:
+                              {
+                                type: flex,
+                                direction: row,
+                                alignItems: center,
+                                justifyContent: spaceBetween
+                              }
+                            children:
+                              - {
+                                  id: a2.card1.lines,
+                                  type: text,
+                                  size: [ hug, hug ],
+                                  fontFamily: JetBrains Mono,
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  color: $text.ink,
+                                  content: "Строки 84–112"
+                                }
+                              - {
+                                  id: a2.card1.open,
+                                  type: text,
+                                  size: [ hug, hug ],
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  color: $brand.action,
+                                  content: "ОТКРЫТО →"
+                                }
+                  - id: a2.card2
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, alignItems: stretch }
+                    fill: $surface.card
+                    stroke: { color: $line.default, width: 1 }
+                    cornerRadius: 2
+                    children:
+                      - { id: a2.card2.edge, type: rect, size: [ 3, fill ], fill: $ext.edge }
+                      - id: a2.card2.body
+                        type: frame
+                        size: [ fill, hug ]
+                        layout: { type: flex, direction: column, gap: 2, padding: [ 6, 8, 6, 9 ] }
+                        children:
+                          - id: a2.card2.head
+                            type: frame
+                            size: [ fill, hug ]
+                            layout:
+                              {
+                                type: flex,
+                                direction: row,
+                                alignItems: center,
+                                justifyContent: spaceBetween
+                              }
+                            children:
+                              - {
+                                  id: a2.card2.title,
+                                  type: text,
+                                  size: [ hug, hug ],
+                                  fontSize: 15,
+                                  fontWeight: 700,
+                                  color: $text.ink,
+                                  content: Расш1_ОбновитьСуммуДокумента
+                                }
+                              - id: a2.card2.badge
+                                type: frame
+                                size: [ hug, hug ]
+                                layout: { type: flex, padding: [ 2, 6 ] }
+                                fill: $ext.bg
+                                cornerRadius: 2
+                                children:
+                                  - {
+                                      id: a2.card2.badge.t,
+                                      type: text,
+                                      size: [ hug, hug ],
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      color: $ext.ink,
+                                      content: Расширение
+                                    }
+                          - id: a2.card2.hook
+                            type: text
+                            size: [ fill, hug ]
+                            fontFamily: JetBrains Mono
+                            fontSize: 11.5
+                            color: $code.kw
+                            content: '&ИзменениеИКонтроль("ОбновитьСуммуДокумента")'
+                          - {
+                              id: a2.card2.meta,
+                              type: text,
+                              size: [ fill, hug ],
+                              maxLines: 1,
+                              fontSize: 12.5,
+                              color: $text.second,
+                              content: "Документ.ПродажаТоваров — Модуль объекта расширения"
+                            }
+                          - {
+                              id: a2.card2.path,
+                              type: text,
+                              size: [ fill, hug ],
+                              maxLines: 1,
+                              fontFamily: JetBrains Mono,
+                              fontSize: 11.5,
+                              color: $text.ink,
+                              content: "Extensions/СкидкиКлиентов/Documents/ПродажаТоваров/Ext/ObjectModule.b\
+                                sl"
+                            }
+                          - {
+                              id: a2.card2.lines,
+                              type: text,
+                              size: [ hug, hug ],
+                              fontFamily: JetBrains Mono,
+                              fontSize: 12,
+                              fontWeight: 700,
+                              color: $text.ink,
+                              content: "Строки 18–46"
+                            }
+                  - id: a2.card3
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, alignItems: stretch }
+                    fill: $surface.card
+                    stroke: { color: $line.default, width: 1 }
+                    cornerRadius: 2
+                    children:
+                      - { id: a2.card3.edge, type: rect, size: [ 3, fill ], fill: $base.edge }
+                      - id: a2.card3.body
+                        type: frame
+                        size: [ fill, hug ]
+                        layout: { type: flex, direction: column, gap: 2, padding: [ 6, 8, 6, 9 ] }
+                        children:
+                          - id: a2.card3.head
+                            type: frame
+                            size: [ fill, hug ]
+                            layout:
+                              {
+                                type: flex,
+                                direction: row,
+                                alignItems: center,
+                                justifyContent: spaceBetween
+                              }
+                            children:
+                              - {
+                                  id: a2.card3.title,
+                                  type: text,
+                                  size: [ hug, hug ],
+                                  fontSize: 15,
+                                  fontWeight: 700,
+                                  color: $text.ink,
+                                  content: СформироватьДвиженияПродажи
+                                }
+                              - id: a2.card3.badge
+                                type: frame
+                                size: [ hug, hug ]
+                                layout: { type: flex, padding: [ 2, 6 ] }
+                                fill: $base.bg
+                                cornerRadius: 2
+                                children:
+                                  - {
+                                      id: a2.card3.badge.t,
+                                      type: text,
+                                      size: [ hug, hug ],
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      color: $base.ink,
+                                      content: База
+                                    }
+                          - {
+                              id: a2.card3.meta,
+                              type: text,
+                              size: [ fill, hug ],
+                              maxLines: 1,
+                              fontSize: 12.5,
+                              color: $text.second,
+                              content: "Документ.ПродажаТоваров — Модуль объекта"
+                            }
+                          - {
+                              id: a2.card3.path,
+                              type: text,
+                              size: [ fill, hug ],
+                              maxLines: 1,
+                              fontFamily: JetBrains Mono,
+                              fontSize: 11.5,
+                              color: $text.ink,
+                              content: "Documents/ПродажаТоваров/Ext/ObjectModule.bsl"
+                            }
+                          - {
+                              id: a2.card3.lines,
+                              type: text,
+                              size: [ hug, hug ],
+                              fontFamily: JetBrains Mono,
+                              fontSize: 12,
+                              fontWeight: 700,
+                              color: $text.ink,
+                              content: "Строки 156–189"
+                            }
+              - id: a2.detail
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: column, gap: 6, padding: 10 }
+                fill: $surface.card
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 2
+                children:
+                  - id: a2.detail.head
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, gap: 8, alignItems: center }
+                    children:
+                      - {
+                          id: a2.detail.title,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 16,
+                          fontWeight: 700,
+                          color: $text.ink,
+                          content: ОбновитьСуммуДокумента
+                        }
+                      - id: a2.detail.kind
+                        type: frame
+                        size: [ hug, hug ]
+                        layout: { type: flex, padding: [ 2, 6 ] }
+                        fill: $draft.bg
+                        cornerRadius: 2
+                        children:
+                          - {
+                              id: a2.detail.kind.t,
+                              type: text,
+                              size: [ hug, hug ],
+                              fontSize: 10.5,
+                              color: $draft.ink,
+                              content: Процедура
+                            }
+                      - id: a2.detail.badge
+                        type: frame
+                        size: [ hug, hug ]
+                        layout: { type: flex, padding: [ 2, 6 ] }
+                        margin: [ 0, 0, 0, 4 ]
+                        fill: $base.bg
+                        cornerRadius: 2
+                        children:
+                          - {
+                              id: a2.detail.badge.t,
+                              type: text,
+                              size: [ hug, hug ],
+                              fontSize: 11,
+                              fontWeight: 700,
+                              color: $base.ink,
+                              content: База
+                            }
+                  - {
+                      id: a2.detail.meta,
+                      type: text,
+                      size: [ fill, hug ],
+                      fontSize: 12,
+                      color: $text.second,
+                      content: "Документ.ПродажаТоваров — Модуль объекта"
+                    }
+                  - id: a2.detail.owner
+                    type: text
+                    size: [ fill, hug ]
+                    fontSize: 12
+                    color: $text.second
+                    content: 'Владелец кода: <span style="color:$base.ink;
+                      font-weight:700;">База</span> (основная конфигурация)'
+                  - {
+                      id: a2.detail.path,
+                      type: text,
+                      size: [ fill, hug ],
+                      fontFamily: JetBrains Mono,
+                      fontSize: 11.5,
+                      color: $text.muted,
+                      content: "Documents/ПродажаТоваров/Ext/ObjectModule.bsl#L84-L112"
+                    }
+                  - id: a2.detail.quote
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, padding: [ 6, 10 ] }
+                    fill: $surface.code
+                    stroke: { color: $line.default, width: 1 }
+                    cornerRadius: 2
+                    children:
+                      - id: a2.detail.quote.t
+                        type: text
+                        size: [ fill, hug ]
+                        fontFamily: JetBrains Mono
+                        fontSize: 11.5
+                        lineHeight: "150%"
+                        color: $text.ink
+                        content: |
+                          <p><span style="color:$text.muted;"> 84</span>  <span style="color:$code.kw; font-weight:700;">Процедура</span> ОбновитьСуммуДокумента()</p>
+                          <p><span style="color:$text.muted;"> 85</span>      СуммаДокумента = <span style="color:$code.num;">0</span>;</p>
+                          <p><span style="color:$text.muted;"> 86</span>      <span style="color:$code.kw; font-weight:700;">Для Каждого</span> СтрокаТовары <span style="color:$code.kw; font-weight:700;">Из</span> Товары <span style="color:$code.kw; font-weight:700;">Цикл</span></p>
+                          <p><span style="color:$text.muted;"> 87</span>          СтрокаТовары.Сумма = СтрокаТовары.Количество * СтрокаТовары.Цена;</p>
+                          <p><span style="color:$text.muted;"> 88</span>          СуммаДокумента = СуммаДокумента + СтрокаТовары.Сумма;</p>
+                          <p><span style="color:$text.muted;"> 89</span>      <span style="color:$code.kw; font-weight:700;">КонецЦикла</span>;</p>
+                          <p><span style="color:$text.muted;"> 90</span>  <span style="color:$code.kw; font-weight:700;">КонецПроцедуры</span></p>
+                  - {
+                      id: a2.detail.caption,
+                      type: text,
+                      size: [ fill, hug ],
+                      fontSize: 10.5,
+                      color: $text.muted,
+                      content: "Показан фрагмент строк 84–90 из цитаты 84–112."
+                    }
+                  - {
+                      id: a2.detail.srclabel,
+                      type: text,
+                      size: [ fill, hug ],
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: $text.ink,
+                      content: "Ссылка на фрагмент — только копирование"
+                    }
+                  - id: a2.detail.copyrow
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, gap: 7, alignItems: center }
+                    children:
+                      - id: a2.detail.field
+                        type: frame
+                        size: [ fill, 32 ]
+                        layout: { type: flex, padding: [ 0, 7 ], alignItems: center }
+                        fill: $surface.code
+                        stroke: { color: $line.field, width: 1 }
+                        cornerRadius: 3
+                        children:
+                          - id: a2.detail.field.t
+                            type: text
+                            size: [ fill, hug ]
+                            fontFamily: JetBrains Mono
+                            fontSize: 10.5
+                            color: $text.ink
+                            maxLines: 1
+                            content: "source://snapshot-20261220-1402/Documents/ПродажаТоваров/Ext/ObjectMo\
+                              dule.bsl#L84-L112"
+                      - id: a2.btn.copy
+                        type: frame
+                        size: [ hug, 32 ]
+                        layout: { type: flex, padding: [ 0, 12 ], alignItems: center }
+                        fill: $brand.action
+                        cornerRadius: 2
+                        children:
+                          - {
+                              id: a2.btn.copy.t,
+                              type: text,
+                              size: [ hug, hug ],
+                              fontSize: 12.5,
+                              fontWeight: 700,
+                              color: $brand.onaction,
+                              content: Копировать ссылку
+                            }
+                  - {
+                      id: a2.detail.hint,
+                      type: text,
+                      size: [ fill, hug ],
+                      fontSize: 10,
+                      color: $text.muted,
+                      content: "Схема фиксирована: source://. Путь не открывается и не кликабелен."
+                    }
+      - id: a2.footer
+        type: frame
+        position: [ 0, 692 ]
+        size: [ 1280, 28 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 14,
+            padding: [ 0, 12 ],
+            alignItems: center
+          }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 1, 0, 0, 0 ], alignment: inside }
+        children:
+          - id: a2.ft.i1
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 5, alignItems: center }
+            children:
+              - id: a2.ft.k1
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 0, 5 ] }
+                fill: $surface.card
+                stroke: { color: $line.default, width: [ 1, 1, 2, 1 ] }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a2.ft.k1.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      color: $text.ink,
+                      content: Enter
+                    }
+              - {
+                  id: a2.ft.i1.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: подтвердить
+                }
+          - id: a2.ft.i2
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 5, alignItems: center }
+            children:
+              - id: a2.ft.k2
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 0, 5 ] }
+                fill: $surface.card
+                stroke: { color: $line.default, width: [ 1, 1, 2, 1 ] }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a2.ft.k2.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      color: $text.ink,
+                      content: "↑ ↓"
+                    }
+              - {
+                  id: a2.ft.i2.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: карточки
+                }
+          - id: a2.ft.i3
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 5, alignItems: center }
+            children:
+              - id: a2.ft.k3
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 0, 5 ] }
+                fill: $surface.card
+                stroke: { color: $line.default, width: [ 1, 1, 2, 1 ] }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a2.ft.k3.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      color: $text.ink,
+                      content: "/"
+                    }
+              - {
+                  id: a2.ft.i3.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: поиск
+                }
+          - id: a2.ft.i4
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 5, alignItems: center }
+            children:
+              - id: a2.ft.k4
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 0, 5 ] }
+                fill: $surface.card
+                stroke: { color: $line.default, width: [ 1, 1, 2, 1 ] }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a2.ft.k4.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      color: $text.ink,
+                      content: Esc
+                    }
+              - {
+                  id: a2.ft.i4.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: назад
+                }
+
+  # ---------------- A3: офлайн-сверка паспорта ----------------
+  - id: screen.a3
+    type: frame
+    position: [ 2800, 120 ]
+    size: [ 1280, 720 ]
+    fill: $surface.paper
+    layout: { type: free, overflow: hidden }
+    children:
+      - id: a3.titlebar
+        type: frame
+        position: [ 0, 0 ]
+        size: [ 1280, 36 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 10,
+            padding: [ 0, 10, 0, 12 ],
+            alignItems: center
+          }
+        fill: $brand.title
+        stroke: { color: $brand.action, width: [ 0, 0, 2, 0 ], alignment: inside }
+        children:
+          - id: a3.tb.icon
+            type: svg
+            size: [ 16, 16 ]
+            content: '<svg viewBox="0 0 16 16"><path d="M3 1.5h7l3 3V14.5H3z" fill="none"
+              stroke="#E7EEF5" stroke-width="1.2"/><path d="M10 1.5V4.5h3M5.2
+              8h5.2M5.2 10.4h5.2M5.2 12.6h3.2" fill="none" stroke="#E7EEF5"
+              stroke-width="1.2"/></svg>'
+          - id: a3.tb.title
+            type: text
+            size: [ hug, hug ]
+            fontSize: 15
+            fontWeight: 700
+            color: "#E7EEF5"
+            content: "1C AI Workbench — Сверка паспорта"
+          - id: a3.tb.spacer
+            type: frame
+            size: [ fill, 1 ]
+          - id: a3.tb.pill
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 1, 7 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: a3.tb.pill.t
+                type: text
+                size: [ hug, hug ]
+                fontFamily: JetBrains Mono
+                fontSize: 11
+                fontWeight: 700
+                letterSpacing: 1
+                color: "#E7EEF5"
+                content: ОФЛАЙН-СВЕРКА
+          - id: a3.tb.search
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 3, 8 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: a3.tb.search.t
+                type: text
+                size: [ hug, hug ]
+                fontSize: 12
+                fontWeight: 600
+                color: "#E7EEF5"
+                content: Поиск кода
+          - id: a3.tb.theme
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 3, 8 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: a3.tb.theme.t
+                type: text
+                size: [ hug, hug ]
+                fontSize: 12
+                fontWeight: 600
+                color: "#E7EEF5"
+                content: Тёмная тема
+      - id: a3.simbar
+        type: frame
+        position: [ 0, 36 ]
+        size: [ 1280, 26 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 8,
+            padding: [ 0, 12 ],
+            alignItems: center
+          }
+        fill: $sim.bg
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - { id: a3.sim.mark, type: rect, size: [ 7, 7 ], fill: $brand.action }
+          - id: a3.sim.t
+            type: text
+            size: [ hug, hug ]
+            fontSize: 12.5
+            color: $sim.ink
+            content: "Офлайн-сверка · без сети и моделей: findings.json и link-check.json
+              читает это окно; сервер, индексатор и чат не используются."
+      - id: a3.imports
+        type: frame
+        position: [ 0, 62 ]
+        size: [ 1280, 64 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 20,
+            padding: [ 8, 16 ],
+            alignItems: center
+          }
+        fill: $surface.card
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - id: a3.imp1
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: column, gap: 3 }
+            children:
+              - id: a3.imp1.btn
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 6, 12 ] }
+                fill: $brand.action
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a3.imp1.btn.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: $brand.onaction,
+                      content: "1. Открыть findings.json"
+                    }
+              - {
+                  id: a3.imp1.state,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 11,
+                  color: $ok.ink,
+                  content: "findings.json — 14 записей, схема 1"
+                }
+          - id: a3.imp2
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: column, gap: 3 }
+            children:
+              - id: a3.imp2.btn
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 6, 12 ] }
+                fill: $surface.card
+                stroke: { color: $line.field, width: 1 }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a3.imp2.btn.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: $text.ink,
+                      content: "2. Добавить link-check.json"
+                    }
+              - {
+                  id: a3.imp2.state,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 11,
+                  color: $ok.ink,
+                  content: "link-check.json — отчёт версии 1"
+                }
+          - id: a3.imp.spacer
+            type: frame
+            size: [ fill, 1 ]
+          - id: a3.imp.note
+            type: text
+            size: [ 280, hug ]
+            fontSize: 11
+            color: $text.muted
+            content: "Файлы читает это окно: сервер, сеть, индексатор и чат не
+              используются."
+      - id: a3.binding
+        type: frame
+        position: [ 0, 126 ]
+        size: [ 1280, 30 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 10,
+            padding: [ 0, 16 ],
+            alignItems: center
+          }
+        fill: $ok.bg
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - id: a3.binding.chip
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 3, 7 ] }
+            fill: $ok.bg
+            stroke: { color: $ok.edge, width: 1 }
+            cornerRadius: 3
+            children:
+              - {
+                  id: a3.binding.chip.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: $ok.ink,
+                  content: "Привязка артефактов по SHA-256: совпадает"
+                }
+          - id: a3.binding.t
+            type: text
+            size: [ hug, hug ]
+            fontFamily: JetBrains Mono
+            fontSize: 10.5
+            color: $ok.ink
+            content: "findings_sha256 9f2c4d…8e41a = sha256(findings.json) 9f2c4d…8e41a —
+              отчёт применён"
+      - id: a3.heading
+        type: frame
+        position: [ 0, 156 ]
+        size: [ 1280, 48 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 14,
+            padding: [ 6, 16 ],
+            alignItems: center,
+            justifyContent: spaceBetween
+          }
+        children:
+          - id: a3.heading.l
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: column, gap: 1 }
+            children:
+              - {
+                  id: a3.heading.eyebrow,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 10,
+                  fontWeight: 700,
+                  letterSpacing: 1,
+                  color: $text.muted,
+                  content: "ДОКУМЕНТ И СНИМОК"
+                }
+              - {
+                  id: a3.heading.h2,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 18,
+                  fontWeight: 700,
+                  color: $text.ink,
+                  content: "Паспорт документа «ПродажаТоваров»"
+                }
+              - {
+                  id: a3.heading.p,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 11,
+                  color: $text.muted,
+                  content: "Снимок выгрузки: ТорговляДемо, 20 декабря 2026, 14:02"
+                }
+          - id: a3.summary
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 8 }
+            children:
+              - id: a3.sum1
+                type: frame
+                size: [ hug, hug ]
+                layout:
+                  {
+                    type: flex,
+                    direction: row,
+                    gap: 4,
+                    padding: [ 5, 10 ],
+                    alignItems: baseline
+                  }
+                fill: $surface.card
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 4
+                children:
+                  - {
+                      id: a3.sum1.n,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 15,
+                      fontWeight: 700,
+                      color: $text.ink,
+                      content: "14"
+                    }
+                  - {
+                      id: a3.sum1.s,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 10,
+                      color: $text.muted,
+                      content: записей
+                    }
+              - id: a3.sum2
+                type: frame
+                size: [ hug, hug ]
+                layout:
+                  {
+                    type: flex,
+                    direction: row,
+                    gap: 4,
+                    padding: [ 5, 10 ],
+                    alignItems: baseline
+                  }
+                fill: $surface.card
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 4
+                children:
+                  - {
+                      id: a3.sum2.n,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 15,
+                      fontWeight: 700,
+                      color: $text.ink,
+                      content: "0"
+                    }
+                  - {
+                      id: a3.sum2.s,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 10,
+                      color: $text.muted,
+                      content: подтверждено
+                    }
+              - id: a3.sum3
+                type: frame
+                size: [ hug, hug ]
+                layout:
+                  {
+                    type: flex,
+                    direction: row,
+                    gap: 4,
+                    padding: [ 5, 10 ],
+                    alignItems: baseline
+                  }
+                fill: $surface.card
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 4
+                children:
+                  - {
+                      id: a3.sum3.n,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 15,
+                      fontWeight: 700,
+                      color: $warn.ink,
+                      content: "14"
+                    }
+                  - {
+                      id: a3.sum3.s,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 10,
+                      color: $text.muted,
+                      content: требует сверки
+                    }
+      - id: a3.filters
+        type: frame
+        position: [ 0, 204 ]
+        size: [ 1280, 40 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 7,
+            padding: [ 0, 16 ],
+            alignItems: center
+          }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 1, 0, 1, 0 ], alignment: inside }
+        children:
+          - id: a3.filter.all
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 4, 10 ] }
+            fill: $brand.title
+            cornerRadius: 2
+            children:
+              - {
+                  id: a3.filter.all.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: "#E7EEF5",
+                  content: Все записи
+                }
+          - id: a3.filter.review
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 4, 10 ] }
+            fill: $surface.card
+            stroke: { color: $line.field, width: 1 }
+            cornerRadius: 2
+            children:
+              - {
+                  id: a3.filter.review.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: $text.ink,
+                  content: Требует сверки
+                }
+          - id: a3.filter.spacer
+            type: frame
+            size: [ fill, 1 ]
+          - {
+              id: a3.filter.hint,
+              type: text,
+              size: [ hug, hug ],
+              fontSize: 11,
+              color: $text.muted,
+              content: "↑ ↓ — выбрать запись; Enter — открыть; Tab — к действиям"
+            }
+      - id: a3.workspace
+        type: frame
+        position: [ 0, 244 ]
+        size: [ 1280, 448 ]
+        layout: { type: flex, direction: row, alignItems: stretch }
+        children:
+          - id: a3.list
+            type: frame
+            size: [ 310, fill ]
+            layout: { type: flex, direction: column, gap: 6, padding: 8 }
+            fill: $surface.panel
+            stroke: { color: $line.default, width: [ 0, 1, 0, 0 ], alignment: inside }
+            children:
+              - id: a3.f1
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, alignItems: stretch }
+                fill: $surface.card
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 2
+                children:
+                  - { id: a3.f1.edge, type: rect, size: [ 4, fill ], fill: $ok.edge }
+                  - id: a3.f1.body
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: column, gap: 3, padding: [ 8, 10, 8, 8 ] }
+                    children:
+                      - {
+                          id: a3.f1.id,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: $text.ink,
+                          content: ОбновитьСуммуДокумента
+                        }
+                      - {
+                          id: a3.f1.path,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontSize: 10,
+                          color: $text.muted,
+                          maxLines: 1,
+                          content: "Documents/ПродажаТоваров/Ext/ObjectModule.bsl:84–112"
+                        }
+                      - id: a3.f1.flags
+                        type: frame
+                        size: [ hug, hug ]
+                        layout: { type: flex, direction: row, gap: 4 }
+                        children:
+                          - id: a3.f1.c1
+                            type: frame
+                            size: [ hug, hug ]
+                            layout: { type: flex, padding: [ 1, 5 ] }
+                            fill: $warn.bg
+                            cornerRadius: 3
+                            children:
+                              - {
+                                  id: a3.f1.c1.t,
+                                  type: text,
+                                  size: [ hug, hug ],
+                                  fontSize: 10,
+                                  color: $warn.ink,
+                                  content: "Требует сверки"
+                                }
+              - id: a3.f2
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, alignItems: stretch }
+                fill: $surface.select
+                stroke: { color: $brand.action, width: 1 }
+                cornerRadius: 2
+                children:
+                  - { id: a3.f2.edge, type: rect, size: [ 4, fill ], fill: $warn.edge }
+                  - id: a3.f2.body
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: column, gap: 3, padding: [ 8, 10, 8, 8 ] }
+                    children:
+                      - {
+                          id: a3.f2.id,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: $text.ink,
+                          content: "Подписка: ОбновитьСумму…"
+                        }
+                      - {
+                          id: a3.f2.path,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontSize: 10,
+                          color: $text.muted,
+                          maxLines: 1,
+                          content: "— путь отсутствует"
+                        }
+                      - id: a3.f2.flags
+                        type: frame
+                        size: [ hug, hug ]
+                        layout: { type: flex, direction: row, gap: 4 }
+                        children:
+                          - id: a3.f2.c1
+                            type: frame
+                            size: [ hug, hug ]
+                            layout: { type: flex, padding: [ 1, 5 ] }
+                            fill: $draft.bg
+                            cornerRadius: 3
+                            children:
+                              - {
+                                  id: a3.f2.c1.t,
+                                  type: text,
+                                  size: [ hug, hug ],
+                                  fontSize: 10,
+                                  color: $draft.ink,
+                                  content: Черновик
+                                }
+                          - id: a3.f2.c2
+                            type: frame
+                            size: [ hug, hug ]
+                            layout: { type: flex, padding: [ 1, 5 ] }
+                            fill: $warn.bg
+                            cornerRadius: 3
+                            children:
+                              - {
+                                  id: a3.f2.c2.t,
+                                  type: text,
+                                  size: [ hug, hug ],
+                                  fontSize: 10,
+                                  color: $warn.ink,
+                                  content: Требует сверки
+                                }
+              - id: a3.f3
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, alignItems: stretch }
+                fill: $surface.card
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 2
+                children:
+                  - { id: a3.f3.edge, type: rect, size: [ 4, fill ], fill: $warn.edge }
+                  - id: a3.f3.body
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: column, gap: 3, padding: [ 8, 10, 8, 8 ] }
+                    children:
+                      - {
+                          id: a3.f3.id,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: $text.ink,
+                          content: РассчитатьСкидкуКлиента
+                        }
+                      - {
+                          id: a3.f3.path,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontSize: 10,
+                          color: $text.muted,
+                          maxLines: 1,
+                          content: "Extensions/СкидкиКлиентов/CommonModules/РасчетСкидок/Ext/Module.bsl:4\
+                            1–68"
+                        }
+                      - id: a3.f3.flags
+                        type: frame
+                        size: [ hug, hug ]
+                        layout: { type: flex, direction: row, gap: 4 }
+                        children:
+                          - id: a3.f3.c3
+                            type: frame
+                            size: [ hug, hug ]
+                            layout: { type: flex, padding: [ 1, 5 ] }
+                            fill: $warn.bg
+                            cornerRadius: 3
+                            children:
+                              - {
+                                  id: a3.f3.c3.t,
+                                  type: text,
+                                  size: [ hug, hug ],
+                                  fontSize: 10,
+                                  color: $warn.ink,
+                                  content: "Владелец спорно"
+                                }
+                          - id: a3.f3.c2
+                            type: frame
+                            size: [ hug, hug ]
+                            layout: { type: flex, padding: [ 1, 5 ] }
+                            fill: $warn.bg
+                            cornerRadius: 3
+                            children:
+                              - {
+                                  id: a3.f3.c2.t,
+                                  type: text,
+                                  size: [ hug, hug ],
+                                  fontSize: 10,
+                                  color: $warn.ink,
+                                  content: "Требует сверки"
+                                }
+          - id: a3.detail
+            type: frame
+            size: [ fill, fill ]
+            layout: { type: flex, direction: column, gap: 3, padding: [ 6, 14 ] }
+            fill: $surface.card
+            children:
+              - id: a3.d.head
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, gap: 8, alignItems: start }
+                children:
+                  - id: a3.d.headcol
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: column, gap: 2 }
+                    children:
+                      - {
+                          id: a3.d.title,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontSize: 17,
+                          fontWeight: 700,
+                          color: $text.ink,
+                          content: "Подписка на событие — кандидат"
+                        }
+                      - {
+                          id: a3.d.id,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 11,
+                          color: $text.muted,
+                          content: "subscription_handler_candidate #7"
+                        }
+                  - id: a3.d.kind
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 2, 6 ] }
+                    fill: $draft.bg
+                    cornerRadius: 3
+                    children:
+                      - {
+                          id: a3.d.kind.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 10.5,
+                          color: $draft.ink,
+                          content: "Черновик — кандидат подписки"
+                        }
+              - id: a3.d.path
+                type: text
+                size: [ fill, hug ]
+                fontSize: 11
+                color: $text.second
+                content: 'Путь: <span style="font-family:JetBrains Mono;
+                  color:$text.muted;">отсутствует</span> — Владелец:
+                  неоднозначен (база или расширение)'
+              - id: a3.d.statuses
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, gap: 5, wrap: true }
+                children:
+                  - id: a3.d.s1
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 2, 6 ] }
+                    fill: $warn.bg
+                    stroke: { color: $warn.edge, width: 1 }
+                    cornerRadius: 3
+                    children:
+                      - {
+                          id: a3.d.s1.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          color: $warn.ink,
+                          content: "Текст цитаты: нет"
+                        }
+                  - id: a3.d.s2
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 2, 6 ] }
+                    fill: $warn.bg
+                    stroke: { color: $warn.edge, width: 1 }
+                    cornerRadius: 3
+                    children:
+                      - {
+                          id: a3.d.s2.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          color: $warn.ink,
+                          content: "Файл: не проверен"
+                        }
+                  - id: a3.d.s3
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 2, 6 ] }
+                    fill: $warn.bg
+                    stroke: { color: $warn.edge, width: 1 }
+                    cornerRadius: 3
+                    children:
+                      - {
+                          id: a3.d.s3.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          color: $warn.ink,
+                          content: "Владелец: неоднозначен"
+                        }
+                  - id: a3.d.s4
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 2, 6 ] }
+                    fill: $draft.bg
+                    stroke: { color: $line.default, width: 1 }
+                    cornerRadius: 3
+                    children:
+                      - {
+                          id: a3.d.s4.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          color: $draft.ink,
+                          content: "Статус оператора: черновик"
+                        }
+                  - id: a3.d.s5
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 2, 6 ] }
+                    fill: $warn.bg
+                    stroke: { color: $warn.ink, width: 1 }
+                    cornerRadius: 3
+                    children:
+                      - {
+                          id: a3.d.s5.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          color: $warn.ink,
+                          content: "Итог: требует сверки"
+                        }
+              - id: a3.d.warn
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, padding: [ 4, 6 ] }
+                fill: $warn.bg
+                stroke: { color: $warn.ink, width: [ 0, 0, 0, 3 ], alignment: inside }
+                children:
+                  - {
+                      id: a3.d.warn.t,
+                      type: text,
+                      size: [ 910, hug ],
+                      fontSize: 11,
+                      color: $warn.ink,
+                      content: "Запись status=draft: зелёный статус «Подтверждено» невозможен до
+                        ручной проверки пути, строк и владельца."
+                    }
+              - {
+                  id: a3.d.h3a,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 11,
+                  fontWeight: 700,
+                  letterSpacing: 1,
+                  color: $text.muted,
+                  content: "ПЕРЕХОД ПОДПИСКИ"
+                }
+              - id: a3.d.dl
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: column, gap: 2, padding: [ 5, 8 ] }
+                fill: $surface.code
+                stroke: { color: $line.default, width: 1 }
+                children:
+                  - id: a3.d.r1
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, gap: 8 }
+                    children:
+                      - {
+                          id: a3.d.r1.dt,
+                          type: text,
+                          size: [ 170, hug ],
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          color: $text.muted,
+                          content: Событие
+                        }
+                      - {
+                          id: a3.d.r1.dd,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 11,
+                          color: $text.ink,
+                          content: ПриЗаписи
+                        }
+                  - id: a3.d.r2
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, gap: 8 }
+                    children:
+                      - {
+                          id: a3.d.r2.dt,
+                          type: text,
+                          size: [ 170, hug ],
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          color: $text.muted,
+                          content: Источник
+                        }
+                      - {
+                          id: a3.d.r2.dd,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 11,
+                          color: $text.ink,
+                          content: Документ.ПродажаТоваров
+                        }
+                  - id: a3.d.r3
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, gap: 8 }
+                    children:
+                      - {
+                          id: a3.d.r3.dt,
+                          type: text,
+                          size: [ 170, hug ],
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          color: $text.muted,
+                          content: Точный источник
+                        }
+                      - {
+                          id: a3.d.r3.dd,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 11,
+                          color: $text.ink,
+                          content: не подтверждён
+                        }
+                  - id: a3.d.r4
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, gap: 8 }
+                    children:
+                      - {
+                          id: a3.d.r4.dt,
+                          type: text,
+                          size: [ 170, hug ],
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          color: $text.muted,
+                          content: Модуль обработчика
+                        }
+                      - {
+                          id: a3.d.r4.dd,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 10.5,
+                          color: $text.ink,
+                          content: "CommonModules/ОбработчикиСобытий/Ext/Module.bsl"
+                        }
+                  - id: a3.d.r5
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, gap: 8 }
+                    children:
+                      - {
+                          id: a3.d.r5.dt,
+                          type: text,
+                          size: [ 170, hug ],
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          color: $text.muted,
+                          content: Процедура
+                        }
+                      - {
+                          id: a3.d.r5.dd,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 11,
+                          color: $text.ink,
+                          content: ОбновитьСуммуДокумента_Обработчик
+                        }
+                  - id: a3.d.r6
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: row, gap: 8 }
+                    children:
+                      - {
+                          id: a3.d.r6.dt,
+                          type: text,
+                          size: [ 170, hug ],
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          color: $text.muted,
+                          content: review_note
+                        }
+                      - {
+                          id: a3.d.r6.dd,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 11,
+                          color: $text.ink,
+                          content: "«Кандидат из эвристики по имени: подтвердить вручную»"
+                        }
+              - id: a3.d.quote
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, padding: [ 5, 7 ] }
+                fill: $surface.code
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 3
+                children:
+                  - {
+                      id: a3.d.quote.t,
+                      type: text,
+                      size: [ fill, hug ],
+                      fontFamily: JetBrains Mono,
+                      fontSize: 11,
+                      color: $text.muted,
+                      content: "Цитата из исходного файла отсутствует: у черновой записи нет пути и
+                        строк"
+                    }
+              - {
+                  id: a3.d.srclabel,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: $text.ink,
+                  content: "Ссылка на фрагмент — только копирование"
+                }
+              - id: a3.d.copyrow
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, gap: 7, alignItems: center }
+                children:
+                  - id: a3.d.field
+                    type: frame
+                    size: [ fill, 28 ]
+                    layout: { type: flex, padding: [ 0, 7 ], alignItems: center }
+                    fill: $surface.code
+                    stroke: { color: $line.field, width: 1 }
+                    cornerRadius: 3
+                    children:
+                      - {
+                          id: a3.d.field.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 11,
+                          color: $text.muted,
+                          content: "—"
+                        }
+                  - id: a3.d.copy
+                    type: frame
+                    size: [ hug, 28 ]
+                    layout: { type: flex, padding: [ 0, 12 ], alignItems: center }
+                    fill: $brand.action
+                    cornerRadius: 2
+                    opacity: 0.55
+                    children:
+                      - {
+                          id: a3.d.copy.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          color: $brand.onaction,
+                          content: Копировать ссылку
+                        }
+              - {
+                  id: a3.d.srchint,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 10,
+                  color: $text.muted,
+                  content: "Поле source:// пустое: сначала подтвердите путь, владельца и строки
+                    вручную."
+                }
+      - id: a3.footer
+        type: frame
+        position: [ 0, 692 ]
+        size: [ 1280, 28 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 14,
+            padding: [ 0, 16 ],
+            alignItems: center,
+            justifyContent: spaceBetween
+          }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 1, 0, 0, 0 ], alignment: inside }
+        children:
+          - {
+              id: a3.ft.live,
+              type: text,
+              size: [ hug, hug ],
+              fontSize: 11,
+              color: $text.ink,
+              content: "14 находок — подтверждено 0; файлы связаны по SHA-256, выводы
+                проверяются вручную."
+            }
+          - {
+              id: a3.ft.note,
+              type: text,
+              size: [ hug, hug ],
+              fontSize: 11,
+              color: $text.muted,
+              content: "Ничто не подтверждается автоматически"
+            }
+
+  # ---------------- A4: ошибочно смешанная пара файлов ----------------
+  - id: screen.a4
+    type: frame
+    position: [ 0, 960 ]
+    size: [ 1280, 720 ]
+    fill: $surface.paper
+    layout: { type: free, overflow: hidden }
+    children:
+      - id: a4.titlebar
+        type: frame
+        position: [ 0, 0 ]
+        size: [ 1280, 36 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 10,
+            padding: [ 0, 10, 0, 12 ],
+            alignItems: center
+          }
+        fill: $brand.title
+        stroke: { color: $brand.action, width: [ 0, 0, 2, 0 ], alignment: inside }
+        children:
+          - id: a4.tb.icon
+            type: svg
+            size: [ 16, 16 ]
+            content: '<svg viewBox="0 0 16 16"><path d="M3 1.5h7l3 3V14.5H3z" fill="none"
+              stroke="#E7EEF5" stroke-width="1.2"/><path d="M10 1.5V4.5h3M5.2
+              8h5.2M5.2 10.4h5.2M5.2 12.6h3.2" fill="none" stroke="#E7EEF5"
+              stroke-width="1.2"/></svg>'
+          - id: a4.tb.title
+            type: text
+            size: [ hug, hug ]
+            fontSize: 15
+            fontWeight: 700
+            color: "#E7EEF5"
+            content: "1C AI Workbench — Сверка паспорта"
+          - id: a4.tb.spacer
+            type: frame
+            size: [ fill, 1 ]
+          - id: a4.tb.pill
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 1, 7 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: a4.tb.pill.t
+                type: text
+                size: [ hug, hug ]
+                fontFamily: JetBrains Mono
+                fontSize: 11
+                fontWeight: 700
+                letterSpacing: 1
+                color: "#E7EEF5"
+                content: ОФЛАЙН-СВЕРКА
+          - id: a4.tb.theme
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 3, 8 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: a4.tb.theme.t
+                type: text
+                size: [ hug, hug ]
+                fontSize: 12
+                fontWeight: 600
+                color: "#E7EEF5"
+                content: Тёмная тема
+      - id: a4.simbar
+        type: frame
+        position: [ 0, 36 ]
+        size: [ 1280, 26 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 8,
+            padding: [ 0, 12 ],
+            alignItems: center
+          }
+        fill: $sim.bg
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - { id: a4.sim.mark, type: rect, size: [ 7, 7 ], fill: $brand.action }
+          - id: a4.sim.t
+            type: text
+            size: [ hug, hug ]
+            fontSize: 12.5
+            color: $sim.ink
+            content: "Офлайн-сверка · без сети и моделей: findings.json и link-check.json
+              читает это окно; сервер, индексатор и чат не используются."
+      - id: a4.imports
+        type: frame
+        position: [ 0, 62 ]
+        size: [ 1280, 64 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 20,
+            padding: [ 8, 16 ],
+            alignItems: center
+          }
+        fill: $surface.card
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - id: a4.imp1
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: column, gap: 3 }
+            children:
+              - id: a4.imp1.btn
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 6, 12 ] }
+                fill: $brand.action
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a4.imp1.btn.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: $brand.onaction,
+                      content: "1. Открыть findings.json"
+                    }
+              - {
+                  id: a4.imp1.state,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 11,
+                  color: $ok.ink,
+                  content: "findings.json — 14 записей, схема 1"
+                }
+          - id: a4.imp2
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: column, gap: 3 }
+            children:
+              - id: a4.imp2.btn
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 6, 12 ] }
+                fill: $surface.card
+                stroke: { color: $line.field, width: 1 }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a4.imp2.btn.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: $text.ink,
+                      content: "2. Добавить link-check.json"
+                    }
+              - {
+                  id: a4.imp2.state,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 11,
+                  color: $err.ink,
+                  content: "link-check.json — отчёт версии 1, чужой запуск"
+                }
+          - id: a4.imp.spacer
+            type: frame
+            size: [ fill, 1 ]
+          - id: a4.imp.note
+            type: text
+            size: [ 280, hug ]
+            fontSize: 11
+            color: $text.muted
+            content: "Файлы читает это окно: сервер, сеть, индексатор и чат не
+              используются."
+      - id: a4.error
+        type: frame
+        position: [ 16, 134 ]
+        size: [ 1248, hug ]
+        layout: { type: flex, padding: [ 10, 12 ] }
+        fill: $err.bg
+        stroke: { color: $err.ink, width: [ 0, 0, 0, 4 ], alignment: inside }
+        children:
+          - id: a4.error.t
+            type: text
+            size: [ 1216, hug ]
+            fontSize: 12.5
+            color: $err.ink
+            content: "Пара файлов из разных запусков: отчёт link-check.json не применён.
+              Прежние положительные статусы скрыты до устранения несовпадения."
+      - id: a4.binding
+        type: frame
+        position: [ 0, 182 ]
+        size: [ 1280, hug ]
+        layout: { type: flex, direction: column, gap: 4, padding: [ 8, 16 ] }
+        fill: $err.bg
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - id: a4.binding.chip
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 3, 7 ] }
+            fill: $err.bg
+            stroke: { color: $err.edge, width: 1 }
+            cornerRadius: 3
+            children:
+              - {
+                  id: a4.binding.chip.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: $err.ink,
+                  content: "Привязка артефактов по SHA-256: не совпадает — отчёт не применён"
+                }
+          - {
+              id: a4.binding.t1,
+              type: text,
+              size: [ hug, hug ],
+              fontFamily: JetBrains Mono,
+              fontSize: 10.5,
+              color: $err.ink,
+              content: "ожидалось (findings_sha256 в отчёте): 9f2c4d…8e41a"
+            }
+          - {
+              id: a4.binding.t2,
+              type: text,
+              size: [ hug, hug ],
+              fontFamily: JetBrains Mono,
+              fontSize: 10.5,
+              color: $err.ink,
+              content: "фактически (sha256 findings.json): 71bd02…a09c3"
+            }
+      - id: a4.heading
+        type: frame
+        position: [ 0, 278 ]
+        size: [ 1280, 56 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 14,
+            padding: [ 6, 16 ],
+            alignItems: center,
+            justifyContent: spaceBetween
+          }
+        children:
+          - id: a4.heading.l
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: column, gap: 1 }
+            children:
+              - {
+                  id: a4.heading.eyebrow,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 10,
+                  fontWeight: 700,
+                  letterSpacing: 1,
+                  color: $text.muted,
+                  content: "ДОКУМЕНТ И СНИМОК"
+                }
+              - {
+                  id: a4.heading.h2,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 18,
+                  fontWeight: 700,
+                  color: $text.ink,
+                  content: "Паспорт документа «ПродажаТоваров»"
+                }
+              - {
+                  id: a4.heading.p,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 11,
+                  color: $text.muted,
+                  content: "Снимок выгрузки: ТорговляДемо, 20 декабря 2026, 14:02"
+                }
+      - id: a4.filters
+        type: frame
+        position: [ 0, 334 ]
+        size: [ 1280, 40 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 7,
+            padding: [ 0, 16 ],
+            alignItems: center
+          }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 1, 0, 1, 0 ], alignment: inside }
+        children:
+          - id: a4.filter.all
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 4, 10 ] }
+            fill: $brand.title
+            cornerRadius: 2
+            children:
+              - {
+                  id: a4.filter.all.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: "#E7EEF5",
+                  content: Все записи
+                }
+          - id: a4.filter.review
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 4, 10 ] }
+            fill: $surface.card
+            stroke: { color: $line.field, width: 1 }
+            cornerRadius: 2
+            children:
+              - {
+                  id: a4.filter.review.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: $text.ink,
+                  content: Требует сверки
+                }
+          - id: a4.filter.spacer
+            type: frame
+            size: [ fill, 1 ]
+          - {
+              id: a4.filter.hint,
+              type: text,
+              size: [ hug, hug ],
+              fontSize: 11,
+              color: $text.muted,
+              content: "Проверки скрыты до совпадения SHA-256"
+            }
+      - id: a4.workspace
+        type: frame
+        position: [ 0, 374 ]
+        size: [ 1280, 318 ]
+        layout: { type: flex, direction: row, alignItems: stretch }
+        children:
+          - id: a4.list
+            type: frame
+            size: [ 310, fill ]
+            layout: { type: flex, direction: column, gap: 6, padding: 8 }
+            fill: $surface.panel
+            stroke: { color: $line.default, width: [ 0, 1, 0, 0 ], alignment: inside }
+            children:
+              - id: a4.f1
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, alignItems: stretch }
+                fill: $surface.card
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 2
+                children:
+                  - { id: a4.f1.edge, type: rect, size: [ 4, fill ], fill: $line.default }
+                  - id: a4.f1.body
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: column, gap: 3, padding: [ 8, 10, 8, 8 ] }
+                    children:
+                      - {
+                          id: a4.f1.id,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: $text.ink,
+                          content: ОбновитьСуммуДокумента
+                        }
+                      - {
+                          id: a4.f1.path,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontSize: 10,
+                          color: $text.muted,
+                          maxLines: 1,
+                          content: "Documents/ПродажаТоваров/Ext/ObjectModule.bsl:84–112"
+                        }
+                      - id: a4.f1.c1
+                        type: frame
+                        size: [ hug, hug ]
+                        layout: { type: flex, padding: [ 1, 5 ] }
+                        fill: $draft.bg
+                        cornerRadius: 3
+                        children:
+                          - {
+                              id: a4.f1.c1.t,
+                              type: text,
+                              size: [ hug, hug ],
+                              fontSize: 10,
+                              color: $draft.ink,
+                              content: "Статусы скрыты"
+                            }
+              - id: a4.f2
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, alignItems: stretch }
+                fill: $surface.card
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 2
+                children:
+                  - { id: a4.f2.edge, type: rect, size: [ 4, fill ], fill: $line.default }
+                  - id: a4.f2.body
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: column, gap: 3, padding: [ 8, 10, 8, 8 ] }
+                    children:
+                      - {
+                          id: a4.f2.id,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: $text.ink,
+                          content: "Подписка: ОбновитьСумму…"
+                        }
+                      - {
+                          id: a4.f2.path,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontSize: 10,
+                          color: $text.muted,
+                          maxLines: 1,
+                          content: "— путь отсутствует"
+                        }
+                      - id: a4.f2.c1
+                        type: frame
+                        size: [ hug, hug ]
+                        layout: { type: flex, padding: [ 1, 5 ] }
+                        fill: $draft.bg
+                        cornerRadius: 3
+                        children:
+                          - {
+                              id: a4.f2.c1.t,
+                              type: text,
+                              size: [ hug, hug ],
+                              fontSize: 10,
+                              color: $draft.ink,
+                              content: "Статусы скрыты"
+                            }
+              - id: a4.f3
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, alignItems: stretch }
+                fill: $surface.card
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 2
+                children:
+                  - { id: a4.f3.edge, type: rect, size: [ 4, fill ], fill: $line.default }
+                  - id: a4.f3.body
+                    type: frame
+                    size: [ fill, hug ]
+                    layout: { type: flex, direction: column, gap: 3, padding: [ 8, 10, 8, 8 ] }
+                    children:
+                      - {
+                          id: a4.f3.id,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: $text.ink,
+                          content: РассчитатьСкидкуКлиента
+                        }
+                      - {
+                          id: a4.f3.path,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontSize: 10,
+                          color: $text.muted,
+                          maxLines: 1,
+                          content: "Extensions/СкидкиКлиентов/CommonModules/РасчетСкидок/Ext/Module.bsl:4\
+                            1–68"
+                        }
+                      - id: a4.f3.c1
+                        type: frame
+                        size: [ hug, hug ]
+                        layout: { type: flex, padding: [ 1, 5 ] }
+                        fill: $draft.bg
+                        cornerRadius: 3
+                        children:
+                          - {
+                              id: a4.f3.c1.t,
+                              type: text,
+                              size: [ hug, hug ],
+                              fontSize: 10,
+                              color: $draft.ink,
+                              content: "Статусы скрыты"
+                            }
+          - id: a4.detail
+            type: frame
+            size: [ fill, fill ]
+            layout: { type: flex, direction: column, gap: 8, padding: [ 12, 14 ] }
+            fill: $surface.card
+            children:
+              - {
+                  id: a4.d.h2,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 17,
+                  fontWeight: 700,
+                  color: $err.ink,
+                  content: "Статусы проверок скрыты"
+                }
+              - id: a4.d.p1
+                type: text
+                size: [ 940, hug ]
+                fontSize: 12.5
+                color: $text.second
+                content: "Совпадение файлов по точным байтам (SHA-256) — условие показа проверок
+                  «Текст цитаты», «Файл» и «Владелец». Положительные статусы от
+                  прежнего отчёта не показываются."
+              - id: a4.d.hashrow
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, gap: 8, alignItems: stretch }
+                children:
+                  - id: a4.d.hash1
+                    type: frame
+                    size: [ 465, hug ]
+                    layout: { type: flex, direction: column, gap: 3, padding: [ 7, 9 ] }
+                    fill: $surface.code
+                    stroke: { color: $line.default, width: 1 }
+                    cornerRadius: 3
+                    children:
+                      - {
+                          id: a4.d.hash1.l,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontSize: 10,
+                          fontWeight: 700,
+                          letterSpacing: 1,
+                          color: $text.muted,
+                          content: "ОЖИДАЛОСЬ — findings_sha256 В ОТЧЁТЕ"
+                        }
+                      - {
+                          id: a4.d.hash1.v,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 12,
+                          color: $text.ink,
+                          content: "9f2c4d…8e41a"
+                        }
+                  - id: a4.d.hash2
+                    type: frame
+                    size: [ 465, hug ]
+                    layout: { type: flex, direction: column, gap: 3, padding: [ 7, 9 ] }
+                    fill: $err.bg
+                    stroke: { color: $err.edge, width: 1 }
+                    cornerRadius: 3
+                    children:
+                      - {
+                          id: a4.d.hash2.l,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontSize: 10,
+                          fontWeight: 700,
+                          letterSpacing: 1,
+                          color: $err.ink,
+                          content: "ФАКТИЧЕСКИ — sha256(findings.json)"
+                        }
+                      - {
+                          id: a4.d.hash2.v,
+                          type: text,
+                          size: [ fill, hug ],
+                          fontFamily: JetBrains Mono,
+                          fontSize: 12,
+                          color: $err.ink,
+                          content: "71bd02…a09c3"
+                        }
+              - id: a4.d.p2
+                type: text
+                size: [ 940, hug ]
+                fontSize: 12.5
+                color: $text.second
+                content: "Загрузите link-check.json из того же запуска, что и findings.json, или
+                  откройте findings.json заново."
+              - id: a4.btn.retry
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 7, 14 ] }
+                fill: $brand.action
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a4.btn.retry.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: $brand.onaction,
+                      content: Выбрать файлы заново
+                    }
+      - id: a4.footer
+        type: frame
+        position: [ 0, 692 ]
+        size: [ 1280, 28 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 14,
+            padding: [ 0, 16 ],
+            alignItems: center,
+            justifyContent: spaceBetween
+          }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 1, 0, 0, 0 ], alignment: inside }
+        children:
+          - {
+              id: a4.ft.live,
+              type: text,
+              size: [ hug, hug ],
+              fontSize: 11,
+              color: $err.ink,
+              content: "Отчёт не применён: SHA-256 не совпадает."
+            }
+          - {
+              id: a4.ft.note,
+              type: text,
+              size: [ hug, hug ],
+              fontSize: 11,
+              color: $text.muted,
+              content: "Ничто не подтверждается автоматически"
+            }
+
+  # ---------------- A5: пустая выдача ----------------
+  - id: screen.a5
+    type: frame
+    position: [ 1400, 960 ]
+    size: [ 1280, 720 ]
+    fill: $surface.paper
+    layout: { type: free, overflow: hidden }
+    children:
+      - id: a5.titlebar
+        type: frame
+        position: [ 0, 0 ]
+        size: [ 1280, 36 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 10,
+            padding: [ 0, 10, 0, 12 ],
+            alignItems: center
+          }
+        fill: $brand.title
+        stroke: { color: $brand.action, width: [ 0, 0, 2, 0 ], alignment: inside }
+        children:
+          - id: a5.tb.icon
+            type: svg
+            size: [ 16, 16 ]
+            content: '<svg viewBox="0 0 16 16"><path d="M3 1.5h7l3 3V14.5H3z" fill="none"
+              stroke="#E7EEF5" stroke-width="1.2"/><path d="M10 1.5V4.5h3M5.2
+              8h5.2M5.2 10.4h5.2M5.2 12.6h3.2" fill="none" stroke="#E7EEF5"
+              stroke-width="1.2"/></svg>'
+          - id: a5.tb.title
+            type: text
+            size: [ hug, hug ]
+            fontSize: 15
+            fontWeight: 700
+            color: "#E7EEF5"
+            content: 1C AI Workbench
+          - id: a5.tb.spacer
+            type: frame
+            size: [ fill, 1 ]
+          - id: a5.tb.pill
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 1, 7 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: a5.tb.pill.t
+                type: text
+                size: [ hug, hug ]
+                fontFamily: JetBrains Mono
+                fontSize: 11
+                fontWeight: 700
+                letterSpacing: 1
+                color: "#E7EEF5"
+                content: ИМИТАЦИЯ
+          - id: a5.tb.theme
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 3, 8 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: a5.tb.theme.t
+                type: text
+                size: [ hug, hug ]
+                fontSize: 12
+                fontWeight: 600
+                color: "#E7EEF5"
+                content: Тёмная тема
+      - id: a5.simbar
+        type: frame
+        position: [ 0, 36 ]
+        size: [ 1280, 26 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 8,
+            padding: [ 0, 12 ],
+            alignItems: center
+          }
+        fill: $sim.bg
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - { id: a5.sim.mark, type: rect, size: [ 7, 7 ], fill: $brand.action }
+          - id: a5.sim.t
+            type: text
+            size: [ hug, hug ]
+            fontSize: 12.5
+            color: $sim.ink
+            content: "Это имитация на синтетических данных: окно не запускает 1С, не читает
+              диск, не ходит в сеть и не вызывает модели."
+      - id: a5.aside
+        type: frame
+        position: [ 0, 62 ]
+        size: [ 268, 630 ]
+        layout: { type: flex, direction: column, gap: 12, padding: 12 }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 0, 1, 0, 0 ], alignment: inside }
+        children:
+          - {
+              id: a5.aside.h,
+              type: text,
+              size: [ fill, hug ],
+              style: $t.label,
+              content: ИСТОЧНИК
+            }
+          - {
+              id: a5.aside.root,
+              type: text,
+              size: [ fill, hug ],
+              fontFamily: JetBrains Mono,
+              fontSize: 12,
+              color: $text.muted,
+              content: "▾ Выгрузка в файлы"
+            }
+          - id: a5.aside.name
+            type: text
+            size: [ fill, hug ]
+            fontSize: 16
+            fontWeight: 700
+            color: $text.ink
+            content: '<span style="color:$brand.action;">▸</span> ТорговляДемо'
+          - {
+              id: a5.aside.path,
+              type: text,
+              size: [ fill, hug ],
+              fontFamily: JetBrains Mono,
+              fontSize: 12,
+              color: $text.second,
+              content: "C:\\Выгрузки\\ТорговляДемо"
+            }
+          - id: a5.aside.index
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: column, gap: 4, padding: [ 8, 10 ] }
+            fill: $surface.card
+            stroke: { color: $line.default, width: 1 }
+            cornerRadius: 2
+            children:
+              - id: a5.aside.index.row
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, gap: 6, alignItems: center }
+                children:
+                  - { id: a5.aside.index.lamp, type: ellipse, size: [ 8, 8 ], fill: $ok.ink }
+                  - {
+                      id: a5.aside.index.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 15,
+                      fontWeight: 700,
+                      color: $ok.ink,
+                      content: Индекс свежий
+                    }
+              - {
+                  id: a5.aside.index.p1,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 12.5,
+                  color: $text.second,
+                  content: "Собран: 20 декабря 2026, 14:02"
+                }
+              - {
+                  id: a5.aside.index.p2,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 12.5,
+                  color: $text.second,
+                  content: "Файлы не изменялись"
+                }
+              - {
+                  id: a5.aside.index.p3,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 12.5,
+                  color: $text.second,
+                  content: "Модули: 48, процедуры: 126"
+                }
+          - id: a5.btn.pick
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, padding: [ 7, 12 ] }
+            fill: $surface.card
+            stroke: { color: $line.default, width: 1 }
+            cornerRadius: 2
+            children:
+              - {
+                  id: a5.btn.pick.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 13,
+                  color: $text.ink,
+                  content: Выбрать папку выгрузки
+                }
+      - id: a5.main
+        type: frame
+        position: [ 268, 62 ]
+        size: [ 1012, 630 ]
+        layout: { type: flex, direction: column, gap: 8, padding: [ 10, 12, 6, 12 ] }
+        children:
+          - id: a5.search
+            type: frame
+            size: [ fill, 34 ]
+            layout: { type: free }
+            fill: $surface.field
+            stroke: { color: $line.field, width: 1 }
+            cornerRadius: 2
+            children:
+              - id: a5.search.icon
+                type: svg
+                position: [ 10, 9 ]
+                size: [ 16, 16 ]
+                content: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none"
+                  stroke="#4E5C68" stroke-width="1.6"/><path d="M10.5 10.5 L14
+                  14" fill="none" stroke="#4E5C68" stroke-width="1.6"/></svg>'
+              - id: a5.search.t
+                type: text
+                position: [ 32, 7 ]
+                size: [ hug, hug ]
+                fontFamily: JetBrains Mono
+                fontSize: 13
+                color: $text.ink
+                content: подписка на проведение
+          - id: a5.chips
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 6 }
+            children:
+              - id: a5.chip1
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 3, 8 ] }
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a5.chip1.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontFamily: JetBrains Mono,
+                      fontSize: 12,
+                      color: $text.ink,
+                      content: Сумма документа
+                    }
+              - id: a5.chip2
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 3, 8 ] }
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a5.chip2.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontFamily: JetBrains Mono,
+                      fontSize: 12,
+                      color: $text.ink,
+                      content: Движения продажи
+                    }
+              - id: a5.chip3
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 3, 8 ] }
+                stroke: { color: $line.default, width: 1 }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a5.chip3.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontFamily: JetBrains Mono,
+                      fontSize: 12,
+                      color: $text.ink,
+                      content: Скидка клиента
+                    }
+          - {
+              id: a5.count,
+              type: text,
+              size: [ hug, hug ],
+              fontFamily: JetBrains Mono,
+              fontSize: 12,
+              color: $text.muted,
+              content: "Найдено 0 записей — индекс свежий"
+            }
+          - id: a5.empty
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: column, gap: 8, padding: [ 14, 16 ] }
+            fill: $surface.card
+            stroke: { color: $line.default, width: 1, style: dash }
+            cornerRadius: 2
+            children:
+              - {
+                  id: a5.empty.h2,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 22,
+                  fontWeight: 700,
+                  color: $text.ink,
+                  content: "Ничего не найдено"
+                }
+              - id: a5.empty.p
+                type: text
+                size: [ fill, hug ]
+                fontSize: 13
+                color: $text.second
+                content: "По запросу «подписка на проведение» индекс не вернул ни одной записи."
+              - id: a5.empty.warn
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, padding: [ 6, 8 ] }
+                fill: $warn.bg
+                stroke: { color: $warn.ink, width: [ 0, 0, 0, 3 ], alignment: inside }
+                children:
+                  - id: a5.empty.warn.t
+                    type: text
+                    size: [ 940, hug ]
+                    fontSize: 12.5
+                    color: $warn.ink
+                    content: "Пустой ответ индекса не доказывает отсутствие кода в конфигурации:
+                      индекс может быть неполным или устаревшим. Проверьте
+                      выгрузку вручную."
+              - id: a5.empty.actions
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, direction: row, gap: 8 }
+                children:
+                  - id: a5.btn.refresh
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 7, 12 ] }
+                    fill: $brand.action
+                    cornerRadius: 2
+                    children:
+                      - {
+                          id: a5.btn.refresh.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 13,
+                          fontWeight: 700,
+                          color: $brand.onaction,
+                          content: Обновить индекс
+                        }
+                  - id: a5.btn.back
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 7, 12 ] }
+                    fill: $surface.card
+                    stroke: { color: $line.default, width: 1 }
+                    cornerRadius: 2
+                    children:
+                      - {
+                          id: a5.btn.back.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 13,
+                          color: $text.ink,
+                          content: Изменить запрос
+                        }
+      - id: a5.footer
+        type: frame
+        position: [ 0, 692 ]
+        size: [ 1280, 28 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 14,
+            padding: [ 0, 12 ],
+            alignItems: center
+          }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 1, 0, 0, 0 ], alignment: inside }
+        children:
+          - id: a5.ft.i3
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 5, alignItems: center }
+            children:
+              - id: a5.ft.k3
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 0, 5 ] }
+                fill: $surface.card
+                stroke: { color: $line.default, width: [ 1, 1, 2, 1 ] }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a5.ft.k3.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      color: $text.ink,
+                      content: "/"
+                    }
+              - {
+                  id: a5.ft.i3.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: поиск
+                }
+          - id: a5.ft.i4
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 5, alignItems: center }
+            children:
+              - id: a5.ft.k4
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 0, 5 ] }
+                fill: $surface.card
+                stroke: { color: $line.default, width: [ 1, 1, 2, 1 ] }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a5.ft.k4.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      color: $text.ink,
+                      content: Esc
+                    }
+              - {
+                  id: a5.ft.i4.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: назад
+                }
+
+  # ---------------- A6: ошибка чтения папки ----------------
+  - id: screen.a6
+    type: frame
+    position: [ 2800, 960 ]
+    size: [ 1280, 720 ]
+    fill: $surface.paper
+    layout: { type: free, overflow: hidden }
+    children:
+      - id: a6.titlebar
+        type: frame
+        position: [ 0, 0 ]
+        size: [ 1280, 36 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 10,
+            padding: [ 0, 10, 0, 12 ],
+            alignItems: center
+          }
+        fill: $brand.title
+        stroke: { color: $brand.action, width: [ 0, 0, 2, 0 ], alignment: inside }
+        children:
+          - id: a6.tb.icon
+            type: svg
+            size: [ 16, 16 ]
+            content: '<svg viewBox="0 0 16 16"><path d="M3 1.5h7l3 3V14.5H3z" fill="none"
+              stroke="#E7EEF5" stroke-width="1.2"/><path d="M10 1.5V4.5h3M5.2
+              8h5.2M5.2 10.4h5.2M5.2 12.6h3.2" fill="none" stroke="#E7EEF5"
+              stroke-width="1.2"/></svg>'
+          - id: a6.tb.title
+            type: text
+            size: [ hug, hug ]
+            fontSize: 15
+            fontWeight: 700
+            color: "#E7EEF5"
+            content: 1C AI Workbench
+          - id: a6.tb.spacer
+            type: frame
+            size: [ fill, 1 ]
+          - id: a6.tb.pill
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 1, 7 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: a6.tb.pill.t
+                type: text
+                size: [ hug, hug ]
+                fontFamily: JetBrains Mono
+                fontSize: 11
+                fontWeight: 700
+                letterSpacing: 1
+                color: "#E7EEF5"
+                content: ИМИТАЦИЯ
+          - id: a6.tb.theme
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, padding: [ 3, 8 ] }
+            cornerRadius: 2
+            stroke: { color: "#8AA0B4", width: 1 }
+            children:
+              - id: a6.tb.theme.t
+                type: text
+                size: [ hug, hug ]
+                fontSize: 12
+                fontWeight: 600
+                color: "#E7EEF5"
+                content: Тёмная тема
+      - id: a6.simbar
+        type: frame
+        position: [ 0, 36 ]
+        size: [ 1280, 26 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 8,
+            padding: [ 0, 12 ],
+            alignItems: center
+          }
+        fill: $sim.bg
+        stroke: { color: $line.default, width: [ 0, 0, 1, 0 ], alignment: inside }
+        children:
+          - { id: a6.sim.mark, type: rect, size: [ 7, 7 ], fill: $brand.action }
+          - id: a6.sim.t
+            type: text
+            size: [ hug, hug ]
+            fontSize: 12.5
+            color: $sim.ink
+            content: "Это имитация на синтетических данных: окно не запускает 1С, не читает
+              диск, не ходит в сеть и не вызывает модели."
+      - id: a6.aside
+        type: frame
+        position: [ 0, 62 ]
+        size: [ 268, 630 ]
+        layout: { type: flex, direction: column, gap: 12, padding: 12 }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 0, 1, 0, 0 ], alignment: inside }
+        children:
+          - {
+              id: a6.aside.h,
+              type: text,
+              size: [ fill, hug ],
+              style: $t.label,
+              content: ИСТОЧНИК
+            }
+          - id: a6.aside.name
+            type: text
+            size: [ fill, hug ]
+            fontSize: 16
+            fontWeight: 700
+            color: $text.ink
+            content: '<span style="color:$err.ink;">▸</span> Письмо от заказчика'
+          - {
+              id: a6.aside.path,
+              type: text,
+              size: [ fill, hug ],
+              fontFamily: JetBrains Mono,
+              fontSize: 12,
+              color: $text.second,
+              content: "F:\\Обмен\\письмо_от_заказчика"
+            }
+          - id: a6.aside.index
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, direction: column, gap: 4, padding: [ 8, 10 ] }
+            fill: $surface.card
+            stroke: { color: $line.default, width: 1 }
+            cornerRadius: 2
+            children:
+              - id: a6.aside.index.row
+                type: frame
+                size: [ fill, hug ]
+                layout: { type: flex, direction: row, gap: 6, alignItems: center }
+                children:
+                  - { id: a6.aside.index.lamp, type: ellipse, size: [ 8, 8 ], fill: $err.ink }
+                  - {
+                      id: a6.aside.index.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 15,
+                      fontWeight: 700,
+                      color: $err.ink,
+                      content: Ошибка чтения
+                    }
+              - {
+                  id: a6.aside.index.p1,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 12.5,
+                  color: $text.second,
+                  content: "В папке нет Configuration.xml"
+                }
+              - {
+                  id: a6.aside.index.p2,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 12.5,
+                  color: $text.second,
+                  content: "Индекс не строился"
+                }
+          - id: a6.btn.pick
+            type: frame
+            size: [ fill, hug ]
+            layout: { type: flex, padding: [ 7, 12 ] }
+            fill: $surface.card
+            stroke: { color: $line.default, width: 1 }
+            cornerRadius: 2
+            children:
+              - {
+                  id: a6.btn.pick.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 13,
+                  color: $text.ink,
+                  content: Выбрать другую папку
+                }
+      - id: a6.main
+        type: frame
+        position: [ 268, 62 ]
+        size: [ 1012, 630 ]
+        layout: { type: flex, direction: column, gap: 10, padding: [ 22, 28 ] }
+        children:
+          - id: a6.panel
+            type: frame
+            size: [ 640, hug ]
+            layout: { type: flex, direction: column, gap: 8, padding: [ 14, 16 ] }
+            fill: $err.bg
+            stroke: { color: $err.ink, width: [ 0, 0, 0, 3 ], alignment: inside }
+            cornerRadius: 2
+            children:
+              - {
+                  id: a6.panel.h2,
+                  type: text,
+                  size: [ fill, hug ],
+                  fontSize: 24,
+                  fontWeight: 700,
+                  color: $err.ink,
+                  content: "Папку прочитать не удалось"
+                }
+              - id: a6.panel.p1
+                type: text
+                size: [ fill, hug ]
+                fontSize: 13.5
+                color: $err.ink
+                content: "В папке F:\\Обмен\\письмо_от_заказчика нет Configuration.xml — это не
+                  файловая выгрузка конфигурации."
+              - id: a6.panel.p2
+                type: text
+                size: [ fill, hug ]
+                fontSize: 13.5
+                color: $err.ink
+                content: "База 1С при этом не открывалась. Нужна выгрузка в файлы: не рабочая
+                  база и не архив .dt."
+              - id: a6.panel.actions
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, direction: row, gap: 8 }
+                margin: [ 2, 0, 0, 0 ]
+                children:
+                  - id: a6.btn.back
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 8, 14 ] }
+                    fill: $brand.action
+                    cornerRadius: 2
+                    children:
+                      - {
+                          id: a6.btn.back.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 14,
+                          fontWeight: 700,
+                          color: $brand.onaction,
+                          content: Выбрать другую папку
+                        }
+                  - id: a6.btn.example
+                    type: frame
+                    size: [ hug, hug ]
+                    layout: { type: flex, padding: [ 8, 14 ] }
+                    fill: $surface.card
+                    stroke: { color: $line.default, width: 1 }
+                    cornerRadius: 2
+                    children:
+                      - {
+                          id: a6.btn.example.t,
+                          type: text,
+                          size: [ hug, hug ],
+                          fontSize: 14,
+                          color: $text.ink,
+                          content: Попробовать на примере
+                        }
+      - id: a6.footer
+        type: frame
+        position: [ 0, 692 ]
+        size: [ 1280, 28 ]
+        layout:
+          {
+            type: flex,
+            direction: row,
+            gap: 14,
+            padding: [ 0, 12 ],
+            alignItems: center
+          }
+        fill: $surface.panel
+        stroke: { color: $line.default, width: [ 1, 0, 0, 0 ], alignment: inside }
+        children:
+          - id: a6.ft.i4
+            type: frame
+            size: [ hug, hug ]
+            layout: { type: flex, direction: row, gap: 5, alignItems: center }
+            children:
+              - id: a6.ft.k4
+                type: frame
+                size: [ hug, hug ]
+                layout: { type: flex, padding: [ 0, 5 ] }
+                fill: $surface.card
+                stroke: { color: $line.default, width: [ 1, 1, 2, 1 ] }
+                cornerRadius: 2
+                children:
+                  - {
+                      id: a6.ft.k4.t,
+                      type: text,
+                      size: [ hug, hug ],
+                      fontSize: 11,
+                      color: $text.ink,
+                      content: Esc
+                    }
+              - {
+                  id: a6.ft.i4.t,
+                  type: text,
+                  size: [ hug, hug ],
+                  fontSize: 12,
+                  color: $text.muted,
+                  content: назад
+                }
+
+prototype: |
+  flow standA = "screen.a1" {
+    viewport: [1280, 720]
+  }
+  on click("a1.btn.example") {
+    navigate("screen.a2", transition: none())
+  }
+  on click("a1.dlg.ok") {
+    navigate("screen.a2", transition: none())
+  }
+  on click("a1.folder.bad") {
+    navigate("screen.a6", transition: none())
+  }
+  on click("a2.tb.review") {
+    navigate("screen.a3", transition: none())
+  }
+  on click("a2.chip3") {
+    navigate("screen.a5", transition: none())
+  }
+  on click("a5.btn.back") {
+    back(transition: none())
+  }
+  on click("a6.btn.back") {
+    back(transition: none())
+  }
+  on click("a6.btn.example") {
+    navigate("screen.a2", transition: none())
+  }
+  on click("a3.tb.search") {
+    back(transition: none())
+  }
