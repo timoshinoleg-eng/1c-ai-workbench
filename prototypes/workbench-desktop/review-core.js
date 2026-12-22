@@ -153,12 +153,14 @@
     return findings.findings.map((finding) => {
       const report = joined ? joined.get(finding.id) : null;
       const quoteMatched = Boolean(report && report.text.status === 'match');
+      const contentBindingVerified = false;
       const operatorReviewed = finding.status === 'confirmed' && findings.provenance === 'operator-reviewed-findings';
       const ownerAmbiguous = Boolean(report && report.owner.status === 'ambiguous');
       const allLinksMatch = Boolean(report && ['text', 'files', 'owner'].every((area) => report[area].status === 'match'));
-      const needsReview = !operatorReviewed || !allLinksMatch;
+      const needsReview = !contentBindingVerified || !operatorReviewed || !allLinksMatch;
       const attention = [];
       if (!report) attention.push('Отчёт проверки ссылок не импортирован: цитата, файл и владелец не проверены.');
+      if (report) attention.push('Формат отчёта версии 1 не содержит SHA-256 исходных байтов findings.json: совпадение id/path не подтверждает текущее содержимое находок.');
       if (!operatorReviewed) attention.push('Оператор вывод не подтвердил; статус исходной находки: ' + String(finding.status || 'не указан') + '.');
       if (report) {
         for (const area of ['text', 'owner', 'files']) {
@@ -173,6 +175,7 @@
         report,
         path: normalizedPath(finding.path) || (typeof finding.path === 'string' ? finding.path : 'Путь не указан'),
         quoteMatched,
+        quoteVerified: contentBindingVerified,
         operatorReviewed,
         ownerAmbiguous,
         needsReview,

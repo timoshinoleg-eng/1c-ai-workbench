@@ -36,7 +36,7 @@ async function importNormal(page, report = 'link-check.json') {
   await page.locator('#findings-file').setInputFiles(fixture('findings.json'));
   await page.locator('#document-title').waitFor();
   await page.locator('#report-file').setInputFiles(fixture(report));
-  await page.locator('#report-state').filter({ hasText: 'сопоставлен' }).waitFor();
+  await page.locator('#report-state').filter({ hasText: 'id/path' }).waitFor();
 }
 
 async function assertInViewport(page, selector) {
@@ -58,13 +58,13 @@ async function assertInViewport(page, selector) {
     await importNormal(page);
     assert.equal(await page.locator('#findings-list .finding').count(), 6);
     assert.match(await page.locator('#document-title').textContent(), /ПриходТовара/);
-    assert.equal(await page.locator('#quote-status').textContent(), 'Совпала цитата');
-    assert.equal(await page.locator('#operator-status').textContent(), 'Вывод проверил оператор');
-    assert.equal(await page.locator('#review-status').textContent(), 'Сверка завершена');
+    assert.equal(await page.locator('#quote-status').textContent(), 'В импортированном отчёте указано совпадение');
+    assert.equal(await page.locator('#operator-status').textContent(), 'Исходный файл: оператор подтвердил вывод');
+    assert.equal(await page.locator('#review-status').textContent(), 'Требует сверки');
     assert.equal(await page.locator('#source-link').inputValue(), 'source://synthetic-prihod-2026-12-20/Documents/ПриходТовара/Ext/ObjectModule.bsl#L14-L17');
     assert.match(await page.locator('#summary').textContent(), /4/);
     assert.match(await page.locator('#summary').textContent(), /5/);
-    assert.match(await page.locator('#summary').textContent(), /3/);
+    assert.match(await page.locator('#summary').textContent(), /6/);
     await assertInViewport(page, '#copy-link');
     await assertInViewport(page, '#source-link');
     assert.equal(await page.locator('a[href^="source:"]').count(), 0);
@@ -84,7 +84,7 @@ async function assertInViewport(page, selector) {
     await page.screenshot({ path: path.join(root, 'review-normal.png') });
 
     await page.locator('#filter-review').click();
-    assert.equal(await page.locator('#findings-list .finding').count(), 3);
+    assert.equal(await page.locator('#findings-list .finding').count(), 6);
     await page.locator('#filter-all').click();
     assert.equal(await page.locator('#findings-list .finding').count(), 6);
     assert.deepEqual(externalRequests, []);
@@ -102,12 +102,32 @@ async function assertInViewport(page, selector) {
     await ambiguousSession.page.locator('#document-title').waitFor();
     await ambiguousSession.page.locator('#report-file').setInputFiles(ambiguousPath);
     await ambiguousSession.page.locator('#owner-warning').waitFor();
-    assert.equal(await ambiguousSession.page.locator('#quote-status').textContent(), 'Совпала цитата');
+    assert.equal(await ambiguousSession.page.locator('#quote-status').textContent(), 'В импортированном отчёте указано совпадение');
     assert.equal(await ambiguousSession.page.locator('#review-status').textContent(), 'Требует сверки');
     assert.match(await ambiguousSession.page.locator('#owner-warning').textContent(), /несколько владельцев/);
     await assertInViewport(ambiguousSession.page, '#copy-link');
     await ambiguousSession.page.screenshot({ path: path.join(root, 'review-ambiguous.png') });
     await ambiguousSession.page.close();
+
+    const tamperedPath = path.join(temp, 'tampered-findings.json');
+    const tampered = JSON.parse(fs.readFileSync(fixture('findings.json'), 'utf8'));
+    Object.assign(tampered.findings[0], {
+      quote: 'ПОДМЕНЁННАЯ ЦИТАТА',
+      owner: 'подменённый владелец',
+      extension_name: 'подменённое расширение',
+      line_start: 9999,
+      line_end: 9999
+    });
+    fs.writeFileSync(tamperedPath, JSON.stringify(tampered, null, 2));
+    const tamperedSession = await openPage(browser);
+    await tamperedSession.page.locator('#findings-file').setInputFiles(tamperedPath);
+    await tamperedSession.page.locator('#document-title').waitFor();
+    await tamperedSession.page.locator('#report-file').setInputFiles(fixture('link-check.json'));
+    await tamperedSession.page.locator('#report-state').filter({ hasText: 'id/path' }).waitFor();
+    assert.equal(await tamperedSession.page.locator('#quote-status').textContent(), 'В импортированном отчёте указано совпадение');
+    assert.equal(await tamperedSession.page.locator('#review-status').textContent(), 'Требует сверки');
+    assert.match(await tamperedSession.page.locator('#attention').textContent(), /SHA-256/);
+    await tamperedSession.page.close();
 
     const fallbackSession = await openPage(browser, 'reject');
     await importNormal(fallbackSession.page);
@@ -142,7 +162,7 @@ async function assertInViewport(page, selector) {
     assert.equal(await demo.getByText('Имитация', { exact: true }).first().isVisible(), true);
     await demo.close();
 
-    console.log('PASS browser: normal, ambiguous owner, empty/invalid/version, keyboard, clipboard fallback, offline, 900×640');
+    console.log('PASS browser: normal, ambiguous owner, altered findings, empty/invalid/version, keyboard, clipboard fallback, offline, 900×640');
   } finally {
     await browser.close();
     fs.rmSync(temp, { recursive: true, force: true });

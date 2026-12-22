@@ -106,8 +106,8 @@
       const flags = document.createElement('span');
       flags.className = 'row-flags';
       flags.append(
-        flag(row.quoteMatched ? 'Цитата совпала' : 'Цитата не проверена', row.quoteMatched ? 'matched' : 'needs'),
-        flag(row.operatorReviewed ? 'Оператор проверил' : 'Вывод не подтверждён', row.operatorReviewed ? 'matched' : 'needs')
+        flag(row.quoteMatched ? 'Отчёт: совпадение' : (row.report ? 'Отчёт: совпадение не указано' : 'Цитата не проверена'), 'needs'),
+        flag(row.operatorReviewed ? 'Исходник: оператор подтвердил' : 'Исходник: не подтверждено', 'needs')
       );
       if (row.needsReview) flags.append(flag('Требует сверки', 'needs'));
       button.append(id, path, flags);
@@ -137,7 +137,7 @@
     const counts = Review.summary(state.rows);
     const summary = $('summary');
     summary.replaceChildren();
-    for (const [key, label] of [['quoteMatched', 'Совпала цитата'], ['operatorReviewed', 'Проверил оператор'], ['needsReview', 'Требует сверки']]) {
+    for (const [key, label] of [['quoteMatched', 'В отчёте указано совпадение'], ['operatorReviewed', 'Исходник: оператор подтвердил'], ['needsReview', 'Требует сверки']]) {
       const item = document.createElement('div');
       item.className = 'summary-item';
       const number = document.createElement('strong');
@@ -162,9 +162,9 @@
     text('finding-path', row.path + range);
     text('quote', typeof finding.quote === 'string' && finding.quote ? finding.quote : 'Цитата отсутствует; требуется ручная сверка.');
 
-    setStatus('quote-status', row.quoteMatched ? 'Совпала цитата' : (row.report ? 'Цитата требует сверки' : 'Цитата не проверена'), row.quoteMatched ? 'ok' : 'warn');
-    setStatus('operator-status', row.operatorReviewed ? 'Вывод проверил оператор' : 'Вывод не подтверждён оператором', row.operatorReviewed ? 'ok' : 'warn');
-    setStatus('review-status', row.needsReview ? 'Требует сверки' : 'Сверка завершена', row.needsReview ? 'warn' : 'ok');
+    setStatus('quote-status', row.quoteMatched ? 'В импортированном отчёте указано совпадение' : (row.report ? 'В отчёте не указано совпадение' : 'Цитата не проверена'), 'warn');
+    setStatus('operator-status', row.operatorReviewed ? 'Исходный файл: оператор подтвердил вывод' : 'Исходный файл: оператор не подтвердил вывод', 'warn');
+    setStatus('review-status', 'Требует сверки', 'warn');
 
     $('owner-warning').hidden = !row.ownerAmbiguous;
     if (row.ownerAmbiguous) text('owner-warning', 'Неоднозначный владелец. ' + row.report.owner.message);
@@ -189,7 +189,7 @@
     $('empty-state').hidden = true;
     $('review-screen').hidden = false;
     text('document-title', state.findings.object.synonym ? state.findings.object.full_name + ' · ' + state.findings.object.synonym : state.findings.object.full_name);
-    text('snapshot-title', 'Снимок: ' + state.findings.snapshot.id + ' · записей: ' + state.rows.length + (state.report ? ' · отчёт сопоставлен' : ' · без отчёта ссылок'));
+    text('snapshot-title', 'Снимок: ' + state.findings.snapshot.id + ' · записей: ' + state.rows.length + (state.report ? ' · отчёт: только id/path' : ' · без отчёта ссылок'));
     renderSummary();
     renderList();
     renderDetail();
@@ -222,10 +222,10 @@
       const joined = Review.joinReport(state.findings, report);
       state.report = report;
       state.joined = joined;
-      text('report-state', fileName(file) + ' · сопоставлен полностью');
-      $('report-state').className = 'file-state ok';
+      text('report-state', fileName(file) + ' · id/path совпали; содержимое не проверено');
+      $('report-state').className = 'file-state';
       renderAll();
-      text('live-status', 'Отчёт сопоставлен. Совпадение цитаты не меняет статус оператора.');
+      text('live-status', 'Отчёт импортирован по id/path. Содержимое findings.json не проверено.');
     } catch (error) {
       state.report = null;
       state.joined = null;

@@ -21,9 +21,31 @@ test('imports the published normal findings and link-check artifacts', () => {
   assert.equal(rows.length, 6);
   assert.equal(rows[0].quoteMatched, true);
   assert.equal(rows[0].operatorReviewed, true);
-  assert.equal(rows[0].needsReview, false);
+  assert.equal(rows[0].needsReview, true);
   assert.equal(rows[0].link, 'source://synthetic-prihod-2026-12-20/Documents/ПриходТовара/Ext/ObjectModule.bsl#L14-L17');
-  assert.deepEqual(Review.summary(rows), { quoteMatched: 4, operatorReviewed: 5, needsReview: 3 });
+  assert.deepEqual(Review.summary(rows), { quoteMatched: 4, operatorReviewed: 5, needsReview: 6 });
+});
+
+test('a legacy report cannot verify altered finding content', () => {
+  const findings = Review.parseFindings(findingsText);
+  const original = findings.findings[0];
+  const identity = { id: original.id, path: original.path, snapshot: findings.snapshot, provenance: findings.provenance };
+  Object.assign(original, {
+    quote: 'ПОДМЕНЁННАЯ ЦИТАТА',
+    owner: 'подменённый владелец',
+    extension_name: 'подменённое расширение',
+    line_start: 9999,
+    line_end: 9999
+  });
+  const report = Review.parseLinkCheck(reportText);
+  const joined = Review.joinReport(findings, report);
+  const row = Review.viewModel(findings, joined)[0];
+
+  assert.deepEqual({ id: original.id, path: original.path, snapshot: findings.snapshot, provenance: findings.provenance }, identity);
+  assert.equal(row.quoteMatched, true, 'the imported report still claims a match');
+  assert.equal(row.needsReview, true);
+  assert.equal(row.quoteVerified, false);
+  assert.match(row.attention.join(' '), /SHA-256|содержим/i);
 });
 
 test('keeps quote match separate from operator review', () => {
