@@ -11,6 +11,9 @@ const fixture = (name) => path.join(root, 'fixtures', name);
 const url = pathToFileURL(path.join(root, 'review.html')).href;
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-review-'));
 const artifacts = path.resolve(root, '..', '..', 'demo-showcase', 'passport-review', 'evidence-binding-2026-12-22');
+const replay = path.join(artifacts, 'replay');
+const replayOther = path.join(artifacts, 'replay-other');
+const replayFindingsSha256 = 'bc7fa6a37993337fe4e86ac977a48c65c1aef9218ea2c45aee98a3b3671c67e9';
 fs.mkdirSync(artifacts, { recursive: true });
 
 const sha256 = (text) => createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
@@ -117,6 +120,38 @@ async function expectMismatch(page, findingsPath, reportPath, screenshotPath) {
     assert.deepEqual(externalRequests, []);
     await page.close();
 
+    const replayFindingsBytes = fs.readFileSync(path.join(replay, 'findings.json'));
+    const replayFindings = JSON.parse(replayFindingsBytes.toString('utf8'));
+    const replayReport = JSON.parse(fs.readFileSync(path.join(replay, 'link-check.json'), 'utf8'));
+    assert.equal(createHash('sha256').update(replayFindingsBytes).digest('hex'), replayFindingsSha256);
+    assert.equal(replayReport.findings_sha256, replayFindingsSha256);
+    assert.equal(replayFindings.findings.length, 14);
+    assert.ok(replayFindings.findings.every((finding) => finding.status === 'draft'));
+    const replaySession = await openPage(browser);
+    await replaySession.page.locator('#findings-file').setInputFiles(path.join(replay, 'findings.json'));
+    await replaySession.page.locator('#document-title').waitFor();
+    await replaySession.page.locator('#report-file').setInputFiles(path.join(replay, 'link-check.json'));
+    await replaySession.page.locator('#binding-status').filter({ hasText: 'SHA-256 совпал' }).waitFor();
+    assert.match(await replaySession.page.locator('#binding-detail').textContent(), new RegExp(replayFindingsSha256));
+    assert.equal(await replaySession.page.locator('#findings-list .finding').count(), 14);
+    assert.equal(await replaySession.page.locator('#findings-list .finding.needs').count(), 14);
+    assert.equal(await replaySession.page.getByText('Сверка завершена', { exact: true }).count(), 0);
+    await replaySession.page.locator('[data-id="subscription-001"]').click();
+    assert.equal(await replaySession.page.locator('#finding-path').textContent(), 'Путь не указан');
+    assert.equal(await replaySession.page.locator('#source-link').inputValue(), '');
+    assert.equal(await replaySession.page.locator('#copy-link').isDisabled(), true);
+    assert.match(await replaySession.page.locator('#quote').textContent(), /Цитата отсутствует/);
+    assert.equal(await replaySession.page.locator('#subscription-name').textContent(), 'ПроведениеПоПодписке');
+    assert.equal(await replaySession.page.locator('#subscription-event').textContent(), 'ОбработкаПроведения');
+    assert.equal(await replaySession.page.locator('#subscription-source').textContent(), 'Document.ПеремещениеПроб');
+    assert.equal(await replaySession.page.locator('#subscription-matched-source').textContent(), 'cfg:DocumentObject.ПеремещениеПроб');
+    assert.equal(await replaySession.page.locator('#subscription-handler-module').textContent(), 'ПроведениеПоПодписке');
+    assert.equal(await replaySession.page.locator('#subscription-handler-proc').textContent(), 'ПроведениеПоПодпискеОбработкаПроведения');
+    assert.match(await replaySession.page.locator('#subscription-review-note').textContent(), /требуют ручной проверки/);
+    assert.equal(await replaySession.page.locator('#review-status').textContent(), 'Требует сверки');
+    assert.deepEqual(replaySession.externalRequests, []);
+    await replaySession.page.close();
+
     const ambiguous = JSON.parse(fs.readFileSync(fixture('link-check.json'), 'utf8'));
     ambiguous.results[0].owner = {
       status: 'ambiguous',
@@ -170,6 +205,15 @@ async function expectMismatch(page, findingsPath, reportPath, screenshotPath) {
     const mixedSession = await openPage(browser);
     await expectMismatch(mixedSession.page, otherRunPath, fixture('link-check.json'));
     await mixedSession.page.close();
+
+    const realMixedSession = await openPage(browser);
+    await expectMismatch(
+      realMixedSession.page,
+      path.join(replay, 'findings.json'),
+      path.join(replayOther, 'link-check.json')
+    );
+    assert.deepEqual(realMixedSession.externalRequests, []);
+    await realMixedSession.page.close();
 
     const crlfPath = path.join(temp, 'crlf-findings.json');
     fs.writeFileSync(crlfPath, fs.readFileSync(fixture('findings.json'), 'utf8').replaceAll('\n', '\r\n'), 'utf8');
@@ -299,7 +343,7 @@ async function expectMismatch(page, findingsPath, reportPath, screenshotPath) {
     assert.equal(await demo.getByText('Имитация', { exact: true }).first().isVisible(), true);
     await demo.close();
 
-    console.log('PASS browser: bound pair, legacy, altered/reordered/mixed runs, invalid/unavailable SHA-256, ambiguous owner, draft subscription, UTF-8, LF/CRLF, keyboard, clipboard fallback, offline, 900×640');
+    console.log('PASS browser: bound pair, fresh public replay, real mixed replays, legacy, altered/reordered/mixed runs, invalid/unavailable SHA-256, ambiguous owner, draft subscription, UTF-8, LF/CRLF, keyboard, clipboard fallback, offline, 900×640');
   } finally {
     await browser.close();
     fs.rmSync(temp, { recursive: true, force: true });
