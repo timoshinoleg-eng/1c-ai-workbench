@@ -64,8 +64,8 @@ def test_saved_responses_one_command_builds_unconfirmed_review_materials(tmp_pat
     assert transition["event"] == "ОбработкаПроведения"
     assert transition["handler_module"] == "ПроведениеПоПодписке"
     assert transition["handler_proc"] == "ПроведениеПоПодпискеОбработкаПроведения"
-    assert transition["path"] == common["path"]
-    assert transition["quote"] == common["quote"]
+    assert "path" not in transition and "quote" not in transition
+    assert "ручн" in transition["review_note"]
     assert len(findings["limits"]["dynamic_calls"]) == 2
     notes = " ".join(item["note"] for item in findings["limits"]["source_gaps"])
     assert "не полный граф" in notes and "без однозначного владельца" in notes
@@ -168,7 +168,7 @@ def test_grep_plan_prioritizes_document_and_subscription_modules() -> None:
     subscriptions = {
         "result": {
             "subscriptions": [
-                {"name": "ПроведениеПоПодписке", "handler_module": "ПроведениеПоПодписке"}
+                {"name": "ПроведениеПоПодписке", "handler_module": "ПроведениеПоПодписке", "matched_source": "cfg:DocumentObject.ПеремещениеПроб", "matches_source": True}
             ]
         }
     }
@@ -197,7 +197,7 @@ def test_grep_plan_reads_live_json_rpc_envelopes() -> None:
         "modules": [{"code_path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"}],
     })
     subscriptions = envelope({
-        "subscriptions": [{"name": "ПроведениеПоПодписке", "handler_module": "ПроведениеПоПодписке"}]
+        "subscriptions": [{"name": "ПроведениеПоПодписке", "handler_module": "ПроведениеПоПодписке", "matched_source": "cfg:DocumentObject.ПеремещениеПроб", "matches_source": True}]
     })
     requests = collector.plan_grep_requests(profile, subscriptions, OBJECT, "ОстаткиПроб")
     assert [item["arguments"]["path_glob"] for item in requests] == [
@@ -225,6 +225,114 @@ def test_more_than_100_other_document_matches_are_incomplete_not_no_write_code()
     review = collector.render_review(draft, {"results": []})
     assert "выдача неполна" in review
     assert "код записи в полученной выдаче не найден" not in review
+
+
+SUBSCRIPTION_SOURCE = ROOT / "tests" / "fixtures" / "passport-review-subscription-source" / "get_event_subscriptions.stdio.json"
+
+
+def subscription_row(
+    name: str,
+    handler_module: str,
+    handler_proc: str,
+    *,
+    owner: str = "",
+    source: str = OBJECT,
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "event": "ОбработкаПроведения",
+        "handler_module": handler_module,
+        "handler_proc": handler_proc,
+        "matched_source": f"cfg:DocumentObject.{source.split('.', 1)[1]}",
+        "matched_via": "exact",
+        "matches_source": source == OBJECT,
+        "owner": owner,
+        "sources_count": 1,
+    }
+
+
+def subscription_draft(
+    rows: list[dict[str, Any]],
+    *,
+    files: dict[str, list[str]] | None = None,
+    **response_flags: Any,
+) -> dict[str, Any]:
+    profile = {"result": {"full_name": OBJECT, "modules": [], "data_links": {"writes_to_registers": []}}}
+    grep = {"result": {"files": files if files is not None else {
+        "CommonModules/Общий/Ext/Module.bsl": ["2: Д = Движения.ОстаткиПроб.Добавить();"]
+    }}}
+    subscriptions = {"result": {"subscriptions": rows, **response_flags}}
+    return collector.build_review_draft(profile, grep, subscriptions, OBJECT, "subscriptions", "2026-12-22")
+
+
+def subscription_transitions(draft: dict[str, Any]) -> list[dict[str, Any]]:
+    return [item for item in draft["findings"] if item["kind"] == "subscription_handler_candidate"]
+
+
+def test_subscription_selects_exact_target_row_not_first() -> None:
+    profile = collector.importer.read_saved_tool_json(RESPONSES / "get_object_profile.stdio.json")
+    grep = collector.importer.read_saved_tool_json(RESPONSES / "grep_code.stdio.json")
+    subscriptions = collector.importer.read_saved_tool_json(SUBSCRIPTION_SOURCE)
+    draft = collector.build_review_draft(profile, grep, subscriptions, OBJECT, "source-filter", "2026-12-22")
+    transitions = subscription_transitions(draft)
+    assert [item["subscription"] for item in transitions] == ["ПроведениеПоПодписке"]
+    assert transitions[0]["matched_source"] == "cfg:DocumentObject.ПеремещениеПроб"
+    assert "path" not in transitions[0] and "quote" not in transitions[0]
+    requests = collector.plan_grep_requests(profile, subscriptions, OBJECT, "ОстаткиПроб")
+    paths = [item["arguments"].get("path_glob") for item in requests]
+    assert "CommonModules/ПроведениеПоПодписке/Ext/Module.bsl" in paths
+    assert "CommonModules/ЧужойОбработчик/Ext/Module.bsl" not in paths
+
+
+def test_two_handlers_in_one_module_stay_distinct_without_quotes() -> None:
+    rows = [
+        subscription_row("Первая", "Общий", "ПервыйОбработчик"),
+        subscription_row("Вторая", "Общий", "ВторойОбработчик"),
+    ]
+    transitions = subscription_transitions(subscription_draft(rows))
+    assert [item["handler_proc"] for item in transitions] == ["ПервыйОбработчик", "ВторойОбработчик"]
+    assert all("path" not in item and "quote" not in item for item in transitions)
+    assert all(item["status"] == "draft" for item in transitions)
+
+
+def test_same_procedure_in_base_and_extension_keeps_owner_without_quote() -> None:
+    rows = [
+        subscription_row("Базовая", "Общий", "ОдинаковыйОбработчик"),
+        subscription_row("Расширяющая", "Общий", "ОдинаковыйОбработчик", owner="extensions/Расш_Пробы"),
+    ]
+    files = {
+        "CommonModules/Общий/Ext/Module.bsl": ["2: Д = Движения.ОстаткиПроб.Добавить();"],
+        "extensions/Расш_Пробы/CommonModules/Общий/Ext/Module.bsl": ["2: Д = Движения.ОстаткиПроб.Добавить();"],
+    }
+    transitions = subscription_transitions(subscription_draft(rows, files=files))
+    assert [(item.get("owner"), item.get("extension_name")) for item in transitions] == [
+        ("base", ""), ("extension", "extensions/Расш_Пробы")
+    ]
+    assert all("path" not in item and "quote" not in item for item in transitions)
+
+
+def test_incomplete_subscription_response_is_visible_without_quote() -> None:
+    draft = subscription_draft(
+        [subscription_row("Неполная", "Общий", "Обработчик")],
+        truncated=True,
+        complete=False,
+        subscriptions_has_more=True,
+    )
+    transitions = subscription_transitions(draft)
+    assert len(transitions) == 1
+    assert "path" not in transitions[0] and "quote" not in transitions[0]
+    notes = " ".join(item["note"] for item in draft["limits"]["source_gaps"])
+    assert "truncated: true" in notes and "complete: false" in notes
+
+
+def test_missing_subscription_source_creates_no_transition() -> None:
+    row = subscription_row("БезИсточника", "Общий", "Обработчик")
+    for key in ("matched_source", "matched_via", "matches_source"):
+        del row[key]
+    draft = subscription_draft([row])
+    assert subscription_transitions(draft) == []
+    notes = " ".join(item["note"] for item in draft["limits"]["source_gaps"])
+    assert "источник" in notes and "не создана" in notes
 
 
 def test_output_cannot_be_created_inside_export(tmp_path: Path, capsys: Any) -> None:

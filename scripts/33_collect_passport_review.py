@@ -81,6 +81,29 @@ def _subscription_result(subscriptions: dict[str, Any] | None) -> dict[str, Any]
     return result
 
 
+def _canonical_document_source(value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    source = value.strip()
+    if source.lower().startswith("cfg:"):
+        source = source[4:]
+    source = source.casefold()
+    if source.startswith("documentobject."):
+        source = "document." + source[len("documentobject."):]
+    return source if source.startswith("document.") else None
+
+
+def _subscription_matches_document(row: dict[str, Any], document: str) -> bool:
+    if row.get("matches_source") is not True:
+        return False
+    matched_source = row.get("matched_source")
+    # Старый источник-filtered ответ содержит только matches_source: true.
+    # Новый ответ позволяет дополнительно сверить фактический объект строки.
+    if matched_source is None:
+        return True
+    return _canonical_document_source(matched_source) == _canonical_document_source(document)
+
+
 def plan_grep_requests(
     profile: dict[str, Any] | None,
     subscriptions: dict[str, Any] | None,
@@ -116,7 +139,7 @@ def plan_grep_requests(
             result = None
         if result:
             for row in result["subscriptions"]:
-                if isinstance(row, dict) and isinstance(row.get("handler_module"), str):
+                if isinstance(row, dict) and _subscription_matches_document(row, document) and isinstance(row.get("handler_module"), str):
                     add(f"CommonModules/{row['handler_module']}/Ext/Module.bsl")
     if not paths:
         return [{"name": GREP_NAME, "arguments": {"repo": "onec", "regex": pattern, "limit": 100}}]
@@ -129,9 +152,14 @@ def plan_grep_requests(
     ]
 
 
-def _handler_paths(findings: list[dict[str, Any]], handler_module: str) -> list[dict[str, Any]]:
-    suffix = f"CommonModules/{handler_module}/Ext/Module.bsl"
-    return [item for item in findings if item.get("kind") == "direct_write_candidate" and isinstance(item.get("path"), str) and item["path"].replace("\\", "/").endswith(suffix)]
+def _subscription_owner_fields(row: dict[str, Any]) -> dict[str, str]:
+    owner = row.get("owner")
+    if not isinstance(owner, str):
+        return {}
+    owner = owner.strip()
+    if not owner:
+        return {"owner": "base", "extension_name": ""}
+    return {"owner": "extension", "extension_name": owner}
 
 
 def _add_subscription_transition(draft: dict[str, Any], subscriptions: dict[str, Any] | None, document: str) -> None:
@@ -145,40 +173,46 @@ def _add_subscription_transition(draft: dict[str, Any], subscriptions: dict[str,
         gaps.append(_gap("get_event_subscriptions", f"Проверка подписок недоступна: {exc}"))
         return
     assert result is not None
+    incomplete = []
     if result.get("truncated") is True:
-        gaps.append(_gap("get_event_subscriptions", "Ответ подписок обрезан (truncated: true). Показан неполный список; полный граф не строится."))
+        incomplete.append("truncated: true")
+    if result.get("complete") is False:
+        incomplete.append("complete: false")
+    if result.get("subscriptions_has_more") is True:
+        incomplete.append("subscriptions_has_more: true")
+    if incomplete:
+        gaps.append(_gap("get_event_subscriptions", "Ответ подписок неполон (" + ", ".join(incomplete) + "). Видимые строки остаются черновыми; полнота не утверждается."))
     rows = [item for item in result["subscriptions"] if isinstance(item, dict)]
     if not rows:
         gaps.append(_gap("get_event_subscriptions", "В полученном ответе нет подписок для документа. Это не доказательство их отсутствия в конфигурации."))
         return
-    # Один явно запрошенный переход. Остальные строки не разворачиваются в граф.
-    row = rows[0]
-    name, event = row.get("name"), row.get("event")
-    handler_module, handler_proc = row.get("handler_module"), row.get("handler_proc")
-    if not all(isinstance(value, str) and value.strip() for value in (name, event, handler_module, handler_proc)):
-        gaps.append(_gap("get_event_subscriptions", "У первой подписки нет полного имени, события или обработчика; переход не достроен."))
+    matching_rows = [row for row in rows if _subscription_matches_document(row, document)]
+    if not matching_rows:
+        gaps.append(_gap("get_event_subscriptions", f"В ответе нет строки с точным источником {document}. Связь документ → подписка → обработчик не создана; источник требует ручной проверки."))
         return
-    transition: dict[str, Any] = {
-        "id": "subscription-001", "status": "draft", "kind": "subscription_handler_candidate",
-        "subscription": name.strip(), "event": event.strip(), "source": document,
-        "handler_module": handler_module.strip(), "handler_proc": handler_proc.strip(),
-        "module": "CommonModule", "procedure": handler_proc.strip(),
-        "review_note": "Переход взят из ответа get_event_subscriptions. Цитата, если есть, является кандидатом по модулю; принадлежность процедуре проверяет оператор.",
-    }
-    candidates = _handler_paths(draft["findings"], handler_module.strip())
-    paths = {item["path"] for item in candidates}
-    if len(paths) == 1:
-        candidate = candidates[0]
-        for key in ("path", "line_start", "line_end", "quote", "owner", "extension_name", "register"):
-            if key in candidate:
-                transition[key] = candidate[key]
-    elif len(paths) > 1:
-        gaps.append(_gap(handler_module, "У модуля обработчика несколько путей или владельцев. Цитата для перехода не выбрана; нужна ручная сверка."))
-    else:
-        gaps.append(_gap(handler_module, "Код-кандидат обработчика не найден в полученной выдаче grep_code. Это не доказательство отсутствия обработчика."))
-    draft["findings"].append(transition)
-    if len(rows) > 1:
-        gaps.append(_gap("get_event_subscriptions", f"В ответе {len(rows)} подписок; отдельной находкой показан только первый переход. Полный граф не строится."))
+    added = 0
+    for row in matching_rows:
+        name, event = row.get("name"), row.get("event")
+        handler_module, handler_proc = row.get("handler_module"), row.get("handler_proc")
+        if not all(isinstance(value, str) and value.strip() for value in (name, event, handler_module, handler_proc)):
+            gaps.append(_gap("get_event_subscriptions", "У подходящей строки нет полного имени, события или обработчика; переход не достроен."))
+            continue
+        added += 1
+        transition: dict[str, Any] = {
+            "id": f"subscription-{added:03d}", "status": "draft", "kind": "subscription_handler_candidate",
+            "subscription": name.strip(), "event": event.strip(), "source": document,
+            "handler_module": handler_module.strip(), "handler_proc": handler_proc.strip(),
+            "module": "CommonModule", "procedure": handler_proc.strip(),
+            "review_note": "Строка соответствует документу по matched_source/matches_source. Ответ не содержит проверяемые путь и границы строк процедуры; цитата не присоединена. Владелец, модуль, процедура и строки требуют ручной проверки.",
+            **_subscription_owner_fields(row),
+        }
+        if isinstance(row.get("matched_source"), str):
+            transition["matched_source"] = row["matched_source"]
+        if isinstance(row.get("matched_via"), str):
+            transition["matched_via"] = row["matched_via"]
+        draft["findings"].append(transition)
+    if added:
+        gaps.append(_gap("get_event_subscriptions", "В ответе нет проверяемых путей и диапазонов строк обработчиков. Цитаты grep_code не присоединены к переходам только по совпадению пути; нужна ручная проверка владельца, модуля, процедуры и строк."))
 
 
 def build_review_draft(profile: dict[str, Any], grep_code: dict[str, Any], subscriptions: dict[str, Any] | None, document: str, snapshot_id: str, snapshot_date: str) -> dict[str, Any]:
@@ -272,9 +306,19 @@ def render_review(draft: dict[str, Any], link_report: dict[str, Any]) -> str:
     lines.extend(["## Переход от подписки к обработчику", ""])
     if subscriptions:
         for item in subscriptions:
-            lines.append(f"- `{_md(item['id'])}` — `{_md(item['subscription'])}`: `{_md(item['source'])}` — `{_md(item['event'])}` → `{_md(item['handler_module'])}.{_md(item['handler_proc'])}`.")
-            lines.append(f"  Код-кандидат по модулю: `{_md(item['path'])}:{item.get('line_start', '?')}`.") if "path" in item else lines.append("  Код-кандидат по модулю не найден в полученной выдаче.")
-            lines.append("  Принадлежность цитаты процедуре и смысл записи проверяет оператор.")
+            owner = item.get("owner")
+            if owner == "base":
+                owner_text = "база"
+            elif owner == "extension":
+                owner_text = f"расширение {_md(item.get('extension_name', ''))}"
+            else:
+                owner_text = "не указан — ручная сверка"
+            lines.append(f"- `{_md(item['id'])}` — `{_md(item['subscription'])}`: `{_md(item['source'])}` — `{_md(item['event'])}` → `{_md(item['handler_module'])}.{_md(item['handler_proc'])}`; владелец: {owner_text}.")
+            if "matched_source" in item:
+                lines.append(f"  Точный источник из ответа: `{_md(item['matched_source'])}`.")
+            else:
+                lines.append("  Поле matched_source отсутствует; есть только matches_source: true — точный источник проверяет оператор.")
+            lines.append("  Цитата не присоединена: границы процедуры в ответе отсутствуют. Владелец, модуль, процедура и строки требуют ручной проверки.")
     else:
         lines.append("Отдельного перехода нет: инструмент недоступен или ответ не содержит пригодной подписки.")
     lines.extend(["", "## Кандидаты на ручную сверку", ""])
