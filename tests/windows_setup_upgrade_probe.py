@@ -190,11 +190,13 @@ def checked_runner() -> Path:
 
 def sterile_environment() -> dict[str, str]:
     # No user pip config, index URL, injected PYTHONPATH or user site settings.
+    # The workflow parent is PowerShell 7; Windows PowerShell must discover
+    # its own builtin modules rather than inherit the incompatible module path.
     env = {
         k: v
         for k, v in os.environ.items()
         if not k.upper().startswith(("PIP_", "PYTHON"))
-        and k.upper() not in {"VIRTUAL_ENV", "CONDA_PREFIX"}
+        and k.upper() not in {"VIRTUAL_ENV", "CONDA_PREFIX", "PSMODULEPATH"}
     }
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     env.update(
