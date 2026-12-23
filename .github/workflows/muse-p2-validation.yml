@@ -1,0 +1,64 @@
+name: Subscription parity validation (WIP)
+on:
+  push:
+    branches:
+      - 'wip/subscription-p2-*'
+permissions:
+  contents: read
+concurrency:
+  group: subscription-p2-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Preserve fixture bytes
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11'
+      - name: Verify hosted context and record exact source
+        run: |
+          git rev-parse HEAD
+          git rev-parse 'HEAD^{tree}'
+          git rev-parse 'HEAD:tools/code-index-mcp'
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Fresh hosted CI only' }
+          rustc +stable --version
+      - name: Targeted residual P2 tests
+        working-directory: tools/code-index-mcp
+        run: |
+          cargo +stable test --locked -p bsl-extension --lib p2_
+          if ($LASTEXITCODE -ne 0) { throw 'P2 tests failed' }
+      - name: Full Rust workspace test
+        working-directory: tools/code-index-mcp
+        run: |
+          cargo +stable test --locked --workspace --no-fail-fast
+          if ($LASTEXITCODE -ne 0) { throw 'Workspace tests failed' }
+      - name: Build exact release test binary
+        working-directory: tools/code-index-mcp
+        run: |
+          cargo +stable build --locked --release -p bsl-indexer
+          if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
+          Get-FileHash target/release/bsl-indexer.exe -Algorithm SHA256
+          & .\target\release\bsl-indexer.exe --version
+          if ($LASTEXITCODE -ne 0) { throw 'Version probe failed' }
+      - name: Live stdio and public synthetic subscription evidence
+        run: |
+          $bin = (Resolve-Path 'tools/code-index-mcp/target/release/bsl-indexer.exe').Path
+          python scripts/28_verify_mcp_stdio.py --binary $bin
+          if ($LASTEXITCODE -ne 0) { throw 'Stdio contract failed' }
+          $output = Join-Path $env:RUNNER_TEMP ("p2-synthetic-review-" + [guid]::NewGuid().ToString('N'))
+          python scripts/33_collect_passport_review.py --document Document.ПеремещениеПроб --export-root tests/fixtures/passport-demo-dump --binary $bin --binary-origin exact-p2-ci-build --snapshot-id p2-windows-ci --snapshot-date 2026-12-24 --output $output
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic review failed' }
+          python -c "import json,sys,pathlib; p=pathlib.Path(sys.argv[1]); run=json.loads((p/'run.json').read_text(encoding='utf-8')); f=json.loads((p/'findings.json').read_text(encoding='utf-8')); assert run['automatic_confirmations']==0; assert all(x['status']=='draft' for x in f['findings']); assert 'ПроведениеПоПодписке' in (p/'review.md').read_text(encoding='utf-8'); print('P2_SYNTHETIC_SUBSCRIPTION_PASS')" $output
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic evidence contract failed' }

@@ -16,7 +16,7 @@
 
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use code_index_core::storage::Storage;
 use rusqlite::params;
 use walkdir::WalkDir;
@@ -25,7 +25,9 @@ use crate::code_usages::extract_code_usages;
 use crate::module_constants::{module_type_by_filename, property_id_by_type};
 use crate::xml::config_dump_info::{parse_config_dump_info, parse_config_dump_info_rows};
 use crate::xml::configuration::parse_configuration_file;
-use crate::xml::event_subscriptions::parse_event_subscription_file;
+use crate::xml::event_subscriptions::{
+    parse_event_subscription_file, parse_event_subscription_xml,
+};
 use crate::xml::forms::parse_form_file;
 use crate::xml::metadata_refs::{
     parse_defined_type_members_file, parse_defined_type_targets_file,
@@ -1025,67 +1027,85 @@ fn update_event_subscription_for_file(
         return Ok(());
     }
     // Владелец — по пути: одноимённая подписка другого владельца не трогается.
+    // Строка индекса не хранит путь файла, поэтому удаление по stem не
+    // переживает повторное переименование <Name> и битый XML после него
+    // (призрак прежнего имени). Вместо этого пересобираем подписки этого
+    // владельца с диска — как полная индексация, но только его каталоги.
     let owner = owner_from_path(repo_root, xml_path);
-    let _ = conn.execute("ROLLBACK", []);
-    conn.execute("BEGIN", [])?;
-    if xml_path.is_file() {
-        match parse_event_subscription_file(xml_path) {
-            Ok(Some(sub)) => {
-                let sources_json = subscription_sources_json(&sub)?;
-                // Имя файла — прежнее имя подписки: переименование <Name>
-                // внутри XML не должно оставлять строку-призрак.
-                if let Some(stem) = xml_path.file_stem().and_then(|s| s.to_str()) {
-                    conn.execute(
-                        "DELETE FROM event_subscriptions \
-                         WHERE repo = ? AND name = ? AND owner IS ?",
-                        params![REPO_DEFAULT, stem, &owner],
-                    )?;
-                }
-                conn.execute(
-                    "DELETE FROM event_subscriptions \
-                     WHERE repo = ? AND name = ? AND owner IS ?",
-                    params![REPO_DEFAULT, &sub.name, &owner],
-                )?;
-                conn.execute(
-                    "INSERT OR IGNORE INTO event_subscriptions \
-                     (repo, owner, name, event, handler_module, handler_proc, sources_json) \
-                     VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    params![
-                        REPO_DEFAULT,
-                        &owner,
-                        &sub.name,
-                        &sub.event,
-                        &sub.handler_module,
-                        &sub.handler_proc,
-                        &sources_json
-                    ],
-                )?;
-            }
-            Ok(None) | Err(_) => {
-                // Файл больше не является подпиской или битый: полный индекс
-                // такую строку не создаёт, инкремент обязан убрать устаревшую.
-                if let Some(stem) = xml_path.file_stem().and_then(|s| s.to_str()) {
-                    conn.execute(
-                        "DELETE FROM event_subscriptions \
-                         WHERE repo = ? AND name = ? AND owner IS ?",
-                        params![REPO_DEFAULT, stem, &owner],
-                    )?;
-                }
-            }
+    // Каталоги владельца собираем тем же обходом, что полная индексация
+    // (WalkDir depth <= 4 + owner_from_path): неканонические вложенные
+    // каталоги и owner=None не теряют строки чужих каталогов.
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    for entry in WalkDir::new(repo_root).max_depth(4) {
+        // A partial walk must not replace a whole owner's evidence.
+        let entry = entry.context("event subscription owner walk failed")?;
+        let path = entry.path();
+        if !entry.file_type().is_file()
+            || path.extension().and_then(|e| e.to_str()) != Some("xml")
+            || path
+                .parent()
+                .and_then(|d| d.file_name())
+                .and_then(|s| s.to_str())
+                != Some("EventSubscriptions")
+        {
+            continue;
         }
-    } else {
-        // Файл удалён — имя подписки прочитать неоткуда; в выгрузке 1С имя
-        // подписки совпадает с именем файла (EventSubscriptions/<Name>.xml),
-        // удаляем по stem как приближению.
-        if let Some(stem) = xml_path.file_stem().and_then(|s| s.to_str()) {
-            conn.execute(
-                "DELETE FROM event_subscriptions \
-                 WHERE repo = ? AND name = ? AND owner IS ?",
-                params![REPO_DEFAULT, stem, &owner],
-            )?;
+        if owner_from_path(repo_root, path) == owner {
+            paths.push(path.to_path_buf());
         }
     }
-    conn.execute("COMMIT", [])?;
+    paths.sort();
+    let mut subs = Vec::new();
+    for path in &paths {
+        // Distinguish actual read errors from deliberately malformed XML.
+        // Missing/unreadable during collection => abort before deleting rows.
+        let bytes = std::fs::read(path)
+            .with_context(|| format!("Не удалось прочитать {}", path.display()))?;
+        let content = match std::str::from_utf8(&bytes) {
+            Ok(content) => content,
+            Err(e) => {
+                tracing::warn!(
+                    "event subscription malformed UTF-8 {}: {}",
+                    path.display(),
+                    e
+                );
+                continue;
+            }
+        };
+        match parse_event_subscription_xml(content) {
+            Ok(Some(sub)) => subs.push(sub),
+            // Preserve full-index semantics for readable malformed/non-subscription XML.
+            Ok(None) => {}
+            Err(e) => tracing::warn!("parse_event_subscription_xml({}): {}", path.display(), e),
+        }
+    }
+    // RAII rollback if delete/insert/commit fails. Do not roll back any
+    // caller transaction; if one exists, beginning this replacement fails.
+    let transaction = conn.unchecked_transaction()?;
+    transaction.execute(
+        "DELETE FROM event_subscriptions WHERE repo = ? AND owner IS ?",
+        params![REPO_DEFAULT, &owner],
+    )?;
+    {
+        let mut stmt = transaction.prepare(
+            "INSERT OR IGNORE INTO event_subscriptions \
+             (repo, owner, name, event, handler_module, handler_proc, sources_json) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )?;
+        for sub in &subs {
+            let sources_json = subscription_sources_json(sub)?;
+            stmt.execute(params![
+                REPO_DEFAULT,
+                &owner,
+                &sub.name,
+                &sub.event,
+                &sub.handler_module,
+                &sub.handler_proc,
+                &sources_json
+            ])?;
+        }
+    }
+    transaction.commit()?;
     Ok(())
 }
 
@@ -1241,7 +1261,15 @@ pub fn run_incremental_extras(
     for p in &form_xmls {
         update_metadata_forms_for_file(repo_root, conn, p)?;
     }
+    // Пересборка идёт по владельцу: один проход на владельца за батч,
+    // иначе N файлов одного владельца дают N полных пересборок.
+    let mut seen_owners: Vec<Option<String>> = Vec::new();
     for p in &sub_xmls {
+        let owner = owner_from_path(repo_root, p);
+        if seen_owners.contains(&owner) {
+            continue;
+        }
+        seen_owners.push(owner);
         update_event_subscription_for_file(repo_root, conn, p)?;
     }
     // .bsl — точечный per-file апдейт слоя direct (O(рёбер файла)) + обратного
@@ -5751,6 +5779,159 @@ mod tests {
         std::fs::remove_file(repo.join("Configuration.xml")).unwrap();
         index_metadata_refs(&repo, storage.conn()).unwrap();
         assert_eq!(count(&storage), 0, "устаревшие defined_types должны очищаться без Configuration.xml");
+    }
+
+
+    #[test]
+    fn p2_subscription_repeated_rename_broken_xml_and_same_name_extension() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        let xml = |name: &str, handler: &str| format!(
+            r#"<?xml version="1.0"?>
+<MetaDataObject><EventSubscription><Properties>
+<Name>{name}</Name>
+<Source><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type></Source>
+<Event>OnWrite</Event><Handler>{handler}</Handler>
+</Properties></EventSubscription></MetaDataObject>"#
+        );
+        write(&repo.join("base").join("Configuration.xml"),
+            r#"<MetaDataObject><Configuration><Properties><Name>Base</Name></Properties></Configuration></MetaDataObject>"#);
+        write(&repo.join("extensions").join("EF_A").join("Configuration.xml"),
+            r#"<MetaDataObject><Configuration><Properties><Name>EF_A</Name></Properties></Configuration></MetaDataObject>"#);
+        let base_sub = repo.join("base").join("EventSubscriptions").join("ПервоеИмя.xml");
+        let ext_sub = repo.join("extensions").join("EF_A").join("EventSubscriptions").join("ВтороеИмя.xml");
+        write(&base_sub, &xml("ПервоеИмя", "МодульБазы.Обработчик"));
+        write(&ext_sub, &xml("ВтороеИмя", "МодульРасширения.Обработчик"));
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let rows = |storage: &Storage| -> Vec<(Option<String>, String)> {
+            let conn = storage.conn();
+            let mut stmt = conn.prepare(
+                "SELECT owner, name FROM event_subscriptions ORDER BY owner, name").unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>().unwrap()
+        };
+        // Два переименования <Name> подряд в том же файле базы.
+        write(&base_sub, &xml("ВтороеИмя", "МодульБазы.Обработчик"));
+        run_incremental_extras(&repo, &mut storage, std::slice::from_ref(&base_sub), &[]).unwrap();
+        write(&base_sub, &xml("ТретьеИмя", "МодульБазы.Обработчик"));
+        run_incremental_extras(&repo, &mut storage, std::slice::from_ref(&base_sub), &[]).unwrap();
+        assert_eq!(rows(&storage), vec![
+            (Some(String::new()), "ТретьеИмя".to_string()),
+            (Some("extensions/EF_A".to_string()), "ВтороеИмя".to_string()),
+        ], "повторное переименование не оставляет призрака и не трогает одноимённую подписку расширения");
+        // Повреждённый XML после переименований: базовая строка уходит,
+        // подписка расширения с прежним именем остаётся.
+        write(&base_sub, "<MetaDataObject><EventSubscription><Properties><Name>ТретьеИмя");
+        run_incremental_extras(&repo, &mut storage, std::slice::from_ref(&base_sub), &[]).unwrap();
+        assert_eq!(rows(&storage), vec![
+            (Some("extensions/EF_A".to_string()), "ВтороеИмя".to_string()),
+        ], "битый XML после переименования не оставляет призрака базы");
+    }
+
+    #[test]
+    fn p2_subscription_owner_unknown_other_dirs_survive_incremental() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        let xml = |name: &str| format!(
+            r#"<?xml version="1.0"?>
+<MetaDataObject><EventSubscription><Properties>
+<Name>{name}</Name>
+<Source><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type></Source>
+<Event>OnWrite</Event><Handler>Модуль.Обработчик</Handler>
+</Properties></EventSubscription></MetaDataObject>"#
+        );
+        let a = repo.join("foo").join("EventSubscriptions").join("А.xml");
+        let b = repo.join("bar").join("EventSubscriptions").join("Б.xml");
+        write(&a, &xml("А"));
+        write(&b, &xml("Б"));
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        write(&a, &xml("А2"));
+        run_incremental_extras(&repo, &mut storage, std::slice::from_ref(&a), &[]).unwrap();
+        let names: Vec<String> = {
+            let conn = storage.conn();
+            let mut stmt = conn.prepare("SELECT name FROM event_subscriptions ORDER BY name").unwrap();
+            stmt.query_map([], |r| r.get(0)).unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>().unwrap()
+        };
+        assert_eq!(names, vec!["А2".to_string(), "Б".to_string()],
+            "owner=None: инкремент одного каталога не сносит подписки другого");
+    }
+
+    #[test]
+    fn p2_followup_owner_rebuild_failed_walk_or_insert_preserves_rows() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        let a = repo.join("EventSubscriptions/A.xml");
+        let b = repo.join("EventSubscriptions/B.xml");
+        let xml = |name: &str| {
+            format!(
+                r#"<MetaDataObject><EventSubscription><Properties>
+<Name>{name}</Name><Source><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type></Source>
+<Event>OnWrite</Event><Handler>Mod.Handle</Handler>
+</Properties></EventSubscription></MetaDataObject>"#
+            )
+        };
+        write(&a, &xml("A"));
+        write(&b, &xml("B"));
+        let storage = fresh_storage(&tmp);
+        let conn = storage.conn();
+        index_event_subscriptions(&repo, conn).unwrap();
+        let names = || -> Vec<String> {
+            let mut stmt = conn
+                .prepare("SELECT name FROM event_subscriptions ORDER BY name")
+                .unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        let original = vec!["A".to_string(), "B".to_string()];
+        assert_eq!(names(), original);
+
+        // Missing root is a deterministic WalkDir error; old code ignored it
+        // and replaced the owner's rows with an empty set.
+        let moved = tmp.path().join("moved");
+        std::fs::rename(&repo, &moved).unwrap();
+        assert!(update_event_subscription_for_file(&repo, conn, &a).is_err());
+        assert!(conn.is_autocommit());
+        assert_eq!(names(), original);
+        std::fs::rename(&moved, &repo).unwrap();
+
+        // Error after owner-wide DELETE and at least one successful INSERT.
+        // SQL trigger gives a deterministic disk-independent failure.
+        conn.execute_batch(
+            "CREATE TRIGGER synthetic_abort BEFORE INSERT ON event_subscriptions
+             WHEN NEW.name = 'FAIL'
+             BEGIN SELECT RAISE(ABORT, 'synthetic insert error'); END;",
+        )
+        .unwrap();
+        write(&b, &xml("FAIL"));
+        assert!(update_event_subscription_for_file(&repo, conn, &b).is_err());
+        assert!(conn.is_autocommit());
+        assert_eq!(names(), original);
+    }
+
+    #[test]
+    fn p2_defined_type_deletion_incremental_matches_full() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        write(&repo.join("Configuration.xml"),
+            r#"<MetaDataObject><Configuration><Properties><Name>C</Name></Properties></Configuration></MetaDataObject>"#);
+        let dt = repo.join("DefinedTypes").join("Тип.xml");
+        write(&dt, r#"<MetaDataObject xmlns:v8="c"><DefinedType><Properties>
+<Name>Тип</Name><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type>
+</Properties></DefinedType></MetaDataObject>"#);
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let count = |storage: &Storage| -> i64 {
+            storage.conn().query_row("SELECT COUNT(*) FROM defined_types", [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(count(&storage), 1);
+        std::fs::remove_file(&dt).unwrap();
+        run_incremental_extras(&repo, &mut storage, &[], std::slice::from_ref(&dt)).unwrap();
+        assert_eq!(count(&storage), 0, "удаление DefinedType инкрементом = полная индексация");
     }
 
     #[test]
