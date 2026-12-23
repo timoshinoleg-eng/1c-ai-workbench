@@ -756,6 +756,29 @@ def _append_manual(lines: list[str], envelope: Envelope) -> None:
     lines.append("")
 
 
+def operator_no_acceptance_status(*, verified: bool, rejected: int, unresolved: int) -> list[str]:
+    """Separate a successful technical check from a review with zero acceptances."""
+    if unresolved:
+        review = "экспертная сверка не завершена"
+    elif rejected:
+        review = "все находки отклонены экспертом"
+    else:
+        review = "нет находок для экспертной сверки"
+    disposition = f"Подтверждённых находок нет; {review}; не разрешено: {unresolved}"
+    if verified:
+        lines = [
+            f"Статус: **{disposition}**.",
+            "Техническая повторная проверка выполнена, но текущих решений accepted нет (код 0).",
+        ]
+    else:
+        lines = [
+            "Статус: **ЧЕРНОВИК — ТРЕБУЕТ ЛОКАЛЬНОЙ СВЕРКИ; итоговое подтверждение не выдано**.",
+            f"**{disposition}**.",
+        ]
+    lines.append("Допуск платного пилота не подтверждён; это не доказательство отсутствия объекта или записи.")
+    return lines
+
+
 def _render_operator(envelope: Envelope, context: OperatorRenderContext) -> str:
     latest: dict[str, OperatorDecisionEvent] = {}
     histories: dict[str, list[OperatorDecisionEvent]] = defaultdict(list)
@@ -773,7 +796,11 @@ def _render_operator(envelope: Envelope, context: OperatorRenderContext) -> str:
     accepted_events = {item.finding_id: latest[item.finding_id] for item in accepted}
 
     lines: list[str] = [f"# Паспорт документа: `{envelope.full_name}`", ""]
-    if context.verified:
+    if not accepted:
+        lines.extend(
+            operator_no_acceptance_status(verified=context.verified, rejected=len(rejected), unresolved=len(unresolved))
+        )
+    elif context.verified:
         lines.extend(
             [
                 "Статус: **ИТОГОВЫЙ — повторная локальная проверка выполнена**.",
