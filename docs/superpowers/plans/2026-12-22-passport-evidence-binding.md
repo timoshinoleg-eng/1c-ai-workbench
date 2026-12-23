@@ -24,6 +24,7 @@
 ### Task 1: Python SHA-256 contract
 
 **Files:**
+
 - Modify: `scripts/31_check_passport_links.py`
 - Modify: `tests/test_passport_links.py`
 - Modify: `tests/test_passport_review_materials.py`
@@ -31,6 +32,7 @@
 - Modify: `docs/PASSPORT_REVIEW.md`
 
 **Interfaces:**
+
 - Produces: обязательное для новых отчётов верхнеуровневое поле `findings_sha256: str` из 64 строчных hex-символов; `schema_version` остаётся `1`.
 - Preserves: `check_links(findings_path, export_root, manifest_path=None, module_map_path=None) -> dict`.
 
@@ -110,6 +112,7 @@ git commit -m "feat: bind link checks to exact findings bytes"
 ### Task 2: Offline core binding and legacy protection
 
 **Files:**
+
 - Create from #40/#22: `prototypes/workbench-desktop/**`
 - Modify: `prototypes/workbench-desktop/review-core.js`
 - Modify: `prototypes/workbench-desktop/review.js`
@@ -119,6 +122,7 @@ git commit -m "feat: bind link checks to exact findings bytes"
 - Modify: `prototypes/workbench-desktop/fixtures/link-check.json`
 
 **Interfaces:**
+
 - Produces: `async findingsBinding(report, bytes, subtle) -> {status, expected, actual}` где `status` — `legacy`, `matched`, `mismatch` или `unavailable`.
 - Preserves: `parseFindings`, `parseLinkCheck`, `joinReport`, `sourceLink`; `viewModel(findings, joined, binding)` принимает необязательный binding, поэтому старые вызовы остаются непроверенными.
 
@@ -178,6 +182,7 @@ git commit -m "feat: verify artifact binding in offline review"
 ### Task 3: Browser file:// regressions and operator guide
 
 **Files:**
+
 - Modify: `prototypes/workbench-desktop/tests/review-browser.js`
 - Modify: `prototypes/workbench-desktop/README.md`
 - Create: `demo-showcase/passport-review/evidence-binding-2026-12-22/README.md`
@@ -185,6 +190,7 @@ git commit -m "feat: verify artifact binding in offline review"
 - Create from browser: `demo-showcase/passport-review/evidence-binding-2026-12-22/review-mismatch.png`
 
 **Interfaces:**
+
 - Consumes: `findingsBinding`, импорт `{bytes, text}`, модель `quoteVerified/needsReview`.
 - Produces: воспроизводимый браузерный сценарий без HTTP(S) и два изображения 900×640.
 
@@ -209,12 +215,14 @@ README показывает корректную пару и ошибочно с
 ### Task 4: Fresh replay and final acceptance
 
 **Files:**
+
 - Create: `demo-showcase/passport-review/evidence-binding-2026-12-22/replay-input/**`
 - Create: `demo-showcase/passport-review/evidence-binding-2026-12-22/replay/**`
 - Create: `demo-showcase/passport-review/evidence-binding-2026-12-22/logs/commands.txt`
 - Create: `demo-showcase/passport-review/evidence-binding-2026-12-22/logs/final-tests.txt`
 
 **Interfaces:**
+
 - Consumes: только `tests/fixtures/passport-review-mcp`, `tests/fixtures/passport-review-subscription-source`, `tests/fixtures/passport-demo-dump`.
 - Produces: свежие `findings.json` и `link-check.json` без ручного редактирования между сборкой и импортом.
 

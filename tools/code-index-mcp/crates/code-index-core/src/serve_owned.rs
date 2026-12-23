@@ -12,6 +12,8 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
@@ -29,7 +31,8 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(8);
 /// Daemon started by this serve process. Dropping it stops that daemon.
 pub struct OwnedPathDaemon {
     pid: u32,
-    child: Option<Child>,
+    reaper: Option<JoinHandle<Child>>,
+    reaper_stop: Sender<()>,
     lock_path: Option<PathBuf>,
     #[cfg(windows)]
     job: Option<JobHandle>,
@@ -37,8 +40,14 @@ pub struct OwnedPathDaemon {
 
 impl Drop for OwnedPathDaemon {
     fn drop(&mut self) {
-        stop_owned(self.pid);
-        if let Some(child) = self.child.as_mut() {
+        // Stop the reaper and reclaim the actual Child before cleanup. If the
+        // daemon stopped externally, it has already been reaped: do not send a
+        // stop request to a possibly reused PID.
+        let _ = self.reaper_stop.send(());
+        if let Some(mut child) = self.reaper.take().and_then(|thread| thread.join().ok()) {
+            if matches!(child.try_wait(), Ok(None)) {
+                stop_owned(self.pid);
+            }
             let deadline = Instant::now() + STOP_TIMEOUT;
             while Instant::now() < deadline {
                 match child.try_wait() {
@@ -353,9 +362,26 @@ fn spawn_owned_daemon(home: &Path) -> Result<OwnedPathDaemon> {
         let _ = child.wait();
         return Err(error);
     }
+    // Child::drop does not reap an exited process. While the MCP client stays
+    // open after an external /stop, a lightweight reaper prevents a zombie.
+    let (reaper_stop, stop_rx) = mpsc::channel();
+    let reaper = std::thread::spawn(move || {
+        loop {
+            match child.try_wait() {
+                Ok(None) => {}
+                _ => break,
+            }
+            match stop_rx.recv_timeout(Duration::from_millis(50)) {
+                Err(RecvTimeoutError::Timeout) => {}
+                _ => break,
+            }
+        }
+        child
+    });
     Ok(OwnedPathDaemon {
         pid,
-        child: Some(child),
+        reaper: Some(reaper),
+        reaper_stop,
         lock_path: None,
         #[cfg(windows)]
         job,

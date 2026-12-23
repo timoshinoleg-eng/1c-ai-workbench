@@ -1,0 +1,7 @@
+[daemon]
+http_host = "127.0.0.1"
+http_port = 0
+[[paths]]
+path = "<CODE_INDEX_HOME>/mirror"
+alias = "onec"
+language = "bsl"

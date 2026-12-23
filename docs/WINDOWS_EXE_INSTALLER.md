@@ -15,12 +15,28 @@ The target computer must already have 64-bit CPython 3.11. A production package
 with the wheelhouse can create its virtual environment without network access:
 
 ```powershell
-.\scripts\setup.ps1 -Offline -SkipBinaryDownload
+# Obtain this value from the approved release/build manifest, independently of the installed file.
+$approvedIndexerSha256 = '<64 hex digits from verified build/release>'
+.\scripts\setup.ps1 -Offline -SkipBinaryDownload -IndexerSha256 $approvedIndexerSha256
 ```
 
 Offline mode verifies every wheel against `offline-wheelhouse\SHA256SUMS.txt`,
 uses the hash-locked `requirements-production.lock`, passes `--no-index` to pip,
-does not upgrade pip, and does not download the indexer.
+does not upgrade pip, and does not download the indexer. Both the host and
+runtime interpreter must be CPython 3.11 x64; wheelhouse metadata must match
+the ABI and production lock. The approved indexer digest is checked before
+executing it, even with `-SkipBinaryDownload`. Never derive the expected digest
+from the installed file or use one from an unrelated build.
+
+The installer includes the offline review UI at
+`prototypes/workbench-desktop/review.html` and the synthetic example at
+`prototypes/workbench-desktop/index.html`, with their runtime JavaScript and
+stylesheets only. Open either in a local browser; development fixtures and
+screenshots are not required. This does not install a native desktop shell.
+
+For air-gap acceptance, use an independent Windows VM with its network adapter
+disabled; pip's `--no-index` and disabling the binary download are not evidence
+of OS-level network isolation.
 
 ## Reproducible build
 
@@ -99,11 +115,15 @@ AppId, so it cannot overwrite an existing installation:
 ```powershell
 .\scripts\24_test_windows_installer.ps1 `
   -InstallerPath ".\dist\installer-ci1\1c-ai-workbench-setup-0.9.0.1.exe" `
-  -UpgradeInstallerPath ".\dist\installer-ci2\1c-ai-workbench-setup-0.9.0.2.exe"
+  -IndexerSha256 $approvedIndexerSha256 `
+  -UpgradeInstallerPath ".\dist\installer-ci2\1c-ai-workbench-setup-0.9.0.2.exe" `
+  -UpgradeIndexerSha256 $approvedIndexerSha256
 ```
 
-It proves silent install, offline dependency installation, managed payload
-presence, upgrade preservation, default downgrade rejection, runtime cleanup,
+For these two packages built from the same independently verified binary,
+the expected digests are identical. For different binaries, provide separate
+approved digests. The test checks silent install, offline dependency installation, managed payload
+presence (including UI assets), verified indexer digest, upgrade preservation, default downgrade rejection, runtime cleanup,
 user-data preservation, and silent uninstall. CI also proves that
 `-RequireSignature` rejects missing certificate material.
 

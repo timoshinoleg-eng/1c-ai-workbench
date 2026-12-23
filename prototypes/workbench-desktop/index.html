@@ -4,124 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Поиск кода 1С — прототип</title>
-  <script>
-    (function () {
-      var theme = "light";
-      try {
-        var saved = localStorage.getItem("workbench-desktop-theme");
-        var query = new URLSearchParams(location.search).get("theme");
-        if (query === "dark" || query === "light") theme = query;
-        else if (saved === "dark") theme = "dark";
-      } catch (err) { /* оставляем светлую */ }
-      document.documentElement.setAttribute("data-theme", theme);
-    }());
-  </script>
+  <link rel="stylesheet" href="shell-theme.css">
+  <script src="shell-theme.js"></script>
   <style>
-    :root {
-      color-scheme: light;
-      --sans: "Segoe UI", "Liberation Sans", "DejaVu Sans", sans-serif;
-      --display: "Segoe UI", "Liberation Sans Narrow", "Liberation Sans", sans-serif;
-      --mono: Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
-      --desk: #d5dbe3;
-      --paper: #f2f5f8;
-      --rule: #e3e9ef;
-      --panel: #e6ebf1;
-      --card: #ffffff;
-      --line: #c5d0db;
-      --ink: #15202b;
-      --text-2: #3a4652;
-      --muted: #4e5c68;
-      --action: #0e4f8a;
-      --action-hover: #0c4478;
-      --on-action: #ffffff;
-      --focus: #0e4f8a;
-      --focus-bar: #9dc4ff;
-      --base-bg: #d6e6f6;
-      --base-ink: #0c3a66;
-      --base-edge: #1d5c96;
-      --base-wash: #f4f8fc;
-      --ext-bg: #f6dfd0;
-      --ext-ink: #7a2e0c;
-      --ext-edge: #c25a22;
-      --ext-wash: #fbf7f4;
-      --ok: #0d6436;
-      --stale-bg: #fff1cc;
-      --stale-ink: #6a4508;
-      --err-bg: #fde8e6;
-      --err-ink: #7a221c;
-      --code-bg: #f7f9fb;
-      --code-fg: #15202b;
-      --kw: #143a86;
-      --str: #8f2424;
-      --num: #0c5c40;
-      --cmt: #1a6230;
-      --gutter: #4d5c68;
-      --title: #1c242d;
-      --title-fg: #e7eef5;
-      --sim-bg: #e7edf3;
-      --sim-ink: #243240;
-      --footer-bg: #e7edf3;
-      --field: #ffffff;
-      --field-border: #9aabba;
-      --bar: #d5dee8;
-      --chip-on: #ffffff;
-      --select-bg: #e5f0fa;
-      --hint-bg: rgba(255, 255, 255, 0.72);
-      --kbd-bg: #ffffff;
-      --shadow: 0 16px 40px rgba(16, 24, 32, 0.22);
-    }
-
-    html[data-theme="dark"] {
-      color-scheme: dark;
-      --desk: #0c0e11;
-      --paper: #171b20;
-      --rule: #222830;
-      --panel: #12161b;
-      --card: #1e242c;
-      --line: #3a4450;
-      --ink: #e8eef4;
-      --text-2: #c5d0da;
-      --muted: #b4c0cb;
-      --action: #7eb6ef;
-      --action-hover: #97c4f4;
-      --on-action: #061018;
-      --focus: #7eb6ef;
-      --focus-bar: #9dc4ff;
-      --base-bg: #16324a;
-      --base-ink: #d5e7f8;
-      --base-edge: #6ea2d4;
-      --base-wash: #1a2836;
-      --ext-bg: #4a2a1a;
-      --ext-ink: #f8dccb;
-      --ext-edge: #e08a58;
-      --ext-wash: #2a211c;
-      --ok: #8fd4a8;
-      --stale-bg: #3a3018;
-      --stale-ink: #f6e2b8;
-      --err-bg: #3d2422;
-      --err-ink: #f8d2cc;
-      --code-bg: #12161b;
-      --code-fg: #e8eef4;
-      --kw: #9ec4f8;
-      --str: #f0b0a2;
-      --num: #e2d09a;
-      --cmt: #9dceb0;
-      --gutter: #9aabba;
-      --title: #101418;
-      --title-fg: #e7eef5;
-      --sim-bg: #1c242c;
-      --sim-ink: #d5e0ea;
-      --footer-bg: #12161b;
-      --field: #101418;
-      --field-border: #5c6d7e;
-      --bar: #2c3540;
-      --chip-on: #061018;
-      --select-bg: #1c3348;
-      --hint-bg: rgba(30, 36, 44, 0.72);
-      --kbd-bg: #1e242c;
-      --shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
-    }
-
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
     * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
@@ -425,7 +310,7 @@
       text-transform: uppercase;
     }
 
-    #indexing, #error-view {
+    #indexing, #index-ready, #error-view {
       flex: 1;
       min-height: 0;
       padding: 22px 28px 16px;
@@ -438,6 +323,8 @@
       color: var(--muted);
     }
     #indexing .lead-title { font-size: 26px; }
+    #index-ready .ready-panel { max-width: 600px; padding: 24px; border: 1px solid var(--line); background: var(--card); }
+    #index-ready #ready-summary { font-family: var(--mono); overflow-wrap: anywhere; }
     .step-list {
       list-style: none;
       margin: 12px 0 0;
@@ -849,6 +736,16 @@
           <ol class="step-list" id="index-steps"></ol>
         </section>
 
+        <section id="index-ready" hidden aria-labelledby="ready-title">
+          <div class="ready-panel">
+            <p class="kicker">02 · Индекс · Имитация</p>
+            <h2 class="lead-title" id="ready-title">Индекс готов</h2>
+            <p class="lead" id="ready-summary"></p>
+            <p class="lead">Данные синтетические. Реальные файлы не читались, индексатор не запускался.</p>
+            <button type="button" class="btn btn-primary lg" id="open-workbench">Открыть верстак</button>
+          </div>
+        </section>
+
         <section id="error-view" hidden>
           <div class="panel">
             <h2 class="lead-title" id="error-title">Папку прочитать не удалось</h2>
@@ -1170,7 +1067,7 @@
       function renderAside() {
         var source = currentSource();
         var box = document.getElementById("index-box");
-        document.getElementById("aside").hidden = state.phase === "welcome" || !source;
+        document.getElementById("aside").hidden = state.phase === "welcome" || state.phase === "index-ready" || !source;
         if (!source) return;
         document.getElementById("source-name").textContent = source.title;
         document.getElementById("source-path").textContent = source.path;
@@ -1410,10 +1307,17 @@
         app.dataset.phase = state.phase;
         show("welcome", state.phase === "welcome");
         show("indexing", state.phase === "indexing");
+        show("index-ready", state.phase === "index-ready");
         show("error-view", state.phase === "error");
         show("work", state.phase === "ready");
         renderAside();
         if (state.phase === "indexing") renderIndexing();
+        if (state.phase === "index-ready") {
+          var source = currentSource();
+          document.getElementById("ready-title").textContent = isFresh() ? "Индекс готов" : "Индекс открыт, но устарел";
+          document.getElementById("ready-summary").textContent = source.title + " · " + source.modules + " модулей · "
+            + source.procedures + " процедур · " + (isFresh() ? "свежий индекс" : "индекс старше выгрузки");
+        }
         if (state.phase === "error") renderError();
         if (state.phase === "ready") {
           if (search.value !== state.query) search.value = state.query;
@@ -1432,14 +1336,27 @@
           document.getElementById("error-example").focus();
           return;
         }
+        state.phase = "index-ready";
+        announce(isFresh()
+          ? "Имитированный индекс готов. Откройте верстак."
+          : "Имитированный индекс устарел. Для перехода откройте верстак.");
+        render();
+        document.getElementById("open-workbench").focus();
+      }
+
+      function enterWorkbench() {
+        if (state.phase !== "index-ready") return;
         state.phase = "ready";
-        state.query = "";
         state.selected = 0;
         announce(isFresh()
           ? "Индекс готов. Можно искать процедуру по примеру."
           : "Открыт устаревший индекс. Результаты могут не совпасть с файлами.");
         render();
-        search.focus();
+        if (state.query) {
+          var card = resultsEl.querySelector(".card");
+          if (card) card.focus();
+          else if (document.getElementById("clear-query")) document.getElementById("clear-query").focus();
+        } else search.focus();
       }
 
       function startIndex(sourceId, options) {
@@ -1462,13 +1379,8 @@
           state.step += 1;
           if (state.step >= total) {
             finishIndex();
-            if (options.query) {
-              state.query = options.query;
-              render();
-              var cards = resultsEl.querySelector(".card");
-              if (cards) cards.focus();
-              else if (document.getElementById("clear-query")) document.getElementById("clear-query").focus();
-            }
+            // Existing workbench refresh and direct demonstration links need no second onboarding step.
+            if (options.refreshed || options.query) enterWorkbench();
             return;
           }
           render();
@@ -1630,6 +1542,7 @@
         startIndex(folder.sourceId);
       }
 
+      document.getElementById("open-workbench").addEventListener("click", enterWorkbench);
       document.getElementById("try-example").addEventListener("click", function () { startIndex("example"); });
       document.getElementById("pick-folder").addEventListener("click", openFolderDialog);
       document.getElementById("change-folder").addEventListener("click", openFolderDialog);
@@ -1745,6 +1658,7 @@
         var hash = (location.hash || "").replace(/^#/, "");
         if (!hash) return;
         if (hash === "indexing") startIndex("example", { frozen: true, step: 2 });
+        else if (hash === "index-ready") { state.sourceId = "example"; finishIndex(); }
         else if (hash === "ready") openReady("example", "");
         else if (hash === "results") openReady("example", "сумма документа");
         else if (hash === "empty") openReady("example", "номенклатура поставщика");
@@ -1754,22 +1668,6 @@
       }
 
       render();
-      (function () {
-        var toggle = document.getElementById("theme-toggle");
-        function syncThemeButton() {
-          var dark = document.documentElement.getAttribute("data-theme") === "dark";
-          toggle.setAttribute("aria-pressed", dark ? "true" : "false");
-          toggle.textContent = dark ? "Светлая тема" : "Тёмная тема";
-        }
-        syncThemeButton();
-        toggle.addEventListener("click", function () {
-          var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-          document.documentElement.setAttribute("data-theme", next);
-          try { localStorage.setItem("workbench-desktop-theme", next); } catch (err) { /* прототип без хранилища */ }
-          syncThemeButton();
-          announce(next === "dark" ? "Включена тёмная тема." : "Включена светлая тема.");
-        });
-      }());
       document.getElementById("try-example").focus();
       applyHash();
       window.__protoReady = true;

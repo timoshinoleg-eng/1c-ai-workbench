@@ -64,6 +64,63 @@ jobs:
         shell: pwsh
         run: python -m unittest discover -s tests -p test_pilot_journal_collect.py
 
+  passport-regressions:
+    name: Passport regression suite (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Preserve exact fixture bytes including Cyrillic LF files
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.0.0
+        with:
+          python-version: "3.11"
+      - name: Install pinned pytest
+        run: python -m pip install pytest==9.1.1
+      - name: Run provider-free passport regressions and mock contracts
+        run: >-
+          python -m pytest -q -rs
+          tests/test_document_passport.py
+          tests/test_operator_passport.py
+          tests/test_passport_import.py
+          tests/test_passport_links.py
+          tests/test_passport_review_materials.py
+          tests/test_passport_mcp_stdio.py
+          tests/test_safe_passport_collection.py
+          tests/test_export_preflight.py
+          tests/test_benchmark_question_diagnosis.py
+          tests/test_provider_contract.py
+          tests/test_pilot_ci_contract.py
+          tests/test_installer_offline_contract.py
+
+  review-ui:
+    name: Offline review UI and browser regressions
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: prototypes/workbench-desktop
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Install locked test dependencies only
+        run: npm ci --ignore-scripts
+      - name: Run JS contract and decision regressions
+        run: npm test
+      - name: Install Chromium for public synthetic browser smoke
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Actual browser checks
+        run: npm run test:browser
+
   rust-build:
     name: Rust build & test (bsl-indexer)
     runs-on: windows-latest
@@ -114,6 +171,27 @@ jobs:
           python scripts/26_run_prism_eval.py
           --json-report tools/code-index-mcp/target/release/prism-1c-eval.json
           --markdown-report tools/code-index-mcp/target/release/prism-1c-eval.md
+      - name: Install pinned pytest for live public contracts
+        run: python -m pip install pytest==9.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Live qualified passport and owned daemon contracts
+        shell: pwsh
+        env:
+          WORKBENCH_REQUIRE_LIVE_PASSPORT: '1'
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: utf-8
+        run: |
+          $env:BSL_INDEXER = (Resolve-Path 'tools/code-index-mcp/target/release/bsl-indexer.exe').Path
+          python -m pytest -q -rs tests/test_live_passport_candidate.py tests/test_serve_path_owned_daemon.py
+          if ($LASTEXITCODE -ne 0) { throw "Live public passport/daemon contract failed." }
+      - name: Windows PowerShell pilot wrapper public smoke
+        shell: pwsh
+        run: |
+          $binary = (Resolve-Path 'tools/code-index-mcp/target/release/bsl-indexer.exe').Path
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/34_collect_passport_review_local.ps1 -Binary $binary
+          if ($LASTEXITCODE -ne 0) { throw "Windows wrapper contract failed." }
       - name: Generate release indexer checksum
         shell: pwsh
         run: |
@@ -222,6 +300,8 @@ jobs:
           $expected = ((Get-Content -Raw "$root\bsl-indexer.exe.sha256") -split '\s+')[0]
           $actual = (Get-FileHash "$root\bsl-indexer.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -ne $expected) { throw "bsl-indexer artifact checksum mismatch" }
+          if ($expected -notmatch '^[0-9a-f]{64}$') { throw "Malformed approved indexer SHA-256" }
+          "APPROVED_INDEXER_SHA256=$expected" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Install pinned Inno Setup compiler
         shell: pwsh
         run: |
@@ -272,6 +352,8 @@ jobs:
           .\scripts\24_test_windows_installer.ps1
           -InstallerPath '.\dist\installer-ci1\1c-ai-workbench-setup-0.9.0.1.exe'
           -UpgradeInstallerPath '.\dist\installer-ci2\1c-ai-workbench-setup-0.9.0.2.exe'
+          -IndexerSha256 $env:APPROVED_INDEXER_SHA256
+          -UpgradeIndexerSha256 $env:APPROVED_INDEXER_SHA256
 
   license-check:
     name: License compliance (REUSE)
@@ -297,6 +379,7 @@ jobs:
             !node_modules/**
             !tools/cc-1c-skills/**
             !tools/code-index-mcp/**
+            !tests/fixtures/operator-passport/expected.*.md
 
   pre-commit:
     name: Pre-commit (all hooks)

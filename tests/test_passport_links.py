@@ -26,10 +26,7 @@ PUBLIC_MODULE_MAP = FIXTURES / "module-map.json"
 PUBLIC_EXAMPLE = FIXTURES / "prihod-tovara.link-check.json"
 SAVED_PROFILE = ROOT / "tests" / "fixtures" / "passport-mcp" / "get_object_profile.stdio.json"
 PROFILE_TO_MAP = ROOT / "scripts" / "32_profile_to_module_map.py"
-STDIO_EXPORT = (
-    ROOT
-    / "tools/cc-1c-skills/tests/skills/cases/cfe-patch-method/snapshots/document-manager"
-)
+STDIO_EXPORT = ROOT / "tools/cc-1c-skills/tests/skills/cases/cfe-patch-method/snapshots/document-manager"
 STDIO_PATH = "ext/Documents/ПриходТоваров/Ext/ManagerModule.bsl"
 
 
@@ -74,7 +71,12 @@ def _payload(item: dict[str, Any]) -> dict[str, Any]:
         "declared_registers": [],
         "extensions": [],
         "findings": [item],
-        "limits": {"dynamic_calls": [], "closed_modules": [], "source_gaps": [], "configurator_steps": ["Проверить вручную."]},
+        "limits": {
+            "dynamic_calls": [],
+            "closed_modules": [],
+            "source_gaps": [],
+            "configurator_steps": ["Проверить вручную."],
+        },
     }
 
 
@@ -82,12 +84,18 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
-def _inputs(tmp_path: Path, item: dict[str, Any] | None = None, content: bytes | None = None) -> tuple[Path, Path, dict[str, Any]]:
+def _inputs(
+    tmp_path: Path, item: dict[str, Any] | None = None, content: bytes | None = None
+) -> tuple[Path, Path, dict[str, Any]]:
     findings = tmp_path / "findings.json"
     export = tmp_path / "export"
     source = export / "Documents" / "ПриходТовара" / "Ext" / "ObjectModule.bsl"
     source.parent.mkdir(parents=True)
-    source.write_bytes(content if content is not None else "Процедура ОбработкаПроведения()\nПервая строка;\nВторая строка;\nКонецПроцедуры\n".encode())
+    source.write_bytes(
+        content
+        if content is not None
+        else "Процедура ОбработкаПроведения()\nПервая строка;\nВторая строка;\nКонецПроцедуры\n".encode()
+    )
     payload = _payload(item or _finding())
     _write_json(findings, payload)
     return findings, export, payload
@@ -114,9 +122,11 @@ def _module_map(tmp_path: Path, candidates: list[dict[str, str]] | None = None) 
     _write_json(
         path,
         {
-            "modules": candidates
-            if candidates is not None
-            else [{"code_path": _finding()["path"], "extension_name": "", "module_type": "ObjectModule"}]
+            "modules": (
+                candidates
+                if candidates is not None
+                else [{"code_path": _finding()["path"], "extension_name": "", "module_type": "ObjectModule"}]
+            )
         },
     )
     return path
@@ -190,7 +200,9 @@ def test_changed_file_reports_text_and_manifest_mismatch(tmp_path: Path) -> None
     findings, export, _ = _inputs(tmp_path)
     original = (export / Path(_finding()["path"])).read_bytes()
     manifest = _manifest(tmp_path, export, _finding()["path"], content=original)
-    (export / Path(_finding()["path"])).write_bytes("Процедура ОбработкаПроведения()\nИзменено;\nИначе;\nКонецПроцедуры\n".encode())
+    (export / Path(_finding()["path"])).write_bytes(
+        "Процедура ОбработкаПроведения()\nИзменено;\nИначе;\nКонецПроцедуры\n".encode()
+    )
     row = _row(checker.check_links(findings, export, manifest))
     assert row["text"]["status"] == "content_mismatch"
     assert row["files"]["status"] == "mismatch"
@@ -336,6 +348,9 @@ def test_cli_never_overwrites_findings_or_an_existing_report(tmp_path: Path, cap
 def test_public_synthetic_example_is_reproducible() -> None:
     report = checker.check_links(PUBLIC_FINDINGS, PUBLIC_EXPORT, PUBLIC_MANIFEST, PUBLIC_MODULE_MAP)
     expected = json.loads(PUBLIC_EXAMPLE.read_text(encoding="utf-8"))
+    # Historical example predates exact manifest/map binding.
+    binding = report.pop("evidence_binding")
+    assert len(binding["manifest_sha256"]) == len(binding["module_map_sha256"]) == 64
     assert report == expected
     assert report["scope"]["whole_export_verified"] is False
     assert all("confirmed" not in item["text"]["status"] for item in report["results"])
@@ -414,7 +429,8 @@ def test_cli_requests_posix_owner_only_mode_for_new_report(tmp_path: Path, monke
     real_open = os.open
 
     def observing_open(path: Any, flags: int, mode: int = 0o777, **kwargs: Any) -> int:
-        requested_modes.append(mode)
+        if flags & os.O_CREAT and Path(path) == output:
+            requested_modes.append(mode)
         return real_open(path, flags, mode, **kwargs)
 
     monkeypatch.setattr(checker.os, "open", observing_open)
@@ -422,3 +438,35 @@ def test_cli_requests_posix_owner_only_mode_for_new_report(tmp_path: Path, monke
     assert requested_modes == [0o600]
     if os.name == "posix":
         assert stat.S_IMODE(output.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink test; Windows junction tested separately")
+def test_internal_symlink_is_not_a_valid_evidence_path(tmp_path: Path) -> None:
+    findings, export, _ = _inputs(tmp_path)
+    source = export / Path(_finding()["path"])
+    actual = source.with_name("Actual.bsl")
+    source.rename(actual)
+    source.symlink_to(actual)
+    row = _row(checker.check_links(findings, export))
+    assert row["text"]["status"] == "invalid_reference"
+    assert row["files"]["status"] == "invalid_reference"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink test; Windows junction tested separately")
+def test_export_root_symlink_is_rejected_before_reading(tmp_path: Path) -> None:
+    findings, export, _ = _inputs(tmp_path)
+    link = tmp_path / "alias"
+    link.symlink_to(export, target_is_directory=True)
+    with pytest.raises(checker.LinkCheckError):
+        checker.check_links(findings, link)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink test; Windows junction tested separately")
+def test_output_parent_alias_not_followed(tmp_path: Path) -> None:
+    findings, export, _ = _inputs(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(outside, target_is_directory=True)
+    assert checker.main([str(findings), "--export-root", str(export), "--output", str(alias / "report.json")]) == 1
+    assert not (outside / "report.json").exists()

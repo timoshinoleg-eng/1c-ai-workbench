@@ -14,12 +14,24 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import sys
 from pathlib import Path
 from typing import Any
+
+try:  # direct CLI invocation
+    from export_safety import UnsafeExportPath, read_verified_file, safe_existing_path, safe_new_path, safe_relative
+except ModuleNotFoundError:  # importlib-based tests from repository root
+    from scripts.export_safety import (  # type: ignore[no-redef]
+        UnsafeExportPath,
+        read_verified_file,
+        safe_existing_path,
+        safe_new_path,
+        safe_relative,
+    )
 
 FINDINGS_SCHEMA = "1c-document-passport-findings"
 MANIFEST_SCHEMA = "1c-document-passport-citation-files"
@@ -32,8 +44,8 @@ class LinkCheckError(ValueError):
     """Вход не соответствует контракту локальной проверки ссылок."""
 
 
-def _read_json(path: Path) -> dict[str, Any]:
-    payload = json.loads(path.read_text(encoding="utf-8"))
+def _read_json(path: Path, raw: bytes) -> dict[str, Any]:
+    payload = json.loads(raw.decode("utf-8"))
     if not isinstance(payload, dict):
         raise LinkCheckError(f"{path}: корень JSON должен быть объектом.")
     return payload
@@ -47,19 +59,20 @@ def _relative_path(value: object) -> tuple[str, tuple[str, ...]] | None:
         return None
     if text.startswith("/") or re.match(r"^[A-Za-z]:", text):
         return None
-    parts = tuple(text.split("/"))
-    if any(part in {"", ".", ".."} for part in parts):
+    try:
+        safe_relative(text)
+    except UnsafeExportPath:
         return None
-    return text, parts
+    return text, tuple(text.split("/"))
 
 
 def _resolve_inside(root: Path, relative: tuple[str, tuple[str, ...]] | None) -> Path | None:
     if relative is None:
         return None
-    candidate = root.joinpath(*relative[1]).resolve(strict=False)
     try:
+        candidate = safe_new_path(root.joinpath(*relative[1]))
         candidate.relative_to(root)
-    except ValueError:
+    except (ValueError, OSError):
         return None
     return candidate
 
@@ -99,13 +112,17 @@ def _newline_problem(text: str, label: str) -> str | None:
     return None
 
 
-def _text_result(item: dict[str, Any], source: Path | None, blob: bytes | None, read_error: OSError | None) -> dict[str, Any]:
+def _text_result(
+    item: dict[str, Any], source: Path | None, blob: bytes | None, read_error: OSError | None
+) -> dict[str, Any]:
     relative = _relative_path(item.get("path"))
     quote = item.get("quote")
     if relative is None or not isinstance(quote, str) or not quote.strip() or not _valid_range(item):
         return _invalid_reference()
     if source is None:
-        return _invalid_reference("Фактически разрешённый путь выходит за корень выгрузки; файл не читался.")
+        return _invalid_reference(
+            "Путь выходит за корень выгрузки, содержит ссылку или небезопасный компонент; файл не читался."
+        )
     if read_error is not None:
         return {"status": "needs_local_review", "message": f"Файл не прочитан: {read_error}."}
     if blob is None:
@@ -116,7 +133,10 @@ def _text_result(item: dict[str, Any], source: Path | None, blob: bytes | None, 
     try:
         text = blob.decode("utf-8-sig")
     except UnicodeDecodeError:
-        return {"status": "needs_local_review", "message": "Файл не является UTF-8; кодировку и строки нужно сверить локально."}
+        return {
+            "status": "needs_local_review",
+            "message": "Файл не является UTF-8; кодировку и строки нужно сверить локально.",
+        }
     newline_problem = _newline_problem(text, "файле") or _newline_problem(quote, "цитате")
     if newline_problem is not None:
         return {"status": "needs_local_review", "message": newline_problem}
@@ -154,10 +174,11 @@ def _text_result(item: dict[str, Any], source: Path | None, blob: bytes | None, 
     }
 
 
-def _load_manifest(path: Path | None, snapshot_id: str) -> dict[str, str] | None:
+def _load_manifest(path: Path | None, snapshot_id: str, raw: bytes | None) -> dict[str, str] | None:
     if path is None:
         return None
-    payload = _read_json(path)
+    assert raw is not None
+    payload = _read_json(path, raw)
     if payload.get("schema") != MANIFEST_SCHEMA or payload.get("schema_version") != 1:
         raise LinkCheckError("Манифест должен иметь schema=1c-document-passport-citation-files и schema_version=1.")
     if payload.get("snapshot_id") != snapshot_id:
@@ -207,10 +228,11 @@ def _files_result(
     }
 
 
-def _load_module_map(path: Path | None) -> dict[str, list[dict[str, str]]] | None:
+def _load_module_map(path: Path | None, raw: bytes | None) -> dict[str, list[dict[str, str]]] | None:
     if path is None:
         return None
-    payload = _read_json(path)
+    assert raw is not None
+    payload = _read_json(path, raw)
     result = payload.get("result", payload)
     if not isinstance(result, dict) or not isinstance(result.get("modules"), list):
         raise LinkCheckError("Карта модулей должна содержать массив modules.")
@@ -256,11 +278,34 @@ def _owner_result(item: dict[str, Any], modules: dict[str, list[dict[str, str]]]
     }
 
 
+def _qualified_capture(root: Path, path: Path) -> dict[str, str]:
+    """Verify a declared freeze and bind its exact bytes, not just a label."""
+    before = read_verified_file(path)
+    spec = importlib.util.spec_from_file_location("_link_preflight", Path(__file__).with_name("35_export_preflight.py"))
+    assert spec is not None and spec.loader is not None
+    preflight = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(preflight)
+    try:
+        checked = preflight.verify(root, path)
+    except (ValueError, OSError) as exc:
+        raise LinkCheckError(f"Не удалось проверить capture: {exc}") from exc
+    if checked.get("status") != "unchanged" or checked.get("completeness_confirmed") is not True:
+        raise LinkCheckError("Исходный квалифицированный срез изменился или не подтверждён.")
+    if read_verified_file(path) != before:
+        raise LinkCheckError("Capture изменился во время проверки.")
+    return {
+        "preflight_sha256": hashlib.sha256(before).hexdigest(),
+        "snapshot_manifest_sha256": checked["current_manifest_sha256"],
+    }
+
+
 def check_links(
     findings_path: Path,
     export_root: Path,
     manifest_path: Path | None = None,
     module_map_path: Path | None = None,
+    *,
+    preflight_path: Path | None = None,
 ) -> dict[str, Any]:
     """Построить отчёт по ссылкам, ничего не меняя во входном findings.json."""
 
@@ -280,11 +325,17 @@ def check_links(
     findings = payload.get("findings")
     if not isinstance(findings, list):
         raise LinkCheckError("findings должен быть массивом.")
-    root = export_root.resolve(strict=True)
+    try:
+        root = safe_existing_path(export_root)
+    except (UnsafeExportPath, OSError) as exc:
+        raise LinkCheckError("Корень выгрузки недоступен или содержит небезопасную ссылку.") from exc
     if not root.is_dir():
         raise LinkCheckError("Корень выгрузки должен быть папкой.")
-    manifest = _load_manifest(manifest_path, snapshot["id"])
-    modules = _load_module_map(module_map_path)
+    capture_binding = _qualified_capture(root, preflight_path) if preflight_path is not None else {}
+    manifest_bytes = read_verified_file(manifest_path) if manifest_path is not None else None
+    module_map_bytes = read_verified_file(module_map_path) if module_map_path is not None else None
+    manifest = _load_manifest(manifest_path, snapshot["id"], manifest_bytes)
+    modules = _load_module_map(module_map_path, module_map_bytes)
 
     results: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -301,11 +352,12 @@ def check_links(
         read_error: OSError | None = None
         if source is not None:
             try:
-                blob = source.read_bytes()
+                safe_existing_path(source)
+                blob = read_verified_file(source)
             except FileNotFoundError:
                 pass
-            except OSError as exc:
-                read_error = exc
+            except (UnsafeExportPath, OSError):
+                read_error = OSError("путь или файл изменился, недоступен либо небезопасен")
         results.append(
             {
                 "id": finding_id,
@@ -315,12 +367,19 @@ def check_links(
                 "owner": _owner_result(item, modules),
             }
         )
+    if preflight_path is not None and _qualified_capture(root, preflight_path) != capture_binding:
+        raise LinkCheckError("Срез или capture изменился во время проверки ссылок.")
     return {
         "schema": REPORT_SCHEMA,
         "schema_version": 1,
         "snapshot_id": snapshot["id"],
         "provenance": provenance,
         "findings_sha256": findings_sha256,
+        "evidence_binding": {
+            "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest() if manifest_bytes is not None else None,
+            "module_map_sha256": hashlib.sha256(module_map_bytes).hexdigest() if module_map_bytes is not None else None,
+            **capture_binding,
+        },
         "scope": {
             "text_coverage": "findings_with_citations_only",
             "manifest_coverage": "not_checked" if manifest is None else "listed_cited_files_only",
@@ -344,10 +403,12 @@ def _same_path(left: Path, right: Path) -> bool:
 
 
 def _create_new_file(destination: Path, data: bytes) -> None:
+    destination = safe_new_path(destination)
     parent = destination.parent
     if parent.parts:
         parent.mkdir(parents=True, exist_ok=True)
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    safe_existing_path(parent)
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
     if hasattr(os, "O_BINARY"):
         flags |= os.O_BINARY
     descriptor = os.open(os.fspath(destination), flags, 0o600)
@@ -375,28 +436,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--export-root", type=Path, required=True, help="Корень локальной выгрузки")
     parser.add_argument("--manifest", type=Path, help="Манифест SHA-256 только цитируемых файлов")
     parser.add_argument("--module-map", type=Path, help="Карта modules с code_path и extension_name")
+    parser.add_argument("--preflight", type=Path, help="Исходный квалифицированный capture выгрузки")
     parser.add_argument("--output", type=Path, required=True, help="Новый JSON-отчёт; существующий файл не перезаписывается")
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    inputs = [args.findings, *([args.manifest] if args.manifest else []), *([args.module_map] if args.module_map else [])]
+    inputs = [args.findings, *(path for path in (args.manifest, args.module_map, args.preflight) if path is not None)]
     if any(_same_path(args.output, source) for source in inputs):
         print("Отказ: --output совпадает со входным файлом. Вход не изменён.", file=sys.stderr)
         return 1
     if args.output.exists():
         print(f"Отказ: отчёт уже существует и не изменён: {args.output}.", file=sys.stderr)
         return 1
-    export_root = args.export_root.resolve(strict=False)
-    if args.output.resolve(strict=False).is_relative_to(export_root):
-        print("Отказ: отчёт внутри корня выгрузки не создаётся; выгрузка остаётся неизменной.", file=sys.stderr)
-        return 1
     try:
-        report = check_links(args.findings, args.export_root, args.manifest, args.module_map)
+        export_root = safe_existing_path(args.export_root)
+        output = safe_new_path(args.output)
+        if output.is_relative_to(export_root):
+            print("Отказ: отчёт внутри корня выгрузки не создаётся; выгрузка остаётся неизменной.", file=sys.stderr)
+            return 1
+        report = check_links(args.findings, export_root, args.manifest, args.module_map, preflight_path=args.preflight)
         text = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
-        _create_new_file(args.output, text.encode("utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError, LinkCheckError) as exc:
+        _create_new_file(output, text.encode("utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError, LinkCheckError, UnsafeExportPath) as exc:
         print(f"Проверка ссылок не выполнена: {exc}", file=sys.stderr)
         return 1
     return 0

@@ -2,11 +2,17 @@
   'use strict';
 
   const Review = window.WorkbenchReview;
+  const Decisions = window.WorkbenchDecisions;
   const $ = (id) => document.getElementById(id);
   const state = {
     findings: null,
     findingsBytes: null,
     report: null,
+    reportBytes: null,
+    decisionContext: null,
+    decisionJournal: null,
+    decisionBusy: false,
+    decisionRenderedId: null,
     binding: { status: 'no-report', expected: null, actual: null },
     joined: null,
     rows: [],
@@ -41,6 +47,7 @@
     state.findings = null;
     state.findingsBytes = null;
     state.report = null;
+    clearDecisions();
     state.binding = { status: 'no-report', expected: null, actual: null };
     state.joined = null;
     state.rows = [];
@@ -74,6 +81,11 @@
   }
 
   function selectRow(id, focus) {
+    if (state.selectedId !== id) {
+      $('decision-note').value = '';
+      $('decision-status').value = 'unresolved';
+      $('decision-kind').value = '';
+    }
     state.selectedId = id;
     renderList();
     renderDetail();
@@ -258,6 +270,7 @@
     $('source-link').placeholder = row.link ? '' : 'Ссылка недоступна: проверьте путь и диапазон строк';
     $('copy-link').disabled = !row.link;
     text('link-hint', row.link ? 'Схема фиксирована: source://. Путь не открывается.' : 'Небезопасный или отсутствующий путь не превращается в ссылку.');
+    renderDecisions();
   }
 
   function renderAll() {
@@ -313,6 +326,7 @@
     const findings = state.findings;
     const findingsBytes = state.findingsBytes;
     state.report = null;
+    clearDecisions();
     state.joined = null;
     state.binding = { status: 'pending', expected: null, actual: null };
     text('report-state', fileName(file) + ' · проверка SHA-256');
@@ -339,6 +353,7 @@
       const joined = Review.joinReport(findings, report);
       state.joined = joined;
       if (binding.status === 'matched') {
+        state.reportBytes = local.bytes;
         text('report-state', fileName(file) + ' · SHA-256 совпал');
         $('report-state').className = 'file-state ok';
       } else if (binding.status === 'legacy') {
@@ -362,6 +377,140 @@
       renderAll();
       showError('link-check.json не применён. ' + error.message);
     }
+  }
+
+  function clearDecisions() {
+    state.reportBytes = null;
+    state.decisionContext = null;
+    state.decisionJournal = null;
+    state.decisionBusy = false;
+    state.decisionRenderedId = null;
+    $('decision-form').hidden = true;
+    $('decision-note').value = '';
+    $('decision-status').value = 'unresolved';
+    $('decision-kind').value = '';
+  }
+
+  function renderDecisions() {
+    const ready = Boolean(Decisions && state.binding.status === 'matched' && state.reportBytes);
+    $('prepare-decisions').disabled = !ready || state.decisionBusy || Boolean(state.decisionContext);
+    $('decision-form').hidden = !state.decisionContext;
+    if (!state.decisionContext) {
+      text('decision-state', ready ? 'Связанная пара готова. Начните отдельный журнал.' : 'Требуется связанная по SHA-256 пара файлов.');
+      return;
+    }
+    const kind = $('decision-kind');
+    if (state.decisionRenderedId !== state.selectedId) {
+      state.decisionRenderedId = state.selectedId;
+      $('decision-note').value = '';
+      $('decision-status').value = 'unresolved';
+      kind.value = '';
+    }
+    const priorChoice = kind.value;
+    kind.replaceChildren();
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Выберите тип';
+    kind.append(placeholder);
+    const kinds = Decisions.allowedKinds(state.decisionContext, state.selectedId);
+    for (const value of kinds) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = value;
+      kind.append(option);
+    }
+    kind.value = kinds.includes(priorChoice) ? priorChoice : '';
+    kind.disabled = state.decisionBusy || $('decision-status').value !== 'accepted';
+    const accepted = $('decision-status').querySelector && $('decision-status').querySelector('[value="accepted"]');
+    if (accepted) accepted.disabled = !kinds.length;
+    if (!kinds.length && $('decision-status').value === 'accepted') {
+      $('decision-status').value = 'unresolved';
+      kind.disabled = true;
+    }
+    $('record-decision').disabled = state.decisionBusy || !state.selectedId;
+    $('import-decisions').disabled = state.decisionBusy || state.decisionJournal.events.length > 0;
+    $('export-decisions').disabled = state.decisionBusy || !state.decisionJournal.events.length;
+    const previous = state.decisionJournal.events.filter((item) => item.id === state.selectedId).at(-1);
+    text('decision-latest', previous ? 'Последнее решение: ' + previous.status + ' · ' + previous.note : 'Решений по этой записи ещё нет.');
+    text('decision-state', 'Записей истории: ' + state.decisionJournal.events.length + '. Исходные статусы не изменены.');
+  }
+
+  async function prepareDecisions() {
+    if (!state.reportBytes || state.binding.status !== 'matched' || state.decisionBusy || state.decisionContext) return;
+    const generation = importGeneration;
+    const findingsBytes = state.findingsBytes;
+    const reportBytes = state.reportBytes;
+    state.decisionBusy = true;
+    renderDecisions();
+    try {
+      const context = await Decisions.bind(findingsBytes, reportBytes, window.crypto && window.crypto.subtle);
+      if (generation !== importGeneration) return;
+      state.decisionContext = context;
+      state.decisionJournal = Decisions.empty(context);
+    } catch (error) {
+      if (generation === importGeneration) showError('Журнал решений не открыт. ' + error.message);
+    } finally {
+      if (generation === importGeneration) {
+        state.decisionBusy = false;
+        renderDecisions();
+      }
+    }
+  }
+
+  function recordDecision() {
+    if (!state.decisionContext || state.decisionBusy) return;
+    const status = $('decision-status').value;
+    try {
+      state.decisionJournal = Decisions.append(state.decisionContext, state.decisionJournal, {
+        id: state.selectedId, status, accepted_kind: status === 'accepted' ? $('decision-kind').value : null,
+        note: $('decision-note').value, at: new Date().toISOString()
+      });
+      $('decision-note').value = '';
+      $('decision-status').value = 'unresolved';
+      $('decision-kind').value = '';
+      clearError();
+      renderDecisions();
+    } catch (error) { showError('Решение не добавлено. ' + error.message); }
+  }
+
+  async function importDecisions(file) {
+    // Never replace an already populated in-memory history.
+    if (!state.decisionContext || state.decisionBusy || state.decisionJournal.events.length) return;
+    const generation = importGeneration;
+    const context = state.decisionContext;
+    state.decisionBusy = true;
+    renderDecisions();
+    try {
+      const local = await readLocal(file);
+      if (generation !== importGeneration || context !== state.decisionContext) return;
+      state.decisionJournal = Decisions.parse(context, local.text);
+      clearError();
+    } catch (error) {
+      if (generation === importGeneration) showError('Журнал решений не импортирован. ' + error.message);
+    } finally {
+      if (generation === importGeneration) {
+        state.decisionBusy = false;
+        renderDecisions();
+      }
+    }
+  }
+
+  function exportDecisions() {
+    if (!state.decisionContext || state.decisionBusy || !state.decisionJournal.events.length) return;
+    try {
+      const journal = Decisions.parse(state.decisionContext, JSON.stringify(state.decisionJournal));
+      const blob = new Blob([JSON.stringify(journal, null, 2) + '\n'], { type: 'application/json' });
+      if (blob.size > MAX_FILE_BYTES) throw new Review.ReviewInputError('Журнал превышает 5 МБ.');
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'operator-decisions-' + window.crypto.randomUUID() + '.json';
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      text('live-status', 'Запрошено скачивание отдельного файла решений; исходные файлы не менялись.');
+    } catch (error) { showError('Журнал решений не выгружен. ' + error.message); }
   }
 
   async function copyLink() {
@@ -413,6 +562,16 @@
     renderList();
     renderDetail();
   });
+  $('prepare-decisions').addEventListener('click', prepareDecisions);
+  $('record-decision').addEventListener('click', recordDecision);
+  $('decision-status').addEventListener('change', renderDecisions);
+  $('import-decisions').addEventListener('click', () => $('decisions-file').click());
+  $('decisions-file').addEventListener('change', async (event) => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (file) await importDecisions(file);
+  });
+  $('export-decisions').addEventListener('click', exportDecisions);
   $('copy-link').addEventListener('click', copyLink);
   $('source-link').addEventListener('focus', (event) => event.target.select());
 }());

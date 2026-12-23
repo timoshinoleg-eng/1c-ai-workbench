@@ -1,5 +1,5 @@
 ﻿# Локальная проверка scripts\34_collect_passport_review.ps1.
-# В CI не входит: workflows этот файл не запускают.
+# Запускается из Windows CI после сборки проверенного индексатора.
 [CmdletBinding()]
 param(
   [string]$Binary = "",
@@ -15,7 +15,7 @@ if (-not $Binary) {
   $Binary = Join-Path $RepoRoot "tools\code-index-mcp\target\release\bsl-indexer.exe"
 }
 if (-not $WorkRoot) {
-  $WorkRoot = Join-Path $env:TEMP "1с пилот lf"
+  $WorkRoot = Join-Path $env:TEMP ("1с пилот lf " + [guid]::NewGuid().ToString())
 }
 
 function Assert-True([bool]$Condition, [string]$Message) {
@@ -72,6 +72,7 @@ function Invoke-Launcher {
     [Parameter(Mandatory = $true)][string]$BinaryPath,
     [Parameter(Mandatory = $true)][string]$Output,
     [string]$Pattern,
+    [string]$Preflight,
     [switch]$PassPattern
   )
   $invokeArgs = @{
@@ -83,6 +84,9 @@ function Invoke-Launcher {
   }
   if ($PassPattern) {
     $invokeArgs["Pattern"] = $Pattern
+  }
+  if ($PSBoundParameters.ContainsKey("Preflight")) {
+    $invokeArgs["Preflight"] = $Preflight
   }
   $stdout = @()
   $code = $null
@@ -99,6 +103,32 @@ function Invoke-Launcher {
   }
 }
 
+# Execute the actual argument quoting and ProcessStartInfo helpers without
+# entering the wrapper or starting the indexer. The child records argv exactly.
+$tokens = $null
+$parseErrors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Launcher, [ref]$tokens, [ref]$parseErrors)
+Assert-True ($parseErrors.Count -eq 0) "Скрипт не проходит синтаксический разбор"
+foreach ($name in @("Quote-WindowsArgument", "Invoke-Collector")) {
+  $definition = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+  Assert-True ($null -ne $definition) "Нет функции $name"
+  . ([scriptblock]::Create($definition.Extent.Text))
+}
+$argTemp = Join-Path ([IO.Path]::GetTempPath()) ("wb-argv-" + [guid]::NewGuid().ToString() + ".json")
+$probeArguments = @('C:\путь с пробелом\', 'C:\кириллица\значение ', 'a\\"b', '', 'quoted"word', 'tail\\')
+try {
+  $argCode = Invoke-Collector (Get-Command python).Source (@('-c', 'import sys,json; open(sys.argv[1],"x",encoding="utf-8").write(json.dumps(sys.argv[2:],ensure_ascii=False))', $argTemp) + $probeArguments)
+  Assert-True ($argCode -eq 0) "Проверка argv завершилась кодом $argCode"
+  $received = @(ConvertFrom-Json (Read-Utf8 $argTemp))
+  Assert-True ($received.Count -eq $probeArguments.Count) "Число аргументов изменилось"
+  for ($i = 0; $i -lt $received.Count; $i++) {
+    Assert-True ($received[$i] -ceq $probeArguments[$i]) "Аргумент $i изменился"
+  }
+} finally {
+  if (Test-Path -LiteralPath $argTemp) { Remove-Item -LiteralPath $argTemp }
+}
+Write-Output "CASE windows-argv exact"
+
 Assert-True (Test-Path -LiteralPath $Launcher) "Нет лаунчера: $Launcher"
 Assert-True (Test-Path -LiteralPath $Fixture) "Нет публичной фикстуры: $Fixture"
 Assert-True (Test-Path -LiteralPath $Binary) "Нет штатного bsl-indexer.exe: $Binary"
@@ -107,10 +137,18 @@ $launcherText = Read-Utf8 $Launcher
 Assert-True (-not $launcherText.Contains("ОстаткиПроб|ЦеныПроб")) "Лаунчер всё ещё содержит демо-фильтр по умолчанию."
 Assert-True ($launcherText.Contains('ContainsKey("Pattern")')) "Лаунчер не отличает явный -Pattern от его отсутствия."
 
-$collectorText = Read-Utf8 $Collector
-Assert-True ($collectorText -match '--pattern", default="([^"]+)"') "В сборщике не найден общий шаблон поиска."
-$generalPattern = $Matches[1]
-Assert-True ($generalPattern -ne "ОстаткиПроб|ЦеныПроб|Выполнить") "Общий шаблон сборщика совпал с демо-фильтром."
+# The default comes from the user-visible contract, not brittle Python-source
+# formatting. Assert the runtime run.json field against it.
+$generalPattern = "Движения|Регистры|Выполнить|Вычислить"
+
+function Read-RawGrepResponses([string]$OutputRoot) {
+  $raw = Join-Path $OutputRoot "raw"
+  $responses = @(Get-ChildItem -LiteralPath $raw -File | Where-Object {
+    $_.Name -match '^grep_code(\.target-[0-9]+)?\.stdio\.json$'
+  } | Sort-Object Name)
+  Assert-True ($responses.Count -gt 0) "Не сохранено ни одного сырого grep_code"
+  return (($responses | ForEach-Object { Read-Utf8 $_.FullName }) -join "`n")
+}
 
 $version = (& $Binary --version 2>&1 | ForEach-Object { "$_" }) -join "`n"
 Assert-True ($version -match "0\.45\.0") "Ожидался штатный Workbench 0.45.0, получено: $version"
@@ -119,7 +157,7 @@ $sourceHashes = Get-TreeHashes $Fixture
 $export = Join-Path $WorkRoot "выгрузка приход"
 $filteredOutput = Join-Path $WorkRoot "результаты явный фильтр"
 if (Test-Path -LiteralPath $WorkRoot) {
-  Remove-Item -LiteralPath $WorkRoot -Recurse -Force
+  throw "Выберите новый WorkRoot для теста; существующие результаты не удаляются."
 }
 New-Item -ItemType Directory -Force -Path $export | Out-Null
 Get-ChildItem -LiteralPath $Fixture -Force | Copy-Item -Destination $export -Recurse -Force
@@ -128,44 +166,33 @@ Assert-True (Test-Path -LiteralPath $copiedModule) "Публичный моду�
 $exportHashes = Get-TreeHashes $export
 
 $candidate = "Движения.ОстаткиТоваров.Добавить"
-$reviewPath = $null
-$promotedOutput = $null
-$promoted = $false
-foreach ($attempt in 1..12) {
-  $output = Join-Path $WorkRoot ("результаты без фильтра {0}" -f $attempt)
-  $plain = Invoke-Launcher -ExportRoot $export -Document "Document.ПриходТовара" -BinaryPath $Binary -Output $output
-  $grepPath = Join-Path $output "raw\grep_code.stdio.json"
-  $runPath = Join-Path $output "run.json"
-  Assert-True (Test-Path -LiteralPath $grepPath) "Попытка $attempt не сохранила grep_code"
-  $grepText = Read-Utf8 $grepPath
-  Assert-True ($grepText.Contains($candidate)) "Попытка $attempt : общий поиск не нашёл $candidate"
-  Assert-True ($grepText.Contains("Documents/ПриходТовара/Ext/ObjectModule.bsl")) "Попытка $attempt : grep не указывает модуль ПриходТовара"
-  $run = (Read-Utf8 $runPath) | ConvertFrom-Json
-  Assert-True ($run.pattern -eq $generalPattern) "Попытка $attempt : pattern='$($run.pattern)', ожидался '$generalPattern'"
-  $review = Read-Utf8 (Join-Path $output "review.md")
-  Assert-True ($review.Contains("Document.ПриходТовара")) "Попытка $attempt : отчёт не называет документ"
-  Assert-True (-not $review.Contains("ПеремещениеПроб")) "Попытка $attempt подмешала демо-документ"
-  Assert-True (-not $review.Contains("ОстаткиПроб")) "Попытка $attempt подмешала демо-регистр"
-  if ($review.Contains($candidate)) {
-    $reviewPath = Join-Path $output "review.md"
-    $promotedOutput = $output
-    $promoted = $true
-    Assert-True ($plain.Code -eq 0) "Штатный сбор показал код-кандидат, но код процесса $($plain.Code)"
-    Assert-True ($plain.Stdout.Contains("REVIEW=$reviewPath")) "Штатный сбор не напечатал REVIEW"
-    Assert-True ($plain.Stdout.Contains("EXIT=0")) "Штатный сбор не напечатал EXIT=0"
-    Write-Output "CASE stock attempt=$attempt exit=0 review=$reviewPath"
-    break
-  }
-  Write-Output "ATTEMPT $attempt grep found candidate; review waits for profile tools"
-}
-Assert-True $promoted "Двенадцать запусков без -Pattern нашли строку в grep_code, но review.md так и не показал код-кандидат."
+$promotedOutput = Join-Path $WorkRoot "результаты без фильтра"
+$plain = Invoke-Launcher -ExportRoot $export -Document "Document.ПриходТовара" -BinaryPath $Binary -Output $promotedOutput
+$grepText = Read-RawGrepResponses $promotedOutput
+$runPath = Join-Path $promotedOutput "run.json"
+$run = (Read-Utf8 $runPath) | ConvertFrom-Json
+$reviewPath = Join-Path $promotedOutput "review.md"
+$review = Read-Utf8 $reviewPath
+Assert-True ($plain.Code -eq 0) "Штатный сбор завершился кодом $($plain.Code)"
+Assert-True ($grepText.Contains($candidate)) "Общий поиск не нашёл $candidate"
+Assert-True ($grepText.Contains("Documents/ПриходТовара/Ext/ObjectModule.bsl")) "grep не указывает модуль ПриходТовара"
+Assert-True ($run.pattern -eq $generalPattern) "pattern='$($run.pattern)', ожидался '$generalPattern'"
+Assert-True ($run.preflight_status -eq "exploratory_unqualified") "Без preflight прогон не должен считаться квалифицированным"
+Assert-True ($review.Contains("Document.ПриходТовара")) "Отчёт не называет документ"
+Assert-True (-not $review.Contains("ПеремещениеПроб")) "Отчёт подмешал демо-документ"
+Assert-True (-not $review.Contains("ОстаткиПроб")) "Отчёт подмешал демо-регистр"
+Assert-True ($review.Contains($candidate)) "Холодный запуск не показал код-кандидат в review.md"
+Assert-True ($plain.Stdout.Contains("REVIEW=$reviewPath")) "Штатный сбор не напечатал REVIEW"
+Assert-True ($plain.Stdout.Contains("EXIT=0")) "Штатный сбор не напечатал EXIT=0"
+Write-Output "CASE stock first-attempt exit=0 review=$reviewPath"
 Assert-SameTree $exportHashes (Get-TreeHashes $export) "Копия публичной фикстуры"
 Assert-SameTree $sourceHashes (Get-TreeHashes $Fixture) "Исходная публичная фикстура"
 
 $explicit = "ТокенКоторогоНетВФикстуре"
 $filtered = Invoke-Launcher -ExportRoot $export -Document "Document.ПриходТовара" -BinaryPath $Binary -Output $filteredOutput -Pattern $explicit -PassPattern
-$filteredGrep = Read-Utf8 (Join-Path $filteredOutput "raw\grep_code.stdio.json")
+$filteredGrep = Read-RawGrepResponses $filteredOutput
 $filteredRun = (Read-Utf8 (Join-Path $filteredOutput "run.json")) | ConvertFrom-Json
+Assert-True ($filtered.Code -eq 0) "Явный фильтр завершился кодом $($filtered.Code)"
 Assert-True ($filteredRun.pattern -eq $explicit) "Явный фильтр не записан в run.json: '$($filteredRun.pattern)'"
 Assert-True (-not $filteredGrep.Contains($candidate)) "Явный фильтр не отключил общий поиск: grep всё ещё содержит код-кандидат"
 Assert-SameTree $exportHashes (Get-TreeHashes $export) "Копия публичной фикстуры после явного фильтра"
@@ -224,6 +251,71 @@ Assert-True (-not (Test-Path -LiteralPath (Join-Path $export "внутри вы�
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $export "внутри выгрузки.exit-code.txt"))) "Нормализация .. поместила файл кода в выгрузку"
 Assert-SameTree $exportHashes (Get-TreeHashes $export) "Выгрузка изменилась после отказов"
 Write-Output "CASE relative-inside exit=1"
+
+# No engine startup is needed for these safety refusals.
+$priorOnly = Join-Path $WorkRoot "результаты старый код"
+$priorSidecar = $priorOnly + ".exit-code.txt"
+[IO.File]::WriteAllBytes($priorSidecar, [byte[]](50, 13, 10))
+$priorBytes = [IO.File]::ReadAllBytes($priorSidecar)
+$prior = Invoke-Launcher -ExportRoot $export -Document "Document.ПриходТовара" -BinaryPath $Binary -Output $priorOnly
+Assert-True ($prior.Code -eq 1) "Существующий sidecar без папки должен блокировать запуск"
+Assert-True (-not (Test-Path -LiteralPath $priorOnly)) "Существующий sidecar не заблокировал сбор"
+Assert-SameBytes $priorBytes ([IO.File]::ReadAllBytes($priorSidecar)) "Существующий sidecar перезаписан"
+
+$drive = [IO.Path]::GetPathRoot($export)
+$rootOutput = Join-Path $WorkRoot "результаты корень диска"
+$rootDenied = Invoke-Launcher -ExportRoot $drive -Document "Document.ПриходТовара" -BinaryPath $Binary -Output $rootOutput
+Assert-True ($rootDenied.Code -eq 1) "Корень диска должен быть отклонён"
+Assert-True (-not (Test-Path -LiteralPath ($rootOutput + ".exit-code.txt"))) "Отказ корня создал sidecar"
+Assert-True (-not (Test-Path -LiteralPath $rootOutput)) "Отказ корня создал папку"
+
+# Junction points inside the export: reject without touching source.
+$junction = Join-Path $WorkRoot "переход в выгрузку"
+New-Item -ItemType Junction -Path $junction -Target $export | Out-Null
+try {
+  $aliasOutput = Join-Path $junction "результаты"
+  $aliasDenied = Invoke-Launcher -ExportRoot $export -Document "Document.ПриходТовара" -BinaryPath $Binary -Output $aliasOutput
+  Assert-True ($aliasDenied.Code -eq 1) "Junction в выгрузку не отклонён"
+  Assert-True (-not (Test-Path -LiteralPath ($aliasOutput + ".exit-code.txt"))) "Junction позволил запись в выгрузку"
+  Assert-SameTree $exportHashes (Get-TreeHashes $export) "Выгрузка через junction"
+} finally {
+  [IO.Directory]::Delete($junction)
+}
+
+# A dangling sidecar link must not create its missing target. Windows may
+# restrict symlink creation to elevated/developer-mode sessions; report skip.
+$danglingOutput = Join-Path $WorkRoot "результаты висячая ссылка"
+$danglingSidecar = $danglingOutput + ".exit-code.txt"
+$missingTarget = Join-Path $WorkRoot "отсутствующая цель.txt"
+$madeLink = $false
+try {
+  New-Item -ItemType SymbolicLink -Path $danglingSidecar -Target $missingTarget -ErrorAction Stop | Out-Null
+  $madeLink = $true
+} catch {
+  Write-Output "CASE dangling-sidecar SKIP (создание ссылки недоступно)"
+}
+if ($madeLink) {
+  try {
+    $danglingDenied = Invoke-Launcher -ExportRoot $export -Document "Document.ПриходТовара" -BinaryPath $Binary -Output $danglingOutput
+    Assert-True ($danglingDenied.Code -eq 1) "Висячая ссылка sidecar не отклонена"
+    Assert-True (-not (Test-Path -LiteralPath $missingTarget)) "Висячая ссылка создала целевой файл"
+    Assert-True (-not (Test-Path -LiteralPath $danglingOutput)) "Висячая ссылка не заблокировала сбор"
+    Write-Output "CASE dangling-sidecar exit=1"
+  } finally {
+    [IO.File]::Delete($danglingSidecar)
+  }
+}
+
+# Collector must receive the exact optional report path, not fabricate a report.
+$preflightReport = Join-Path $WorkRoot "неверный отчёт preflight.json"
+[IO.File]::WriteAllBytes($preflightReport, [byte[]](123,125))
+$preflightBytes = [IO.File]::ReadAllBytes($preflightReport)
+$preflightOutput = Join-Path $WorkRoot "результаты неверный preflight"
+$preflightDenied = Invoke-Launcher -ExportRoot $export -Document "Document.ПриходТовара" -BinaryPath $Binary -Output $preflightOutput -Preflight $preflightReport
+Assert-True ($preflightDenied.Code -ne 0) "Невалидный preflight не должен давать успех"
+Assert-SameBytes $preflightBytes ([IO.File]::ReadAllBytes($preflightReport)) "Скрипт подменил отчёт preflight"
+Assert-True ($plain.Stdout.Contains("MODE=EXPLORATORY")) "Без preflight нет явного сообщения о разведочном запуске"
+Assert-SameTree $exportHashes (Get-TreeHashes $export) "Выгрузка после preflight"
 
 Write-Output "SEARCH_OK pattern=$generalPattern review=$reviewPath"
 exit 0

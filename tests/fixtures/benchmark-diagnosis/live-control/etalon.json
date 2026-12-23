@@ -1,0 +1,23 @@
+{
+  "question_id": "synth-posting-base-line2",
+  "owner": "база",
+  "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+  "line_start": 2,
+  "line_end": 2,
+  "quote": "    Движения.ОстаткиПроб.Записывать = Истина;",
+  "other_owner": {
+    "owner": "расширение",
+    "path": "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+    "line_start": 2,
+    "line_end": 2,
+    "quote": "    Движения.ОстаткиПроб.Записывать = Истина;"
+  },
+  "needed_tool": "grep_code",
+  "needed_arguments": {
+    "repo": "onec",
+    "regex": "Движения\\.ОстаткиПроб\\.Записывать",
+    "path_glob": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"
+  },
+  "recorded_before_tool_call": true,
+  "fixture": "tests/fixtures/passport-demo-dump"
+}

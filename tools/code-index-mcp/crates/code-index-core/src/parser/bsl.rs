@@ -10,6 +10,14 @@ impl BslParser {
     pub fn new() -> Self {
         BslParser
     }
+
+    /// Strict parsing for an audit that relies on complete module evidence.
+    /// Ordinary indexing retains its tolerant behavior; audit mode reports
+    /// binary input, timeout and syntax-error trees rather than treating them
+    /// as fully parsed modules. It also examines stacked method annotations.
+    pub fn parse_for_audit(&self, source: &str) -> Result<ParseResult> {
+        parse_bsl_impl(source, true)
+    }
 }
 
 impl LanguageParser for BslParser {
@@ -56,12 +64,37 @@ fn find_child_by_kind<'a>(
 fn extract_directive(
     node: tree_sitter::Node,
     source: &[u8],
+    audit_mode: bool,
 ) -> (Option<String>, Option<String>, Option<String>) {
-    let prev = match node.prev_sibling() {
-        Some(p) if p.kind() == "preprocessor" => p,
-        _ => return (None, None, None),
-    };
+    let mut prev = node.prev_sibling();
+    let mut nearest = (None, None, None);
+    while let Some(sibling) = prev {
+        prev = sibling.prev_sibling();
+        if audit_mode && matches!(sibling.kind(), "comment" | "line_comment") {
+            continue;
+        }
+        if sibling.kind() != "preprocessor" {
+            break;
+        }
+        let directive = directive_from_preprocessor(sibling, source);
+        if directive.0.is_none() {
+            // A region/conditional preprocessor is not a method annotation.
+            break;
+        }
+        if !audit_mode || directive.1.is_some() {
+            return directive;
+        }
+        if nearest.0.is_none() {
+            nearest = directive;
+        }
+    }
+    nearest
+}
 
+fn directive_from_preprocessor(
+    prev: tree_sitter::Node,
+    source: &[u8],
+) -> (Option<String>, Option<String>, Option<String>) {
     let annotation = match find_child_by_kind(prev, "annotation") {
         Some(a) => a,
         None => return (None, None, None),
@@ -102,15 +135,19 @@ struct VisitContext<'a> {
     functions: Vec<ParsedFunction>,
     calls: Vec<ParsedCall>,
     variables: Vec<ParsedVariable>,
+    audit_mode: bool,
+    incomplete: bool,
 }
 
 impl<'a> VisitContext<'a> {
-    fn new(source: &'a [u8]) -> Self {
+    fn new(source: &'a [u8], audit_mode: bool) -> Self {
         VisitContext {
             source,
             functions: Vec::new(),
             calls: Vec::new(),
             variables: Vec::new(),
+            audit_mode,
+            incomplete: false,
         }
     }
 }
@@ -125,6 +162,7 @@ fn visit_node(
 ) {
     // Ограничение глубины для защиты от переполнения стека
     if depth > 80 {
+        ctx.incomplete = true;
         return;
     }
 
@@ -165,6 +203,7 @@ fn visit_proc_or_func(node: tree_sitter::Node, ctx: &mut VisitContext, proc_type
         .unwrap_or_default();
 
     if name.is_empty() {
+        ctx.incomplete = true;
         return;
     }
 
@@ -189,7 +228,7 @@ fn visit_proc_or_func(node: tree_sitter::Node, ctx: &mut VisitContext, proc_type
 
     // Директива компиляции + переопределение расширения (annotation лежит в
     // ПРЕДЫДУЩЕМ соседе-preprocessor, не внутри самой процедуры/функции)
-    let (directive, override_type, override_target) = extract_directive(node, source);
+    let (directive, override_type, override_target) = extract_directive(node, source, ctx.audit_mode);
 
     // Метаинформация BSL в docstring: тип + директива + экспорт + переопределение
     let docstring = {
@@ -378,9 +417,16 @@ fn empty_parse_result(source: &str) -> ParseResult {
 }
 
 fn parse_bsl(source: &str) -> Result<ParseResult> {
+    parse_bsl_impl(source, false)
+}
+
+fn parse_bsl_impl(source: &str, audit_mode: bool) -> Result<ParseResult> {
     // Защита 1: двоичный .bsl (EDT-защищённые модули) — не отдаём в tree-sitter,
     // иначе он деградирует на бесструктурном вводе и вешает индексацию.
     if looks_binary(source) {
+        if audit_mode {
+            return Err(anyhow!("binary BSL input"));
+        }
         return Ok(empty_parse_result(source));
     }
 
@@ -406,10 +452,14 @@ fn parse_bsl(source: &str) -> Result<ParseResult> {
 
     let tree = match ts_parser.parse(for_parser.as_ref(), None) {
         Some(t) => t,
+        None if audit_mode => return Err(anyhow!("BSL parser timeout")),
         None => return Ok(empty_parse_result(source)),
     };
 
     let root = tree.root_node();
+    if audit_mode && root.has_error() {
+        return Err(anyhow!("BSL syntax tree contains errors"));
+    }
     let source_bytes = source.as_bytes();
 
     // Хеш AST
@@ -419,10 +469,14 @@ fn parse_bsl(source: &str) -> Result<ParseResult> {
     let lines_total = source.lines().count();
 
     // Обход AST
-    let mut ctx = VisitContext::new(source_bytes);
+    let mut ctx = VisitContext::new(source_bytes, audit_mode);
     let mut cursor = root.walk();
     for child in root.children(&mut cursor) {
         visit_node(child, &mut ctx, None, 0);
+    }
+
+    if audit_mode && ctx.incomplete {
+        return Err(anyhow!("BSL declaration traversal is incomplete"));
     }
 
     Ok(ParseResult {

@@ -5,21 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Сверка результатов 1С — офлайн</title>
+  <link rel="stylesheet" href="shell-theme.css">
   <link rel="stylesheet" href="review.css">
+  <script src="shell-theme.js"></script>
   <script src="review-core.js" defer></script>
+  <script src="decision-core.js" defer></script>
   <script src="review.js" defer></script>
 </head>
 <body>
   <div class="app">
     <header class="topbar">
-      <div>
-        <h1>Сверка результатов</h1>
-        <p>Просмотр существующих материалов проверки</p>
-      </div>
+      <h1>Сверка результатов</h1>
       <span class="offline">Офлайн · без отправки файлов</span>
       <a id="demo-mode" href="index.html">Режим «Имитация»</a>
+      <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false">Тёмная тема</button>
     </header>
 
+    <div class="review-mode-note" role="note">Офлайн-сверка · поиск кода доступен отдельно в режиме «Имитация». Файлы не отправляются.</div>
     <main>
       <section class="imports" aria-label="Локальные файлы">
         <div class="import-item">
@@ -118,6 +120,29 @@
               </div>
               <p id="link-hint">Схема фиксирована: source://. Путь не открывается.</p>
             </div>
+            <section class="decision-panel" aria-label="Решения эксперта">
+              <h3>Решения эксперта · отдельный журнал</h3>
+              <p>Решения не изменяют findings.json и не являются готовым паспортом. При смене входных файлов несохранённый журнал сбрасывается.</p>
+              <button type="button" id="prepare-decisions" disabled>Начать журнал решений</button>
+              <p id="decision-state" role="status">Требуется связанная по SHA-256 пара файлов.</p>
+              <div id="decision-form" hidden>
+                <label for="decision-status">Решение по выбранной находке</label>
+                <select id="decision-status">
+                  <option value="unresolved">Требует дальнейшей сверки</option>
+                  <option value="rejected">Отклонить</option>
+                  <option value="accepted">Принять (эксперт сверил смысл)</option>
+                </select>
+                <label for="decision-kind">Тип утверждения при принятии</label>
+                <select id="decision-kind" disabled><option value="">Выберите тип</option></select>
+                <label for="decision-note">Обязательный комментарий эксперта</label>
+                <textarea id="decision-note" rows="2" maxlength="4096"></textarea>
+                <button id="record-decision" type="button">Добавить решение</button>
+                <p id="decision-latest"></p>
+                <button id="import-decisions" type="button">Продолжить сохранённый журнал</button>
+                <input id="decisions-file" type="file" accept=".json,application/json" hidden>
+                <button id="export-decisions" type="button">Скачать новый файл решений</button>
+              </div>
+            </section>
           </article>
         </div>
       </section>

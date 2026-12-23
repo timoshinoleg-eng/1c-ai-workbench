@@ -7,3 +7,12 @@ tools/code-index-mcp/target/** linguist-generated=true diff=bin
 tools/code-index-mcp/Cargo.lock linguist-generated=true
 
 # Vendored skill trees have their own .gitattributes; keep our overrides last
+
+# SHA-256 входных паспортных фикстур считается по точным байтам с LF.
+tests/fixtures/**/*.json text eol=lf
+tests/fixtures/**/*.md text eol=lf
+demo-showcase/passport-review/**/*.json text eol=lf
+demo-showcase/passport-review/**/*.md text eol=lf
+
+# Qualified synthetic freeze binds source bytes across platforms.
+tests/fixtures/passport-demo-dump/** text eol=lf

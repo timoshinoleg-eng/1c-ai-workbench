@@ -46,11 +46,11 @@ function Invoke-HostPython {
 function Assert-OfflineHostPython([hashtable]$PythonSpec) {
   $probe = Invoke-HostPython -PythonSpec $PythonSpec -Arguments @(
     "-c",
-    "import json, struct, sys; print(json.dumps({'major': sys.version_info.major, 'minor': sys.version_info.minor, 'bits': struct.calcsize('P') * 8, 'platform': sys.platform}))"
+    "import json, struct, sys; print(json.dumps({'major': sys.version_info.major, 'minor': sys.version_info.minor, 'bits': struct.calcsize('P') * 8, 'platform': sys.platform, 'implementation': sys.implementation.name}))"
   )
   if ($LASTEXITCODE -ne 0) { throw "Unable to inspect host Python for offline setup." }
   $info = $probe | ConvertFrom-Json
-  if ($info.major -ne 3 -or $info.minor -ne 11 -or $info.bits -ne 64 -or $info.platform -ne "win32") {
+  if ($info.major -ne 3 -or $info.minor -ne 11 -or $info.bits -ne 64 -or $info.platform -ne "win32" -or $info.implementation -ne "cpython") {
     throw "Offline setup requires 64-bit CPython 3.11 on Windows; got Python $($info.major).$($info.minor), $($info.bits)-bit, $($info.platform)."
   }
 }
@@ -80,12 +80,53 @@ function Assert-Wheelhouse([string]$Path) {
     }
   }
   $actualNames = @(
-    Get-ChildItem -LiteralPath $Path -File |
+    Get-ChildItem -LiteralPath $Path -File -Force |
       Where-Object Name -ne "SHA256SUMS.txt" |
       ForEach-Object Name
   )
   if (@(Compare-Object $manifestNames $actualNames).Count -ne 0) {
     throw "Offline wheelhouse manifest does not exactly cover its files: $Path"
+  }
+
+  foreach ($required in @("wheelhouse-metadata.json", "THIRD_PARTY_PYTHON.json", "THIRD_PARTY_NOTICES.txt")) {
+    if ($manifestNames -notcontains $required) { throw "Wheelhouse manifest omits $required" }
+  }
+  foreach ($name in $manifestNames) {
+    if ($name -notlike "*.whl" -and $name -notin @("wheelhouse-metadata.json", "THIRD_PARTY_PYTHON.json", "THIRD_PARTY_NOTICES.txt")) {
+      throw "Unexpected wheelhouse payload: $name"
+    }
+  }
+  $wheelMetadata = Get-Content -LiteralPath (Join-Path $Path "wheelhouse-metadata.json") -Raw | ConvertFrom-Json
+  if ($wheelMetadata.schema_version -ne 1 -or $wheelMetadata.python_abi -ne "cp311" -or
+      $wheelMetadata.architecture -ne "windows-x64" -or
+      $wheelMetadata.python -notmatch '^3\.11\.' -or
+      $wheelMetadata.lock_file -ne "requirements-production.lock" -or
+      $wheelMetadata.lock_sha256 -ne (Get-FileHash -LiteralPath $productionLock -Algorithm SHA256).Hash) {
+    throw "Offline wheelhouse metadata does not match the Windows-x64 CPython 3.11 production lock."
+  }
+  if (@(Get-ChildItem -LiteralPath $Path -Directory -Force).Count -ne 0) {
+    throw "Offline wheelhouse cannot contain subdirectories."
+  }
+  if ($wheelMetadata.wheel_count -ne @(Get-ChildItem -LiteralPath $Path -File -Filter "*.whl").Count -or
+      $wheelMetadata.wheel_count -lt 1) {
+    throw "Offline wheelhouse wheel count mismatch."
+  }
+}
+
+function Assert-OfflineIndexer {
+  if ($IndexerSha256 -notmatch '^[0-9a-fA-F]{64}$') {
+    throw "Offline setup requires -IndexerSha256 from the approved build/release manifest."
+  }
+  if (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
+    throw "Offline setup requires the pre-staged indexer: $binaryPath. No download attempted."
+  }
+  $actual = (Get-FileHash -LiteralPath $binaryPath -Algorithm SHA256).Hash
+  if ($actual -ne $IndexerSha256) {
+    throw "Offline indexer SHA256 mismatch. Expected $IndexerSha256, got $actual."
+  }
+  $version = (& $binaryPath --version 2>$null | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0 -or $version -ne $expectedIndexerVersion) {
+    throw "Offline indexer version mismatch. Expected $expectedIndexerVersion, got $version."
   }
 }
 
@@ -98,8 +139,7 @@ function Install-Requirements([string]$PythonExe) {
     "--require-hashes", "-r", $productionLock
   )
   if ($Offline) {
-    Assert-Wheelhouse $Wheelhouse
-    $installArgs += @("--no-index", "--find-links", $Wheelhouse)
+    $installArgs += @("--no-index", "--find-links", $Wheelhouse, "--only-binary=:all:", "--no-cache-dir")
     Write-Step "Installing locked requirements from verified offline wheelhouse: $Wheelhouse"
   } else {
     Write-Step "Installing locked production requirements from package index"
@@ -109,6 +149,7 @@ function Install-Requirements([string]$PythonExe) {
 }
 
 function Ensure-BslIndexer {
+  if ($Offline) { return } # Verified before any setup work; never download in offline mode.
   if ($SkipBinaryDownload) {
     Write-Step "Skipping bsl-indexer.exe download by request."
     return
@@ -153,9 +194,13 @@ function Ensure-BslIndexer {
 Write-Host "=== 1C AI Workbench Setup ==="
 Write-Host "Root: $root"
 
+if ($Offline) { Assert-OfflineIndexer }
 $pythonSpec = Find-Python
 Write-Ok "Host Python: $($pythonSpec.Command) $($pythonSpec.Args -join ' ')"
-if ($Offline) { Assert-OfflineHostPython $pythonSpec }
+if ($Offline) {
+  Assert-OfflineHostPython $pythonSpec
+  Assert-Wheelhouse $Wheelhouse
+}
 
 if ($RecreateVenv -and (Test-Path -LiteralPath $venvDir)) {
   Write-Step "Removing existing .venv"
@@ -170,9 +215,10 @@ if (-not (Test-Path -LiteralPath $venvPython)) {
 
 if (-not (Test-Path -LiteralPath $venvPython)) { throw ".venv creation failed: $venvPython" }
 Write-Ok "Using .venv: $venvPython"
+if ($Offline) { Assert-OfflineHostPython @{ Command = $venvPython; Args = @() } }
 
 if ($Offline) {
-  Write-Step "Offline mode: pip upgrade and all network access are disabled."
+  Write-Step "Offline mode: no pip upgrade, package index or binary download. Network isolation must be enforced by the host."
 } else {
   Write-Step "Upgrading pip"
   & $venvPython -m pip install --disable-pip-version-check --upgrade pip

@@ -75,7 +75,7 @@ function Show-Menu {
   Write-Host "Root: $WorkbenchRoot"
   Write-Host "Dump: $DumpPath"
   Write-Host ""
-  Write-Host "1. Run setup"
+  Write-Host "1. Run setup (may use network)"
   Write-Host "2. Run bridge smoke checks"
   Write-Host "3. Show/create dump folder"
   Write-Host "4. Index 1C dump"
@@ -85,6 +85,8 @@ function Show-Menu {
   Write-Host "8. Show reports"
   Write-Host "9. Open First 10 Minutes"
   Write-Host "10. Open MCP setup assistant"
+  Write-Host "11. Open offline passport review"
+  Write-Host "12. Run offline setup (approved SHA-256)"
   Write-Host "0. Exit"
   Write-Host ""
 }
@@ -156,6 +158,20 @@ while ($true) {
       }
       "10" {
         Open-WorkbenchPath "docs\MCP_SETUP_ASSISTANT.md"
+        Wait-Menu
+      }
+      "11" {
+        Open-WorkbenchPath "prototypes\workbench-desktop\review.html"
+        Wait-Menu
+      }
+      "12" {
+        $approvedSha256 = (Read-Host "Enter the indexer SHA-256 from your verified build manifest").Trim()
+        if ($approvedSha256 -notmatch '^[0-9a-fA-F]{64}$') {
+          throw "An approved 64-character SHA-256 is required. No setup started."
+        }
+        Invoke-WorkbenchCommand "Offline setup" {
+          & (Resolve-WorkbenchPath "scripts\setup.ps1") -WorkbenchRoot $WorkbenchRoot -Offline -SkipBinaryDownload -IndexerSha256 $approvedSha256
+        }
         Wait-Menu
       }
       "0" { return }

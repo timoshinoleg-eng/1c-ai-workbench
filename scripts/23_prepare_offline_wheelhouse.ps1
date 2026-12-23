@@ -24,10 +24,10 @@ if ((Split-Path -Leaf $OutputDir) -notlike "offline-wheelhouse*") {
   throw "Wheelhouse output directory must start with 'offline-wheelhouse': $OutputDir"
 }
 
-$pythonInfo = & $PythonExe -c "import json, platform, struct, sys; print(json.dumps({'version': platform.python_version(), 'major_minor': f'{sys.version_info.major}.{sys.version_info.minor}', 'bits': struct.calcsize('P') * 8, 'platform': sys.platform}))"
+$pythonInfo = & $PythonExe -c "import json, platform, struct, sys; print(json.dumps({'version': platform.python_version(), 'major_minor': f'{sys.version_info.major}.{sys.version_info.minor}', 'bits': struct.calcsize('P') * 8, 'platform': sys.platform, 'implementation': sys.implementation.name}))"
 if ($LASTEXITCODE -ne 0) { throw "Unable to inspect build Python: $PythonExe" }
 $metadata = $pythonInfo | ConvertFrom-Json
-if ($metadata.major_minor -ne "3.11" -or $metadata.bits -ne 64 -or $metadata.platform -ne "win32") {
+if ($metadata.major_minor -ne "3.11" -or $metadata.bits -ne 64 -or $metadata.platform -ne "win32" -or $metadata.implementation -ne "cpython") {
   throw "Offline wheelhouse must be built with 64-bit CPython 3.11 on Windows; got $($metadata.version), $($metadata.bits)-bit, $($metadata.platform)."
 }
 

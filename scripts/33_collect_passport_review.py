@@ -20,7 +20,6 @@ import json
 import os
 import queue
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,10 +31,23 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+try:
+    from export_safety import UnsafeExportPath, copy_verified_snapshot, read_verified_file, safe_existing_path, safe_new_path
+except ModuleNotFoundError:
+    from scripts.export_safety import (
+        UnsafeExportPath,
+        copy_verified_snapshot,
+        read_verified_file,
+        safe_existing_path,
+        safe_new_path,
+    )
+
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE_NAME = "get_object_profile.stdio.json"
 GREP_NAME = "grep_code.stdio.json"
 SUBSCRIPTIONS_NAME = "get_event_subscriptions.stdio.json"
+REQUESTS_NAME = "mcp-requests.json"
+REQUESTS_SCHEMA = "1c-passport-mcp-requests"
 EXIT_INDEX_UNAVAILABLE = 2
 _DYNAMIC = re.compile(r"\b(?:Выполнить|Вычислить)\s*\(", re.IGNORECASE)
 _DIRECT_WRITE = re.compile(r"\bДвижения\.([^\W\d]\w*)\.(?:Добавить|ДобавитьПриход|ДобавитьРасход)\s*\(", re.IGNORECASE)
@@ -59,6 +71,7 @@ importer = _load("passport_import_for_review", ROOT / "scripts" / "30_import_pas
 link_checker = _load("passport_links_for_review", ROOT / "scripts" / "31_check_passport_links.py")
 module_mapper = _load("passport_module_map_for_review", ROOT / "scripts" / "32_profile_to_module_map.py")
 passport_renderer = _load("passport_render_for_review", ROOT / "scripts" / "29_render_document_passport.py")
+preflight = _load("passport_preflight_for_review", ROOT / "scripts" / "35_export_preflight.py")
 
 
 def _gap(what: str, note: str) -> dict[str, str]:
@@ -67,7 +80,9 @@ def _gap(what: str, note: str) -> dict[str, str]:
 
 def _empty_draft(document: str, snapshot_id: str, snapshot_date: str, gaps: list[dict[str, str]]) -> dict[str, Any]:
     """Пустой черновик через существующий импортёр, чтобы сохранить его валидацию."""
-    draft = importer.build_draft({"result": {"full_name": document, "modules": []}}, {"result": {"files": {}}}, snapshot_id, snapshot_date)
+    draft = importer.build_draft(
+        {"result": {"full_name": document, "modules": []}}, {"result": {"files": {}}}, snapshot_id, snapshot_date
+    )
     draft["limits"]["source_gaps"] = gaps
     return draft
 
@@ -89,19 +104,162 @@ def _canonical_document_source(value: object) -> str | None:
         source = source[4:]
     source = source.casefold()
     if source.startswith("documentobject."):
-        source = "document." + source[len("documentobject."):]
-    return source if source.startswith("document.") else None
+        source = "document." + source[len("documentobject.") :]
+    return source if re.fullmatch(r"document\.[^\W\d]\w*", source) else None
 
 
-def _subscription_matches_document(row: dict[str, Any], document: str) -> bool:
-    if row.get("matches_source") is not True:
+def _canonical_defined_type_source(value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    source = value.strip()
+    if source.lower().startswith("cfg:"):
+        source = source[4:]
+    source = source.casefold()
+    return source if re.fullmatch(r"definedtype\.[^\W\d]\w*", source) else None
+
+
+def _subscription_matches_document(row: dict[str, Any], document: str, *, request_bound: bool = False) -> bool:
+    target = _canonical_document_source(document)
+    if target is None or row.get("matches_source") is not True:
         return False
-    matched_source = row.get("matched_source")
-    # Старый источник-filtered ответ содержит только matches_source: true.
-    # Новый ответ позволяет дополнительно сверить фактический объект строки.
-    if matched_source is None:
-        return True
-    return _canonical_document_source(matched_source) == _canonical_document_source(document)
+    if "requested_source" in row and _canonical_document_source(row["requested_source"]) != target:
+        return False
+    source, via = row.get("matched_source"), row.get("matched_via")
+    if _canonical_document_source(source) == target:
+        # The owner-aware Workbench tool returns the concrete member and the
+        # DefinedType name separately. A request-bound row is still only a
+        # draft; do not confuse a DocumentRef member or an unbound claim with it.
+        if via in ("defined_type", "type_set"):
+            defined_type = row.get("defined_type")
+            return (
+                request_bound
+                and _canonical_document_source(row.get("requested_source")) == target
+                and isinstance(defined_type, str)
+                and (
+                    re.fullmatch(r"[^\W\d]\w*", defined_type) is not None
+                    or _canonical_defined_type_source(defined_type) is not None
+                )
+            )
+        # Literal direct source is self-identifying; preserve historical rows
+        # only as drafts, never promote contradictory matched_via/defined_type.
+        return ("matched_via" not in row or via == "exact") and row.get("defined_type") is None
+    if not request_bound:
+        return False
+    if not any(key in row for key in ("matched_source", "matched_via", "defined_type")):
+        return True  # legacy source-filtered response, only for a bound request
+    canonical_type = _canonical_defined_type_source(source)
+    return (
+        via == "defined_type"
+        and canonical_type is not None
+        and canonical_type == _canonical_defined_type_source(row.get("defined_type"))
+    )
+
+
+def _request_entry(request: dict[str, Any], raw_response: bytes) -> dict[str, Any]:
+    return {"request": request, "response_sha256": hashlib.sha256(raw_response).hexdigest()}
+
+
+def _subscription_binding(directory: Path, document: str, raw: bytes) -> tuple[str, str]:
+    """Return bound/unbound/invalid; no hash implies no provenance for type matches."""
+    path = directory / REQUESTS_NAME
+    if not path.is_file():
+        return (
+            "unbound",
+            "Нет сохранённой привязки запроса к ответу подписок; только явный точный источник остаётся черновым.",
+        )
+    try:
+        manifest = json.loads(path.read_bytes())
+        if (
+            manifest["schema"] != REQUESTS_SCHEMA
+            or manifest["schema_version"] != 1
+            or manifest["origin"] not in {"live-stdio", "synthetic-fixture"}
+        ):
+            raise ValueError("неизвестная схема/происхождение")
+        entry = manifest["responses"][SUBSCRIPTIONS_NAME]
+        request = entry["request"]
+        args = request["params"]["arguments"]
+        if (
+            request["jsonrpc"] != "2.0"
+            or request["method"] != "tools/call"
+            or request["params"]["name"] != "get_event_subscriptions"
+            or args["repo"] != "onec"
+            or _canonical_document_source(args["source"]) != _canonical_document_source(document)
+            or _canonical_document_source(document) is None
+        ):
+            raise ValueError("запрос относится к иному инструменту, репозиторию или документу")
+        if entry["response_sha256"] != hashlib.sha256(raw).hexdigest():
+            raise ValueError("SHA-256 исходного ответа не совпал")
+        response = json.loads(raw)
+        if (
+            response.get("jsonrpc") != "2.0"
+            or not isinstance(request["id"], (int, str))
+            or isinstance(request["id"], bool)
+            or type(response.get("id")) is not type(request["id"])
+            or response.get("id") != request["id"]
+        ):
+            raise ValueError("JSON-RPC id не совпал")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return "invalid", f"Некорректная привязка ответа подписок: {exc}; связь не создана."
+    return "bound", "Ответ связан с сохранённым запросом и его SHA-256; это не доказательство подлинности MCP."
+
+
+def _normalized_tool_result(payload: dict[str, Any], tool: str) -> dict[str, Any]:
+    if "jsonrpc" in payload:
+        payload = importer.parse_saved_tool_envelope(payload)
+    return importer._tool_result(payload, tool)
+
+
+def _module_name(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if value.casefold().startswith("commonmodule."):
+        value = value[len("CommonModule.") :]
+    return value if re.fullmatch(r"[^\W\d]\w*", value) else None
+
+
+def _candidate_path(value: object) -> str | None:
+    if not isinstance(value, str) or value != value.strip() or any(char in value for char in "*?[]{}:"):
+        return None
+    relative = link_checker._relative_path(value)
+    return relative[0] if relative else None
+
+
+def _profile_modules(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if profile is None:
+        return []
+    try:
+        result = _normalized_tool_result(profile, "get_object_profile")
+    except (importer.PassportImportError, json.JSONDecodeError):
+        return []
+    modules = result.get("modules")
+    return [row for row in modules if isinstance(row, dict)] if isinstance(modules, list) else []
+
+
+def _handler_candidates(module: object, paths: list[str]) -> list[str]:
+    name = _module_name(module)
+    if name is None:
+        return []
+    suffixes = [
+        ("commonmodules", name.casefold(), "ext", "module.bsl"),
+        ("commonmodules", name.casefold(), "module.bsl"),
+    ]
+    candidates = []
+    for path in paths:
+        candidate = _candidate_path(path)
+        if candidate is None:
+            continue
+        parts = tuple(part.casefold() for part in candidate.split("/"))
+        if any(parts[-len(suffix) :] == suffix for suffix in suffixes) and candidate not in candidates:
+            candidates.append(candidate)
+    return sorted(candidates)
+
+
+def _subscription_response_matches(result: dict[str, Any], document: str) -> bool:
+    return "requested_source" not in result or (
+        _canonical_document_source(document) is not None
+        and _canonical_document_source(result["requested_source"]) == _canonical_document_source(document)
+    )
 
 
 def plan_grep_requests(
@@ -109,38 +267,33 @@ def plan_grep_requests(
     subscriptions: dict[str, Any] | None,
     document: str,
     pattern: str,
+    *,
+    request_bound: bool = False,
+    candidate_paths: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Сначала ограничить поиск модулями документа и известного обработчика."""
-
+    """Limit handler glob queries to actual paths; subscription owner is not handler owner."""
     paths: list[str] = []
 
     def add(path: object) -> None:
-        if isinstance(path, str) and path.strip() and path not in paths:
-            paths.append(path)
+        safe = _candidate_path(path)
+        if safe is not None and safe not in paths:
+            paths.append(safe)
 
-    def normalized(payload: dict[str, Any]) -> dict[str, Any]:
-        try:
-            return importer.parse_saved_tool_envelope(payload)
-        except (importer.PassportImportError, json.JSONDecodeError, KeyError, TypeError):
-            return payload
-
-    if profile is not None:
-        try:
-            result = importer._tool_result(normalized(profile), "get_object_profile")
-        except importer.PassportImportError:
-            result = {}
-        for module in result.get("modules", []):
-            if isinstance(module, dict):
-                add(module.get("code_path"))
+    observed = [row.get("code_path") for row in _profile_modules(profile)]
+    for path in observed:
+        add(path)
+    available = [*paths, *(candidate_paths or [])]
     if subscriptions is not None:
         try:
-            result = _subscription_result(normalized(subscriptions))
-        except (importer.PassportImportError, ReviewCollectionError):
-            result = None
-        if result:
-            for row in result["subscriptions"]:
-                if isinstance(row, dict) and _subscription_matches_document(row, document) and isinstance(row.get("handler_module"), str):
-                    add(f"CommonModules/{row['handler_module']}/Ext/Module.bsl")
+            result = _normalized_tool_result(subscriptions, "get_event_subscriptions")
+        except (importer.PassportImportError, json.JSONDecodeError):
+            result = {}
+        rows = result.get("subscriptions")
+        if isinstance(rows, list) and _subscription_response_matches(result, document):
+            for row in rows:
+                if isinstance(row, dict) and _subscription_matches_document(row, document, request_bound=request_bound):
+                    for path in _handler_candidates(row.get("handler_module"), available):
+                        add(path)
     if not paths:
         return [{"name": GREP_NAME, "arguments": {"repo": "onec", "regex": pattern, "limit": 100}}]
     return [
@@ -152,20 +305,45 @@ def plan_grep_requests(
     ]
 
 
-def _subscription_owner_fields(row: dict[str, Any]) -> dict[str, str]:
-    owner = row.get("owner")
+def _canonical_owner(owner: object) -> str | None:
+    if owner == "":
+        return ""
     if not isinstance(owner, str):
+        return None
+    relative = _candidate_path(owner)
+    if relative != owner or not owner.startswith("extensions/") or len(owner.split("/")) != 2:
+        return None
+    if not owner.split("/")[1].strip():
+        return None
+    return owner
+
+
+def _subscription_owner_fields(row: dict[str, Any]) -> dict[str, str]:
+    owner = _canonical_owner(row.get("owner"))
+    if owner is None:
         return {}
-    owner = owner.strip()
-    if not owner:
-        return {"owner": "base", "extension_name": ""}
-    return {"owner": "extension", "extension_name": owner}
+    if "extension_name" in row and _canonical_owner(row["extension_name"]) != owner:
+        return {}
+    return {"owner": "base" if owner == "" else "extension", "extension_name": owner}
 
 
-def _add_subscription_transition(draft: dict[str, Any], subscriptions: dict[str, Any] | None, document: str) -> None:
+def _add_subscription_transition(
+    draft: dict[str, Any],
+    subscriptions: dict[str, Any] | None,
+    document: str,
+    *,
+    binding: str = "unbound",
+    modules: list[dict[str, Any]] | None = None,
+    candidate_paths: list[str] | None = None,
+) -> None:
     gaps = draft["limits"]["source_gaps"]
     if subscriptions is None:
-        gaps.append(_gap("get_event_subscriptions", "Инструмент get_event_subscriptions недоступен или его сохранённый ответ отсутствует. Это не означает, что подписок нет."))
+        gaps.append(
+            _gap(
+                "get_event_subscriptions",
+                "Инструмент get_event_subscriptions недоступен или его сохранённый ответ отсутствует. Это не означает, что подписок нет.",
+            )
+        )
         return
     try:
         result = _subscription_result(subscriptions)
@@ -173,6 +351,21 @@ def _add_subscription_transition(draft: dict[str, Any], subscriptions: dict[str,
         gaps.append(_gap("get_event_subscriptions", f"Проверка подписок недоступна: {exc}"))
         return
     assert result is not None
+    if binding == "invalid" or not _subscription_response_matches(result, document):
+        gaps.append(
+            _gap(
+                "get_event_subscriptions",
+                "Некорректная привязка запроса или requested_source не соответствует документу; связь не создана.",
+            )
+        )
+        return
+    if binding != "bound":
+        gaps.append(
+            _gap(
+                "get_event_subscriptions",
+                "Нет сохранённой привязки запроса; только явный точный источник рассматривается как черновик.",
+            )
+        )
     incomplete = []
     if result.get("truncated") is True:
         incomplete.append("truncated: true")
@@ -181,53 +374,144 @@ def _add_subscription_transition(draft: dict[str, Any], subscriptions: dict[str,
     if result.get("subscriptions_has_more") is True:
         incomplete.append("subscriptions_has_more: true")
     if incomplete:
-        gaps.append(_gap("get_event_subscriptions", "Ответ подписок неполон (" + ", ".join(incomplete) + "). Видимые строки остаются черновыми; полнота не утверждается."))
+        gaps.append(
+            _gap(
+                "get_event_subscriptions",
+                "Ответ подписок неполон ("
+                + ", ".join(incomplete)
+                + "). Видимые строки остаются черновыми; полнота не утверждается.",
+            )
+        )
+    if result.get("warnings"):
+        gaps.append(
+            _gap(
+                "get_event_subscriptions", "Предупреждения индексатора о подписках сохранены в raw; полнота требует сверки."
+            )
+        )
     rows = [item for item in result["subscriptions"] if isinstance(item, dict)]
     if not rows:
-        gaps.append(_gap("get_event_subscriptions", "В полученном ответе нет подписок для документа. Это не доказательство их отсутствия в конфигурации."))
+        gaps.append(
+            _gap(
+                "get_event_subscriptions",
+                "В полученном ответе нет подписок для документа. Это не доказательство их отсутствия в конфигурации.",
+            )
+        )
         return
-    matching_rows = [row for row in rows if _subscription_matches_document(row, document)]
+    matching_rows = [row for row in rows if _subscription_matches_document(row, document, request_bound=binding == "bound")]
+    if len(matching_rows) != len(rows):
+        gaps.append(
+            _gap(
+                "get_event_subscriptions",
+                "Часть строк не связана с запросом, имеет иной источник или неподдерживаемый тип сопоставления; полнота не утверждается.",
+            )
+        )
     if not matching_rows:
-        gaps.append(_gap("get_event_subscriptions", f"В ответе нет строки с точным источником {document}. Связь документ → подписка → обработчик не создана; источник требует ручной проверки."))
+        gaps.append(
+            _gap(
+                "get_event_subscriptions",
+                f"В ответе нет строки с точным источником {document}. Связь документ → подписка → обработчик не создана; источник требует ручной проверки.",
+            )
+        )
         return
     added = 0
     for row in matching_rows:
         name, event = row.get("name"), row.get("event")
         handler_module, handler_proc = row.get("handler_module"), row.get("handler_proc")
         if not all(isinstance(value, str) and value.strip() for value in (name, event, handler_module, handler_proc)):
-            gaps.append(_gap("get_event_subscriptions", "У подходящей строки нет полного имени, события или обработчика; переход не достроен."))
+            gaps.append(
+                _gap(
+                    "get_event_subscriptions",
+                    "У подходящей строки нет полного имени, события или обработчика; переход не достроен.",
+                )
+            )
             continue
+        candidates = _handler_candidates(
+            handler_module, [*(candidate_paths or []), *(row.get("code_path") for row in (modules or []))]
+        )
+        owner_fields = _subscription_owner_fields(row)
+        if not owner_fields:
+            gaps.append(_gap("get_event_subscriptions", f"Владелец подписки {name} неизвестен; база не подразумевается."))
+        candidates_meta = [
+            item
+            for item in (modules or [])
+            if len(candidates) == 1 and _candidate_path(item.get("code_path")) == candidates[0]
+        ]
+        ambiguous = len(candidates) > 1 or len(candidates_meta) > 1
+        if len(candidates) != 1 or ambiguous:
+            gaps.append(
+                _gap(
+                    "get_event_subscriptions",
+                    f"Путь обработчика {handler_module}.{handler_proc} не разрешён однозначно; полнота поиска кода не утверждается.",
+                )
+            )
         added += 1
         transition: dict[str, Any] = {
-            "id": f"subscription-{added:03d}", "status": "draft", "kind": "subscription_handler_candidate",
-            "subscription": name.strip(), "event": event.strip(), "source": document,
-            "handler_module": handler_module.strip(), "handler_proc": handler_proc.strip(),
-            "module": "CommonModule", "procedure": handler_proc.strip(),
+            "id": f"subscription-{added:03d}",
+            "status": "draft",
+            "kind": "subscription_handler_candidate",
+            "subscription": name.strip(),
+            "event": event.strip(),
+            "source": document,
+            "handler_module": handler_module.strip(),
+            "handler_proc": handler_proc.strip(),
+            "module": "CommonModule",
+            "procedure": handler_proc.strip(),
             "review_note": "Строка соответствует документу по matched_source/matches_source. Ответ не содержит проверяемые путь и границы строк процедуры; цитата не присоединена. Владелец, модуль, процедура и строки требуют ручной проверки.",
-            **_subscription_owner_fields(row),
+            "subscription_owner_scope": "subscription_only",
+            "request_binding": "sha256-request-response" if binding == "bound" else "explicit-source-unbound",
+            "handler_candidate_paths": candidates,
+            "handler_resolution": "ambiguous" if ambiguous else ("candidate" if candidates else "unresolved"),
+            **owner_fields,
         }
+        if len(candidates_meta) == 1:
+            handler_owner = _canonical_owner(candidates_meta[0].get("extension_name"))
+            if handler_owner is not None:
+                transition["handler_owner"] = handler_owner
         if isinstance(row.get("matched_source"), str):
             transition["matched_source"] = row["matched_source"]
         if isinstance(row.get("matched_via"), str):
             transition["matched_via"] = row["matched_via"]
+        if isinstance(row.get("defined_type"), str):
+            transition["defined_type"] = row["defined_type"]
         draft["findings"].append(transition)
     if added:
-        gaps.append(_gap("get_event_subscriptions", "В ответе нет проверяемых путей и диапазонов строк обработчиков. Цитаты grep_code не присоединены к переходам только по совпадению пути; нужна ручная проверка владельца, модуля, процедуры и строк."))
+        gaps.append(
+            _gap(
+                "get_event_subscriptions",
+                "В ответе нет проверяемых путей и диапазонов строк обработчиков. Цитаты grep_code не присоединены к переходам только по совпадению пути; нужна ручная проверка владельца, модуля, процедуры и строк.",
+            )
+        )
 
 
-def build_review_draft(profile: dict[str, Any], grep_code: dict[str, Any], subscriptions: dict[str, Any] | None, document: str, snapshot_id: str, snapshot_date: str) -> dict[str, Any]:
+def build_review_draft(
+    profile: dict[str, Any],
+    grep_code: dict[str, Any],
+    subscriptions: dict[str, Any] | None,
+    document: str,
+    snapshot_id: str,
+    snapshot_date: str,
+    *,
+    subscription_binding: str = "unbound",
+) -> dict[str, Any]:
     """Разделить объявления, код-кандидаты и ручную сверку, не подтверждая ничего."""
     draft = importer.build_draft(profile, grep_code, snapshot_id, snapshot_date)
     if draft["object"]["full_name"] != document:
         raise ReviewCollectionError(f"Профиль относится к {draft['object']['full_name']}, а оператор задал {document}.")
-    declared = {item["register"].rsplit(".", 1)[1]: item["register"] for item in draft["findings"] if item.get("kind") == "register_declaration" and isinstance(item.get("register"), str)}
+    declared = {
+        item["register"].rsplit(".", 1)[1]: item["register"]
+        for item in draft["findings"]
+        if item.get("kind") == "register_declaration" and isinstance(item.get("register"), str)
+    }
     for item in list(draft["findings"]):
         if item.get("kind") != "unclassified":
             continue
         quote = item.get("quote", "")
         if _DYNAMIC.search(quote):
             item["kind"] = "dynamic_call_candidate"
-            dynamic: dict[str, Any] = {"what": f"{item['id']}: динамический вызов", "note": "Цель вызова по сохранённой строке не определена. Нужна ручная сверка; переход не угадан."}
+            dynamic: dict[str, Any] = {
+                "what": f"{item['id']}: динамический вызов",
+                "note": "Цель вызова по сохранённой строке не определена. Нужна ручная сверка; переход не угадан.",
+            }
             for key in ("owner", "extension_name", "module", "path", "line_start", "line_end", "quote"):
                 if key in item:
                     dynamic[key] = item[key]
@@ -239,11 +523,36 @@ def build_review_draft(profile: dict[str, Any], grep_code: dict[str, Any], subsc
             register = declared.get(match.group(1))
             if register is not None:
                 item["register"] = register
-            item["review_note"] = "Текст похож на добавление движения. Это кандидат по grep_code, а не подтверждённая семантика записи."
+            item["review_note"] = (
+                "Текст похож на добавление движения. Это кандидат по grep_code, а не подтверждённая семантика записи."
+            )
         else:
             item["kind"] = "manual_review_candidate"
-    _add_subscription_transition(draft, subscriptions, document)
-    draft["limits"]["source_gaps"].append(_gap("область анализа", "Собраны только материалы полученных ответов MCP; это не полный граф вызовов и не доказательство отсутствия других путей."))
+    grep_result = importer._tool_result(grep_code, "grep_code")
+    if grep_result.get("complete") is False:
+        draft["limits"]["source_gaps"].append(
+            _gap("grep_code", "complete: false; выдача неполна, отсутствие кода не утверждается.")
+        )
+    elif grep_result.get("complete") is not True:
+        draft["limits"]["source_gaps"].append(_gap("grep_code", "Полнота ответа не установлена: нет complete: true."))
+    if grep_result.get("warnings"):
+        draft["limits"]["source_gaps"].append(
+            _gap("grep_code", "Предупреждения индексатора сохранены в raw; полнота требует сверки.")
+        )
+    _add_subscription_transition(
+        draft,
+        subscriptions,
+        document,
+        binding=subscription_binding,
+        modules=_profile_modules(profile),
+        candidate_paths=list(grep_result.get("files", {})),
+    )
+    draft["limits"]["source_gaps"].append(
+        _gap(
+            "область анализа",
+            "Собраны только материалы полученных ответов MCP; это не полный граф вызовов и не доказательство отсутствия других путей.",
+        )
+    )
     for item in draft["findings"]:
         if item.get("status") != "draft":
             raise ReviewCollectionError("Внутренняя ошибка: автоматический сбор изменил статус находки.")
@@ -276,9 +585,18 @@ def render_review(draft: dict[str, Any], link_report: dict[str, Any]) -> str:
     subscriptions = [item for item in findings if item.get("kind") == "subscription_handler_candidate"]
     manual = [item for item in findings if item.get("kind") in {"manual_review_candidate", "dynamic_call_candidate"}]
     gaps = draft["limits"]["source_gaps"]
-    search_incomplete = any("truncated: true" in gap.get("note", "") or "выдача неполна" in gap.get("note", "") for gap in gaps)
+    search_incomplete = any(
+        "truncated: true" in gap.get("note", "") or "выдача неполна" in gap.get("note", "") for gap in gaps
+    )
     index_unavailable = any(gap.get("what") == "index" for gap in gaps)
-    lines = [f"# Материалы для ручной сверки: `{_md(draft['object']['full_name'])}`", "", "Ни одна находка не подтверждена автоматически; status confirmed не устанавливался. Это не полный граф и не утверждение об отсутствии ненайденного кода.", "", "## Объявленные регистры", ""]
+    lines = [
+        f"# Материалы для ручной сверки: `{_md(draft['object']['full_name'])}`",
+        "",
+        "Ни одна находка не подтверждена автоматически; status confirmed не устанавливался. Это не полный граф и не утверждение об отсутствии ненайденного кода.",
+        "",
+        "## Объявленные регистры",
+        "",
+    ]
     if declarations:
         for declaration in declarations:
             register = declaration["register"]
@@ -298,7 +616,9 @@ def render_review(draft: dict[str, Any], link_report: dict[str, Any]) -> str:
             lines.append(_citation_line(item))
             lines.extend(["", "```bsl", *_md(item.get("quote", "")).split("\n"), "```", ""])
     elif index_unavailable:
-        lines.extend(["Код записи не проверен: индекс недоступен. Это диагностический отчёт, а не пустой результат поиска.", ""])
+        lines.extend(
+            ["Код записи не проверен: индекс недоступен. Это диагностический отчёт, а не пустой результат поиска.", ""]
+        )
     elif search_incomplete:
         lines.extend(["Выдача неполна; код записи не проверен полностью. Отсутствие кода не утверждается.", ""])
     else:
@@ -313,12 +633,27 @@ def render_review(draft: dict[str, Any], link_report: dict[str, Any]) -> str:
                 owner_text = f"расширение {_md(item.get('extension_name', ''))}"
             else:
                 owner_text = "не указан — ручная сверка"
-            lines.append(f"- `{_md(item['id'])}` — `{_md(item['subscription'])}`: `{_md(item['source'])}` — `{_md(item['event'])}` → `{_md(item['handler_module'])}.{_md(item['handler_proc'])}`; владелец: {owner_text}.")
+            lines.append(
+                f"- `{_md(item['id'])}` — `{_md(item['subscription'])}`: `{_md(item['source'])}` — `{_md(item['event'])}` → `{_md(item['handler_module'])}.{_md(item['handler_proc'])}`; владелец: {owner_text} (только подписка)."
+            )
             if "matched_source" in item:
                 lines.append(f"  Точный источник из ответа: `{_md(item['matched_source'])}`.")
             else:
-                lines.append("  Поле matched_source отсутствует; есть только matches_source: true — точный источник проверяет оператор.")
-            lines.append("  Цитата не присоединена: границы процедуры в ответе отсутствуют. Владелец, модуль, процедура и строки требуют ручной проверки.")
+                lines.append(
+                    "  Поле matched_source отсутствует; есть только matches_source: true — точный источник проверяет оператор."
+                )
+            candidates = item.get("handler_candidate_paths", [])
+            if candidates:
+                lines.append(
+                    "  Кандидаты путей обработчика (не доказательство владельца): "
+                    + ", ".join(f"`{_md(path)}`" for path in candidates)
+                    + "."
+                )
+            else:
+                lines.append("  Путь обработчика не разрешён, полнота поиска не утверждается.")
+            lines.append(
+                "  Цитата не присоединена: границы процедуры в ответе отсутствуют. Владелец подписки не считается владельцем обработчика; требуется ручная сверка."
+            )
     else:
         lines.append("Отдельного перехода нет: инструмент недоступен или ответ не содержит пригодной подписки.")
     lines.extend(["", "## Кандидаты на ручную сверку", ""])
@@ -327,7 +662,10 @@ def render_review(draft: dict[str, Any], link_report: dict[str, Any]) -> str:
             label = "динамический вызов" if item["kind"] == "dynamic_call_candidate" else "кандидат"
             lines.append(_citation_line(item)[:-1] + f"; {label}.")
             if "quote" in item:
-                lines.append(f"  Цитата: `{_md(item['quote'])}`")
+                # Display in a fenced block rather than trimming exact source whitespace.
+                quote = str(item["quote"])
+                fence = "`" * max(3, 1 + max((len(match) for match in re.findall(r"`+", quote)), default=0))
+                lines.extend(["", fence + "bsl", quote, fence, ""])
     else:
         lines.append("Дополнительных кандидатов в полученной выдаче нет; полнота не утверждается.")
     lines.extend(["", "## Ограничения и пробелы", ""])
@@ -342,10 +680,14 @@ def render_review(draft: dict[str, Any], link_report: dict[str, Any]) -> str:
             if isinstance(status, str):
                 status_counts[f"{area}:{status}"] += 1
     lines.extend(["", "## Проверка ссылок", ""])
-    lines.append("- Хеши SHA-256 посчитаны только для существующих цитируемых файлов из manifest; вся выгрузка этим не проверяется.")
+    lines.append(
+        "- Хеши SHA-256 посчитаны только для существующих цитируемых файлов из manifest; вся выгрузка этим не проверяется."
+    )
     lines.append("- Проверка цитаты, хеша и владельца не меняет draft и не подтверждает смысл находки.")
     if status_counts:
-        lines.append("- Статусы ссылок: " + ", ".join(f"{key}={value}" for key, value in sorted(status_counts.items())) + ".")
+        lines.append(
+            "- Статусы ссылок: " + ", ".join(f"{key}={value}" for key, value in sorted(status_counts.items())) + "."
+        )
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
@@ -373,40 +715,129 @@ def _read_saved(path: Path, tool: str) -> dict[str, Any]:
     try:
         return importer.read_saved_tool_json(path)
     except (OSError, UnicodeError, json.JSONDecodeError, importer.PassportImportError) as exc:
-        raise ReviewCollectionError(f"{tool}: индекс недоступен или ответ не читается: {_response_error(path)}; {exc}") from exc
+        raise ReviewCollectionError(
+            f"{tool}: индекс недоступен или ответ не читается: {_response_error(path)}; {exc}"
+        ) from exc
 
 
 def _read_grep_responses(directory: Path) -> dict[str, Any]:
     paths = sorted(directory.glob("grep_code*.stdio.json"))
     if not paths:
-        return _read_saved(directory / GREP_NAME, "grep_code")
-    envelopes = [_read_saved(path, "grep_code") for path in paths]
-    if len(envelopes) == 1:
-        return envelopes[0]
-    files: dict[str, list[str]] = {}
+        paths = [directory / GREP_NAME]
+    files: dict[str, list[Any]] = {}
+    seen: set[tuple[str, int, str]] = set()
     truncated = False
-    shown = 0
-    for envelope in envelopes:
-        result = importer._tool_result(envelope, "grep_code")
+    complete: bool | None = True
+    warnings: list[Any] = []
+    for path in paths:
+        result = importer._tool_result(_read_saved(path, "grep_code"), "grep_code")
         truncated = truncated or result.get("truncated") is True
-        shown += int(result.get("shown", 0))
-        for path, lines in result.get("files", {}).items():
-            files.setdefault(path, []).extend(lines)
-    return {"result": {"files": files, "shown": shown, "limit": 100, "truncated": truncated}}
+        if result.get("complete") is False:
+            complete = False
+        elif result.get("complete") is not True and complete is True:
+            complete = None
+        for warning in result.get("warnings", []) if isinstance(result.get("warnings"), list) else []:
+            if warning not in warnings:
+                warnings.append(warning)
+        raw_files = result.get("files")
+        if not isinstance(raw_files, dict):
+            raise ReviewCollectionError("grep_code.result.files должен быть объектом.")
+        for relative, lines in raw_files.items():
+            canonical = _candidate_path(relative) or relative
+            if not isinstance(lines, list):
+                raise ReviewCollectionError("grep_code.result.files содержит не список строк.")
+            for line in lines:
+                parsed = re.fullmatch(r"(\d+): (.*)", line) if isinstance(line, str) else None
+                if parsed is not None:
+                    key = (canonical, int(parsed.group(1)), parsed.group(2))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                files.setdefault(canonical, []).append(line)
+    if truncated:
+        complete = False
+    return {
+        "result": {
+            "files": files,
+            "shown": sum(len(lines) for lines in files.values()),
+            "limit": 100,
+            "truncated": truncated,
+            "complete": complete,
+            "warnings": warnings,
+        }
+    }
 
 
-def _manifest(draft: dict[str, Any], export_root: Path) -> dict[str, str]:
+def _attach_live_procedures(draft: dict[str, Any], captured: dict[str, Any]) -> None:
+    """A candidate gets a procedure only from an exact, complete file map."""
+    for item in draft["findings"]:
+        if item.get("kind") != "direct_write_candidate" or "procedure" in item:
+            continue
+        path = item.get("path")
+        start, end = item.get("line_start"), item.get("line_end")
+        for name, record in captured["request_records"].items():
+            request = record["request"]
+            if request.get("params", {}).get("name") != "get_file_summary":
+                continue
+            if request["params"]["arguments"].get("path") != path:
+                continue
+            try:
+                result = _normalized_tool_result(captured["responses"][name], "get_file_summary")
+                file = result.get("file")
+                functions = result.get("functions")
+                if (
+                    not isinstance(file, dict)
+                    or _candidate_path(file.get("path")) != path
+                    or not isinstance(functions, list)
+                    or result.get("functions_total") != len(functions)
+                    or result.get("functions_truncated")
+                    or result.get("truncated")
+                ):
+                    continue
+                if type(start) is not int or type(end) is not int or not 0 < start <= end:
+                    continue
+                if any(
+                    not isinstance(f, dict)
+                    or type(f.get("line_start")) is not int
+                    or type(f.get("line_end")) is not int
+                    or not 0 < f["line_start"] <= f["line_end"]
+                    or not isinstance(f.get("name"), str)
+                    or not re.fullmatch(r"[^\W\d]\w*", f["name"])
+                    for f in functions
+                ):
+                    continue
+                matches = [f for f in functions if f["line_start"] <= start <= end <= f["line_end"]]
+                if len(matches) == 1:
+                    item["procedure"] = matches[0]["name"]
+            except (importer.PassportImportError, ValueError, KeyError, TypeError):
+                continue
+
+
+def _manifest(
+    draft: dict[str, Any], export_root: Path, manifest_files: list[dict[str, Any]] | None = None
+) -> dict[str, str]:
     files: dict[str, str] = {}
+    snapshot_hashes = {row["path"]: row["sha256"] for row in manifest_files} if manifest_files is not None else None
     for item in draft["findings"]:
         relative = link_checker._relative_path(item.get("path"))
         source = link_checker._resolve_inside(export_root, relative)
         if relative is None or source is None or relative[0] in files:
             continue
-        try:
-            files[relative[0]] = hashlib.sha256(source.read_bytes()).hexdigest()
-        except OSError:
+        if snapshot_hashes is not None:
+            if relative[0] in snapshot_hashes:
+                files[relative[0]] = snapshot_hashes[relative[0]]
             continue
-    return {"schema": link_checker.MANIFEST_SCHEMA, "schema_version": 1, "snapshot_id": draft["snapshot"]["id"], "scope": "existing_cited_files_only_not_whole_export", "files": dict(sorted(files.items()))}
+        try:
+            files[relative[0]] = hashlib.sha256(read_verified_file(source)).hexdigest()
+        except (OSError, UnsafeExportPath):
+            continue
+    return {
+        "schema": link_checker.MANIFEST_SCHEMA,
+        "schema_version": 1,
+        "snapshot_id": draft["snapshot"]["id"],
+        "scope": "existing_cited_files_only_not_whole_export",
+        "files": dict(sorted(files.items())),
+    }
 
 
 def _close_process(process: subprocess.Popen[Any] | None) -> None:
@@ -428,31 +859,60 @@ def _binary_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def run_live_stdio(binary: Path, export_root: Path, document: str, pattern: str) -> dict[str, Any]:
+def run_live_stdio(
+    binary: Path, export_root: Path, document: str, pattern: str, *, manifest_files: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
     """Запустить существующий индексатор в изолированном stdio и сохранить ответы."""
     binary = binary.resolve(strict=False)
     if not binary.is_file():
         raise ReviewCollectionError(f"индекс недоступен: локальный бинарник не найден: {binary}")
     responses: dict[str, dict[str, Any]] = {}
+    raw_responses: dict[str, bytes] = {}
+    request_records: dict[str, dict[str, Any]] = {}
     warnings: list[str] = []
     log: list[str] = []
-    version = subprocess.run([str(binary), "--version"], check=False, capture_output=True, text=True, encoding="utf-8", timeout=15)
     with tempfile.TemporaryDirectory(prefix="passport-review-") as temporary:
         home = Path(temporary)
         mirror = home / "mirror"
-        shutil.copytree(export_root, mirror)
+        try:
+            if manifest_files is None:
+                manifest_files, issues = preflight.scan_snapshot(export_root)
+                if issues:
+                    raise ReviewCollectionError(
+                        "Выгрузка содержит недоступные или небезопасные файлы; индекс не запускался."
+                    )
+            copy_verified_snapshot(export_root, mirror, manifest_files)
+            current, issues = preflight.scan_snapshot(export_root)
+            if issues or current != manifest_files:
+                raise ReviewCollectionError("Выгрузка изменилась при копировании; индекс не запускался.")
+        except UnsafeExportPath as exc:
+            raise ReviewCollectionError("Безопасное зеркало выгрузки создать не удалось; индекс не запускался.") from exc
+        version = subprocess.run(
+            [str(binary), "--version"], check=False, capture_output=True, text=True, encoding="utf-8", timeout=15
+        )
         env = dict(os.environ, CODE_INDEX_HOME=str(home), CODE_INDEX_DAEMON_DETACHED="1", NO_COLOR="1")
         config = home / "daemon.toml"
-        config.write_text('[daemon]\nhttp_host = "127.0.0.1"\nhttp_port = 0\n[[paths]]\npath = ' + json.dumps(mirror.as_posix(), ensure_ascii=False) + '\nalias = "onec"\nlanguage = "bsl"\n', encoding="utf-8")
+        config.write_text(
+            '[daemon]\nhttp_host = "127.0.0.1"\nhttp_port = 0\n[[paths]]\npath = '
+            + json.dumps(mirror.as_posix(), ensure_ascii=False)
+            + '\nalias = "onec"\nlanguage = "bsl"\n',
+            encoding="utf-8",
+        )
         error_path = home / "indexer.err"
         daemon: subprocess.Popen[Any] | None = None
-        serve: subprocess.Popen[str] | None = None
+        serve: subprocess.Popen[bytes] | None = None
         runtime: dict[str, Any] = {}
         ready = False
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with error_path.open("w+b") as error_output:
             try:
-                daemon = subprocess.Popen([str(binary), "daemon", "run"], stdin=subprocess.DEVNULL, stdout=error_output, stderr=error_output, env=env)
+                daemon = subprocess.Popen(
+                    [str(binary), "daemon", "run"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=error_output,
+                    stderr=error_output,
+                    env=env,
+                )
                 deadline = time.monotonic() + 60
                 while time.monotonic() < deadline and daemon.poll() is None:
                     try:
@@ -461,7 +921,9 @@ def run_live_stdio(binary: Path, export_root: Path, document: str, pattern: str)
                             raise ReviewCollectionError("Изолированный демон сообщил чужой pid или адрес.")
                         with opener.open(f"http://127.0.0.1:{runtime['http_port']}/health", timeout=0.5) as health:
                             paths = json.load(health)["paths"]
-                        ready = len(paths) == 1 and os.path.samefile(paths[0]["path"], mirror) and paths[0]["status"] == "ready"
+                        ready = (
+                            len(paths) == 1 and os.path.samefile(paths[0]["path"], mirror) and paths[0]["status"] == "ready"
+                        )
                         if ready:
                             break
                     except (OSError, ValueError, KeyError):
@@ -472,22 +934,33 @@ def run_live_stdio(binary: Path, export_root: Path, document: str, pattern: str)
                     tail = error_path.read_text(encoding="utf-8", errors="replace")[-4000:]
                     raise ReviewCollectionError(f"индекс недоступен: демон не готов, код {daemon.poll()}; {tail}")
                 log.append("isolated daemon ready")
-                serve = subprocess.Popen([str(binary), "serve", "--config", str(config), "--transport", "stdio"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=error_output, text=True, encoding="utf-8", env=env)
-                lines: queue.Queue[str | None] = queue.Queue()
+                serve = subprocess.Popen(
+                    [str(binary), "serve", "--config", str(config), "--transport", "stdio"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=error_output,
+                    env=env,
+                )
+                lines: queue.Queue[bytes | None] = queue.Queue()
+
                 def reader() -> None:
                     assert serve is not None and serve.stdout is not None
                     for line in serve.stdout:
                         lines.put(line)
                     lines.put(None)
+
                 threading.Thread(target=reader, daemon=True).start()
-                def rpc(method: str, params: dict[str, Any] | None, request_id: int | None) -> dict[str, Any] | None:
+
+                def rpc(
+                    method: str, params: dict[str, Any] | None, request_id: int | None, response_name: str | None = None
+                ) -> dict[str, Any] | None:
                     message: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
                     if params is not None:
                         message["params"] = params
                     if request_id is not None:
                         message["id"] = request_id
                     assert serve is not None and serve.stdin is not None
-                    serve.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
+                    serve.stdin.write((json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8"))
                     serve.stdin.flush()
                     if request_id is None:
                         return None
@@ -500,17 +973,31 @@ def run_live_stdio(binary: Path, export_root: Path, document: str, pattern: str)
                         if line is None:
                             raise ReviewCollectionError(f"stdio закрылся до ответа на {method}.")
                         payload = json.loads(line)
-                        if payload.get("id") == request_id:
-                            if not isinstance(payload, dict):
-                                raise ReviewCollectionError(f"stdio вернул не JSON-объект на {method}.")
+                        if not isinstance(payload, dict):
+                            raise ReviewCollectionError(f"stdio вернул не JSON-объект на {method}.")
+                        if type(payload.get("id")) is int and payload["id"] == request_id:
+                            if response_name is None:
+                                raise ReviewCollectionError("Для ответа MCP не определён путь сохранения.")
+                            raw_responses[response_name] = line
+                            request_records[response_name] = _request_entry(message, line)
                             return payload
-                initialized = rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "passport-review-collector", "version": "1"}}, 1)
+
+                initialized = rpc(
+                    "initialize",
+                    {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "passport-review-collector", "version": "1"},
+                    },
+                    1,
+                    "initialize.stdio.json",
+                )
                 assert initialized is not None
                 responses["initialize.stdio.json"] = initialized
                 if "result" not in initialized:
                     raise ReviewCollectionError(f"initialize не выполнен: {initialized}")
                 rpc("notifications/initialized", None, None)
-                listed = rpc("tools/list", {}, 2)
+                listed = rpc("tools/list", {}, 2, "tools-list.stdio.json")
                 assert listed is not None
                 responses["tools-list.stdio.json"] = listed
                 try:
@@ -519,10 +1006,13 @@ def run_live_stdio(binary: Path, export_root: Path, document: str, pattern: str)
                 except (KeyError, TypeError) as exc:
                     raise ReviewCollectionError(f"tools/list не возвращён: {listed}") from exc
                 log.append("tools/list: " + ", ".join(sorted(names)))
+
                 def call(name: str, arguments: dict[str, Any], request_id: int, response_name: str | None = None) -> None:
-                    reply = rpc("tools/call", {"name": name, "arguments": arguments}, request_id)
+                    filename = response_name or f"{name}.stdio.json"
+                    reply = rpc("tools/call", {"name": name, "arguments": arguments}, request_id, filename)
                     assert reply is not None
-                    responses[response_name or f"{name}.stdio.json"] = reply
+                    responses[filename] = reply
+
                 if "get_object_profile" in names:
                     call("get_object_profile", {"repo": "onec", "full_name": document}, 3)
                 else:
@@ -534,8 +1024,16 @@ def run_live_stdio(binary: Path, export_root: Path, document: str, pattern: str)
                 if "grep_code" in names:
                     grep_tool = next(item for item in tool_rows if item["name"] == "grep_code")
                     supports_path = "path_glob" in grep_tool.get("inputSchema", {}).get("properties", {})
+                    # Paths observed in this isolated mirror, not guessed from
+                    # the subscription owner. Safe mirror copy is a separate gate.
+                    observed = [path.relative_to(mirror).as_posix() for path in mirror.rglob("Module.bsl") if path.is_file()]
                     requests = plan_grep_requests(
-                        responses.get(PROFILE_NAME), responses.get(SUBSCRIPTIONS_NAME), document, pattern
+                        responses.get(PROFILE_NAME),
+                        responses.get(SUBSCRIPTIONS_NAME),
+                        document,
+                        pattern,
+                        request_bound=SUBSCRIPTIONS_NAME in request_records,
+                        candidate_paths=observed,
                     )
                     if not supports_path and any("path_glob" in item["arguments"] for item in requests):
                         requests = [{"name": GREP_NAME, "arguments": {"repo": "onec", "regex": pattern, "limit": 100}}]
@@ -543,6 +1041,26 @@ def run_live_stdio(binary: Path, export_root: Path, document: str, pattern: str)
                     for index, request in enumerate(requests, 10):
                         call("grep_code", request["arguments"], index, request["name"])
                         log.append(f"{request['name']}: {request['arguments']}")
+                    if "get_file_summary" in names:
+                        paths = set()
+                        for request in requests:
+                            try:
+                                result = _normalized_tool_result(responses[request["name"]], "grep_code")
+                                for path, matches in result.get("files", {}).items():
+                                    if (
+                                        _candidate_path(path)
+                                        and isinstance(matches, list)
+                                        and any(isinstance(line, str) and _DIRECT_WRITE.search(line) for line in matches)
+                                    ):
+                                        paths.add(_candidate_path(path))
+                            except (importer.PassportImportError, ValueError, KeyError, TypeError, AttributeError):
+                                continue
+                        for index, path in enumerate(sorted(paths)[:50], 1000):
+                            call(
+                                "get_file_summary", {"repo": "onec", "path": path}, index, f"file-summary-{index}.stdio.json"
+                            )
+                        if len(paths) > 50:
+                            warnings.append("Карты процедур ограничены 50 модулями; остальные требуют ручной сверки.")
                 else:
                     warnings.append("grep_code отсутствует в tools/list; код не запрошен.")
             except ReviewCollectionError:
@@ -553,24 +1071,45 @@ def run_live_stdio(binary: Path, export_root: Path, document: str, pattern: str)
                 _close_process(serve)
                 if daemon is not None and daemon.poll() is None and ready:
                     try:
-                        opener.open(urllib.request.Request(f"http://127.0.0.1:{runtime['http_port']}/stop", data=b"", method="POST"), timeout=2).close()
+                        opener.open(
+                            urllib.request.Request(f"http://127.0.0.1:{runtime['http_port']}/stop", data=b"", method="POST"),
+                            timeout=2,
+                        ).close()
                         daemon.wait(8)
                     except (OSError, subprocess.TimeoutExpired):
                         pass
                 _close_process(daemon)
                 log.append("owned daemon and stdio stopped")
-    return {"responses": responses, "warnings": warnings, "binary_version": (version.stdout or version.stderr).strip(), "binary_sha256": _binary_sha256(binary), "log": log}
+    return {
+        "responses": responses,
+        "raw_responses": raw_responses,
+        "request_records": request_records,
+        "warnings": warnings,
+        "binary_version": (version.stdout or version.stderr).strip(),
+        "binary_sha256": _binary_sha256(binary),
+        "log": log,
+    }
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="33_collect_passport_review.py", description="Одна команда: сохранённые или живые локальные MCP → исходные ответы, draft findings, проверка ссылок и Markdown. Без автоматических подтверждений.")
+    parser = argparse.ArgumentParser(
+        prog="33_collect_passport_review.py",
+        description="Одна команда: сохранённые или живые локальные MCP → исходные ответы, draft findings, проверка ссылок и Markdown. Без автоматических подтверждений.",
+    )
     parser.add_argument("--document", required=True, help="Document.<Имя>")
     parser.add_argument("--export-root", type=Path, required=True, help="Локальная выгрузка; не изменяется")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--saved-responses", type=Path, help="Каталог сохранённых JSON-RPC tools/call")
     source.add_argument("--binary", type=Path, help="Существующий bsl-indexer/code-index для живого локального stdio")
-    parser.add_argument("--pattern", default="Движения|Регистры|Выполнить|Вычислить", help="Regex для существующего grep_code в живом режиме")
+    parser.add_argument(
+        "--pattern", default="Движения|Регистры|Выполнить|Вычислить", help="Regex для существующего grep_code в живом режиме"
+    )
     parser.add_argument("--binary-origin", default="operator-provided", help="Происхождение бинарника для run.json")
+    parser.add_argument(
+        "--preflight",
+        type=Path,
+        help="Квалифицированный capture-отчёт; повторно сверяется перед анализом. Без него режим разведочный.",
+    )
     parser.add_argument("--snapshot-id", required=True)
     parser.add_argument("--snapshot-date", required=True)
     parser.add_argument("--output", type=Path, required=True, help="Новый каталог; повторный запуск его не затирает")
@@ -579,7 +1118,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    output, export_root = args.output.resolve(strict=False), args.export_root.resolve(strict=False)
+    try:
+        output = safe_new_path(args.output)
+        export_root = safe_existing_path(args.export_root)
+    except (OSError, UnsafeExportPath):
+        print("Отказ: небезопасный или недоступный путь.", file=sys.stderr)
+        return 1
     if output.exists():
         print(f"Отказ: каталог уже существует и не изменён: {args.output}.", file=sys.stderr)
         return 1
@@ -590,30 +1134,69 @@ def main(argv: list[str] | None = None) -> int:
         print("Отказ: --export-root должен быть существующей папкой.", file=sys.stderr)
         return 1
     try:
+        manifest_files: list[dict[str, Any]] | None = None
+        preflight_status = "exploratory_unqualified"
+        snapshot_manifest_digest = None
+        capture_sha256 = None
+        if args.preflight is not None:
+            capture_sha256 = hashlib.sha256(read_verified_file(args.preflight)).hexdigest()
+            checked = preflight.verify(export_root, safe_existing_path(args.preflight))
+            if checked.get("status") != "unchanged" or checked.get("completeness_confirmed") is not True:
+                raise ReviewCollectionError("Квалифицированный срез не подтверждён: анализ остановлен.")
+            manifest_files = checked["current_manifest"]["files"]
+            snapshot_manifest_digest = checked["current_manifest_sha256"]
+            preflight_status = "verified_against_operator_declaration"
+        elif args.binary is not None:
+            manifest_files, issues = preflight.scan_snapshot(export_root)
+            if issues:
+                raise ReviewCollectionError("Выгрузка содержит недоступные или небезопасные файлы; индекс не запускался.")
         output.mkdir(parents=True, exist_ok=False)
         mode = "saved-mcp" if args.saved_responses is not None else "live-stdio"
         live_metadata: dict[str, Any] = {}
+        captured: dict[str, Any] | None = None
         gaps: list[dict[str, str]] = []
         if args.saved_responses is not None:
-            responses = args.saved_responses
-            for source in sorted(responses.glob("*.stdio.json")):
-                link_checker._create_new_file(output / "raw" / source.name, source.read_bytes())
+            source_directory = safe_existing_path(args.saved_responses)
+            responses = output / "raw"
+            for source in sorted(source_directory.glob("*.stdio.json")):
+                link_checker._create_new_file(responses / source.name, read_verified_file(source))
+            request_manifest = source_directory / REQUESTS_NAME
+            if request_manifest.is_file():
+                link_checker._create_new_file(responses / REQUESTS_NAME, read_verified_file(request_manifest))
         else:
             responses = output / "raw"
             try:
-                captured = run_live_stdio(args.binary, export_root, args.document, args.pattern)
+                captured = run_live_stdio(
+                    args.binary, export_root, args.document, args.pattern, manifest_files=manifest_files
+                )
             except ReviewCollectionError as exc:
                 _write_json(output / "raw" / "live-stdio-error.json", {"tool": "local-stdio", "error": str(exc)})
                 gaps.append(_gap("index", str(exc)))
             else:
-                for name, envelope in captured["responses"].items():
-                    _write_json(output / "raw" / name, envelope)
+                for name, raw_response in captured["raw_responses"].items():
+                    link_checker._create_new_file(responses / name, raw_response)
+                _write_json(
+                    responses / REQUESTS_NAME,
+                    {
+                        "schema": REQUESTS_SCHEMA,
+                        "schema_version": 1,
+                        "origin": "live-stdio",
+                        "responses": captured["request_records"],
+                    },
+                )
                 for warning in captured["warnings"]:
                     gaps.append(_gap("live stdio", warning))
-                live_metadata = {"binary_version": captured["binary_version"], "binary_sha256": captured["binary_sha256"], "binary_origin": args.binary_origin, "pattern": args.pattern, "log": captured["log"]}
+                live_metadata = {
+                    "binary_version": captured["binary_version"],
+                    "binary_sha256": captured["binary_sha256"],
+                    "binary_origin": args.binary_origin,
+                    "pattern": args.pattern,
+                    "log": captured["log"],
+                }
         profile: dict[str, Any] | None = None
         grep_code: dict[str, Any] | None = None
         subscriptions: dict[str, Any] | None = None
+        subscription_binding = "unbound"
         if not any(item["what"] == "index" for item in gaps):
             try:
                 profile = _read_saved(responses / PROFILE_NAME, "get_object_profile")
@@ -623,29 +1206,96 @@ def main(argv: list[str] | None = None) -> int:
         subscription_path = responses / SUBSCRIPTIONS_NAME
         if subscription_path.is_file():
             try:
-                subscriptions = _read_saved(subscription_path, "get_event_subscriptions")
-            except ReviewCollectionError as exc:
-                gaps.append(_gap("get_event_subscriptions", str(exc)))
+                raw_subscription = subscription_path.read_bytes()
+                subscriptions = importer.parse_saved_tool_envelope(json.loads(raw_subscription))
+                subscription_binding, binding_note = _subscription_binding(responses, args.document, raw_subscription)
+                gaps.append(_gap("get_event_subscriptions", binding_note))
+            except (OSError, UnicodeError, json.JSONDecodeError, importer.PassportImportError, ReviewCollectionError) as exc:
+                gaps.append(_gap("get_event_subscriptions", f"Ответ подписок недоступен: {exc}"))
         if profile is not None and grep_code is not None:
-            draft = build_review_draft(profile, grep_code, subscriptions, args.document, args.snapshot_id, args.snapshot_date)
+            draft = build_review_draft(
+                profile,
+                grep_code,
+                subscriptions,
+                args.document,
+                args.snapshot_id,
+                args.snapshot_date,
+                subscription_binding=subscription_binding,
+            )
             draft["limits"]["source_gaps"].extend(gaps)
+            if captured is not None:
+                _attach_live_procedures(draft, captured)
         else:
             if not any(item["what"] == "get_event_subscriptions" for item in gaps):
-                gaps.append(_gap("get_event_subscriptions", "Проверка подписок недоступна вместе с индексом или её ответ отсутствует."))
-            gaps.append(_gap("область анализа", "Индекс недоступен; собран только отчёт об ограничении. Это не полный граф и не проверка конфигурации."))
+                gaps.append(
+                    _gap(
+                        "get_event_subscriptions", "Проверка подписок недоступна вместе с индексом или её ответ отсутствует."
+                    )
+                )
+            gaps.append(
+                _gap(
+                    "область анализа",
+                    "Индекс недоступен; собран только отчёт об ограничении. Это не полный граф и не проверка конфигурации.",
+                )
+            )
             draft = _empty_draft(args.document, args.snapshot_id, args.snapshot_date, gaps)
+        if preflight_status == "exploratory_unqualified":
+            draft["limits"]["source_gaps"].append(
+                _gap(
+                    "входной контроль",
+                    "Разведочный прогон: квалифицированный capture не передан, комплектность выгрузки не подтверждена.",
+                )
+            )
+        if manifest_files is not None:
+            current_files, scan_issues = preflight.scan_snapshot(export_root)
+            if scan_issues or current_files != manifest_files:
+                raise ReviewCollectionError("Выгрузка изменилась во время анализа; findings и паспорт не сформированы.")
         findings_path = output / "findings.json"
         _write_json(findings_path, draft)
         module_map = module_mapper.build_module_map(profile) if profile is not None else {"modules": []}
         module_map_path = output / "module-map.json"
         _write_json(module_map_path, module_map)
-        _write_json(output / "citation-files.json", _manifest(draft, export_root))
-        link_report = link_checker.check_links(findings_path, export_root, output / "citation-files.json", module_map_path)
+        _write_json(output / "citation-files.json", _manifest(draft, export_root, manifest_files))
+        link_report = link_checker.check_links(
+            findings_path, export_root, output / "citation-files.json", module_map_path, preflight_path=args.preflight
+        )
+        if args.preflight is not None and (
+            link_report["evidence_binding"]["preflight_sha256"] != capture_sha256
+            or link_report["evidence_binding"]["snapshot_manifest_sha256"] != snapshot_manifest_digest
+        ):
+            raise ReviewCollectionError("Предварительно проверенный capture изменился во время анализа.")
         _write_json(output / "link-check.json", link_report)
         _write_text(output / "passport.md", passport_renderer.render_passport(draft))
         _write_text(output / "review.md", render_review(draft, link_report))
-        _write_json(output / "run.json", {"schema": "1c-document-passport-review-run", "schema_version": 1, "mode": mode, "document": args.document, "snapshot_id": args.snapshot_id, "snapshot_date": args.snapshot_date, "automatic_confirmations": 0, "whole_export_verified": False, "full_call_graph": False, **live_metadata})
-    except (OSError, UnicodeError, json.JSONDecodeError, importer.PassportImportError, link_checker.LinkCheckError, passport_renderer.PassportError, ReviewCollectionError) as exc:
+        _write_json(
+            output / "run.json",
+            {
+                "schema": "1c-document-passport-review-run",
+                "schema_version": 1,
+                "mode": mode,
+                "document": args.document,
+                "snapshot_id": args.snapshot_id,
+                "snapshot_date": args.snapshot_date,
+                "automatic_confirmations": 0,
+                "whole_export_verified": False,
+                "preflight_status": preflight_status,
+                "snapshot_manifest_sha256": snapshot_manifest_digest,
+                "full_call_graph": False,
+                "subscription_request_binding": subscription_binding,
+                **live_metadata,
+            },
+        )
+    except (
+        OSError,
+        UnicodeError,
+        json.JSONDecodeError,
+        importer.PassportImportError,
+        link_checker.LinkCheckError,
+        passport_renderer.PassportError,
+        ReviewCollectionError,
+        UnsafeExportPath,
+        preflight.PreflightError,
+    ) as exc:
         print(f"Материалы не собраны: {exc}", file=sys.stderr)
         return 1
     print(f"Неподтверждённые материалы сохранены: {args.output}")
