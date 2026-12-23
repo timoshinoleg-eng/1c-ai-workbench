@@ -132,10 +132,31 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #link-hint { margin: 3px 0 0; color: var(--muted); font-size: 10px; }
 footer { flex: none; min-height: 25px; display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 3px 16px; color: var(--muted); background: var(--footer-bg); border-top: 1px solid var(--line); font-size: 10px; }
 #live-status { color: var(--ink); }
+/* At the compact workbench width, leave room for the full evidence/status
+   text rather than making it wrap into additional rows. */
+@media (min-width: 761px) and (max-width: 1000px) {
+  .workspace { grid-template-columns: 260px minmax(0, 1fr); }
+}
 @media (max-width: 760px) {
   .topbar .offline, .local-note, .filters span { display: none; }
   .workspace { grid-template-columns: 250px minmax(0, 1fr); }
   .summary-item { min-width: 90px; }
+}
+
+/* Short desktop windows need room for the owner warning AND source actions
+   above the footer. Keep control heights and text sizes; only compact spacing
+   and the independently scrollable quote. All detail content still scrolls. */
+@media (max-height: 700px) {
+  .imports { min-height: 60px; padding-block: 6px; }
+  .review-heading { padding-block: 5px; }
+  .filters { min-height: 36px; padding-block: 3px; }
+  .detail { padding-block: 8px; }
+  .path { margin-block: 4px; }
+  .statuses { margin-block: 4px; gap: 3px; }
+  .attention { margin-block: 3px 4px; }
+  .detail h3 { margin-top: 5px; }
+  #quote { height: 52px; }
+  .source-block { margin-top: 5px; }
 }
 
 .decision-panel { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }

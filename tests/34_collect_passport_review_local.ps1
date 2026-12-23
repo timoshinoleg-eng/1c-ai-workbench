@@ -15,7 +15,12 @@ if (-not $Binary) {
   $Binary = Join-Path $RepoRoot "tools\code-index-mcp\target\release\bsl-indexer.exe"
 }
 if (-not $WorkRoot) {
-  $WorkRoot = Join-Path $env:TEMP ("1с пилот lf " + [guid]::NewGuid().ToString())
+  $tempRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
+  $WorkRoot = Join-Path $tempRoot ("1с пилот lf " + [guid]::NewGuid().ToString())
+}
+# Do not turn a runner's 8.3 alias into a product failure or weaken alias safeguards.
+if ($WorkRoot -match '(?:^|[\\/])[^\\/]*~[0-9]+(?:[.\\/]|$)') {
+  throw "Укажите -WorkRoot с полным длинным путём, без коротких имён 8.3."
 }
 
 function Assert-True([bool]$Condition, [string]$Message) {
@@ -173,12 +178,12 @@ $exportHashes = Get-TreeHashes $export
 $candidate = "Движения.ОстаткиТоваров.Добавить"
 $promotedOutput = Join-Path $WorkRoot "результаты без фильтра"
 $plain = Invoke-Launcher -ExportRoot $export -Document "Document.ПриходТовара" -BinaryPath $Binary -Output $promotedOutput
+Assert-True ($plain.Code -eq 0) "Штатный сбор завершился кодом $($plain.Code).`n$($plain.Stdout)"
 $grepText = Read-RawGrepResponses $promotedOutput
 $runPath = Join-Path $promotedOutput "run.json"
 $run = (Read-Utf8 $runPath) | ConvertFrom-Json
 $reviewPath = Join-Path $promotedOutput "review.md"
 $review = Read-Utf8 $reviewPath
-Assert-True ($plain.Code -eq 0) "Штатный сбор завершился кодом $($plain.Code)"
 Assert-True ($grepText.Contains($candidate)) "Общий поиск не нашёл $candidate"
 Assert-True ($grepText.Contains("Documents/ПриходТовара/Ext/ObjectModule.bsl")) "grep не указывает модуль ПриходТовара"
 Assert-True ($run.pattern -eq $generalPattern) "pattern='$($run.pattern)', ожидался '$generalPattern'"
@@ -258,6 +263,13 @@ Assert-SameTree $exportHashes (Get-TreeHashes $export) "Выгрузка изм�
 Write-Output "CASE relative-inside exit=1"
 
 # No engine startup is needed for these safety refusals.
+$shortAliasOutput = Join-Path $WorkRoot "alias~1"
+$shortAlias = Invoke-Launcher -ExportRoot $export -Document "Document.ПриходТовара" -BinaryPath $Binary -Output $shortAliasOutput
+Assert-True ($shortAlias.Code -eq 1) "Короткий компонент пути должен быть отклонён"
+Assert-True (-not (Test-Path -LiteralPath $shortAliasOutput)) "Короткий компонент создал папку результата"
+Assert-True (-not (Test-Path -LiteralPath ($shortAliasOutput + ".exit-code.txt"))) "Короткий компонент создал файл кода"
+Write-Output "CASE short-alias exit=1"
+
 $priorOnly = Join-Path $WorkRoot "результаты старый код"
 $priorSidecar = $priorOnly + ".exit-code.txt"
 [IO.File]::WriteAllBytes($priorSidecar, [byte[]](50, 13, 10))

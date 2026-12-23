@@ -23,8 +23,8 @@ const writeJson = (name, value) => {
   return destination;
 };
 
-async function openPage(browser, clipboardMode, disableSha) {
-  const page = await browser.newPage({ viewport: { width: 900, height: 640 } });
+async function openPage(browser, clipboardMode, disableSha, viewport = { width: 900, height: 640 }) {
+  const page = await browser.newPage({ viewport });
   const externalRequests = [];
   page.on('request', (request) => {
     if (/^https?:/.test(request.url())) externalRequests.push(request.url());
@@ -58,6 +58,29 @@ async function assertInViewport(page, selector) {
   assert.ok(box, selector + ' must be visible');
   assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 900 && box.y + box.height <= 640,
     selector + ' must fit 900×640: ' + JSON.stringify(box));
+}
+
+// A viewport-only bounding box misses clipping by the detail scrollport and
+// footer. Leave enough clearance to display the focus ring at either size.
+async function assertSourceActionsVisible(page) {
+  const viewport = page.viewportSize();
+  const detail = await page.locator('.detail').boundingBox();
+  assert.ok(detail, 'detail scrollport must be visible');
+  for (const selector of ['#copy-link', '#source-link']) {
+    const locator = page.locator(selector);
+    const box = await locator.boundingBox();
+    assert.ok(box, selector + ' must be visible');
+    assert.ok(box.x >= detail.x && box.x + box.width <= detail.x + detail.width &&
+      box.y >= detail.y && box.y + box.height + 5 <= detail.y + detail.height &&
+      box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width &&
+      box.y + box.height <= viewport.height,
+      selector + ' must fit the detail scrollport with focus clearance at ' +
+      viewport.width + '×' + viewport.height + ': ' + JSON.stringify({box, detail}));
+    assert.ok(await locator.evaluate((node) => {
+      const rect = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    }), selector + ' must not be obscured or clipped');
+  }
 }
 
 async function expectMismatch(page, findingsPath, reportPath, screenshotPath) {
@@ -98,6 +121,7 @@ async function expectMismatch(page, findingsPath, reportPath, screenshotPath) {
     assert.match(await page.locator('#summary').textContent(), /3/);
     await assertInViewport(page, '#copy-link');
     await assertInViewport(page, '#source-link');
+    await assertSourceActionsVisible(page);
     assert.equal(await page.locator('a[href^="source:"]').count(), 0);
     assert.equal(await page.locator('a[href^="http:"], a[href^="https:"], a[href^="file:"]').count(), 0);
 
@@ -168,7 +192,22 @@ async function expectMismatch(page, findingsPath, reportPath, screenshotPath) {
     assert.equal(await ambiguousSession.page.locator('#review-status').textContent(), 'Требует сверки');
     assert.match(await ambiguousSession.page.locator('#owner-warning').textContent(), /несколько владельцев/);
     await assertInViewport(ambiguousSession.page, '#copy-link');
+    await assertInViewport(ambiguousSession.page, '#source-link');
+    await assertSourceActionsVisible(ambiguousSession.page);
+    await ambiguousSession.page.locator('#quote').focus();
+    await ambiguousSession.page.keyboard.press('Tab');
+    assert.equal(await ambiguousSession.page.evaluate(() => document.activeElement.id), 'source-link');
+    await ambiguousSession.page.keyboard.press('Tab');
+    assert.equal(await ambiguousSession.page.evaluate(() => document.activeElement.id), 'copy-link');
     await ambiguousSession.page.close();
+
+    const wideAmbiguousSession = await openPage(browser, 'ok', false, { width: 1280, height: 720 });
+    await wideAmbiguousSession.page.locator('#findings-file').setInputFiles(fixture('findings.json'));
+    await wideAmbiguousSession.page.locator('#document-title').waitFor();
+    await wideAmbiguousSession.page.locator('#report-file').setInputFiles(ambiguousPath);
+    await wideAmbiguousSession.page.locator('#owner-warning').waitFor();
+    await assertSourceActionsVisible(wideAmbiguousSession.page);
+    await wideAmbiguousSession.page.close();
 
     const tampered = JSON.parse(fs.readFileSync(fixture('findings.json'), 'utf8'));
     Object.assign(tampered.findings[0], {

@@ -192,7 +192,10 @@ jobs:
         shell: pwsh
         run: |
           $binary = (Resolve-Path 'tools/code-index-mcp/target/release/bsl-indexer.exe').Path
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/34_collect_passport_review_local.ps1 -Binary $binary
+          # WinPS 5.1 TEMP may contain RUNNER~1; exercise the normal long
+          # path contract without relaxing the wrapper's alias refusal.
+          $workRoot = Join-Path $env:RUNNER_TEMP ("1с пилот lf " + [guid]::NewGuid().ToString())
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/34_collect_passport_review_local.ps1 -Binary $binary -WorkRoot $workRoot
           if ($LASTEXITCODE -ne 0) { throw "Windows wrapper contract failed." }
       - name: Generate release indexer checksum
         shell: pwsh

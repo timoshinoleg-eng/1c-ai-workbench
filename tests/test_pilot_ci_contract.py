@@ -112,3 +112,12 @@ def test_legacy_powershell_argv_probe_decodes_object_envelope_and_checks_every_v
     assert "$received.Count -eq $probeArguments.Count" in smoke
     assert "$received[$i] -ceq $probeArguments[$i]" in smoke
     assert "'', 'quoted\"word'" in smoke
+
+
+def test_windows_wrapper_ci_uses_explicit_long_path_without_relaxing_alias_refusal() -> None:
+    job = section(CI.read_text(encoding="utf-8"), "rust-build", "powershell-smoke")
+    assert "$workRoot = Join-Path $env:RUNNER_TEMP" in job
+    assert "-WorkRoot $workRoot" in job
+    smoke = (ROOT / "tests/34_collect_passport_review_local.ps1").read_text(encoding="utf-8-sig")
+    assert "CASE short-alias exit=1" in smoke
+    assert "alias~1" in smoke
