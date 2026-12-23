@@ -113,20 +113,24 @@ function Assert-Wheelhouse([string]$Path) {
   }
 }
 
-function Assert-OfflineIndexer {
-  if ($IndexerSha256 -notmatch '^[0-9a-fA-F]{64}$') {
-    throw "Offline setup requires -IndexerSha256 from the approved build/release manifest."
+function Assert-IndexerPin {
+  if ($IndexerSha256 -notmatch '^[0-9a-fA-F]{64}\z') {
+    throw "Setup requires -IndexerSha256 from the independently verified build/release manifest (or approved source-build record). No indexer executed."
   }
-  if (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
-    throw "Offline setup requires the pre-staged indexer: $binaryPath. No download attempted."
+}
+
+function Assert-VerifiedIndexer([string]$Path) {
+  Assert-IndexerPin
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+    throw "Verified indexer required at: $Path"
   }
-  $actual = (Get-FileHash -LiteralPath $binaryPath -Algorithm SHA256).Hash
+  $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
   if ($actual -ne $IndexerSha256) {
-    throw "Offline indexer SHA256 mismatch. Expected $IndexerSha256, got $actual."
+    throw "Indexer SHA256 mismatch. Expected $IndexerSha256, got $actual. No indexer executed."
   }
-  $version = (& $binaryPath --version 2>$null | Out-String).Trim()
+  $version = (& $Path --version 2>$null | Out-String).Trim()
   if ($LASTEXITCODE -ne 0 -or $version -ne $expectedIndexerVersion) {
-    throw "Offline indexer version mismatch. Expected $expectedIndexerVersion, got $version."
+    throw "Verified indexer version mismatch. Expected $expectedIndexerVersion, got $version."
   }
 }
 
@@ -149,42 +153,39 @@ function Install-Requirements([string]$PythonExe) {
 }
 
 function Ensure-BslIndexer {
-  if ($Offline) { return } # Verified before any setup work; never download in offline mode.
+  if ($Offline) {
+    Assert-VerifiedIndexer -Path $binaryPath
+    return # Offline mode never downloads an indexer.
+  }
   if ($SkipBinaryDownload) {
-    Write-Step "Skipping bsl-indexer.exe download by request."
+    if (-not [string]::IsNullOrEmpty($IndexerSha256) -or -not [string]::IsNullOrEmpty($ReleaseTag)) {
+      Assert-VerifiedIndexer -Path $binaryPath
+      Write-Ok "Existing indexer verified; download skipped."
+    } else {
+      Write-Step "Python-only setup requested: indexer not verified, downloaded, or executed."
+    }
     return
   }
 
-  New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
-
+  Assert-IndexerPin
   if (Test-Path -LiteralPath $binaryPath) {
-    $existingVersion = (& $binaryPath --version 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -eq 0 -and $existingVersion -eq $expectedIndexerVersion) {
-      Write-Ok "bsl-indexer.exe $existingVersion already present: $binaryPath"
-      return
-    }
-    Write-Step "Existing bsl-indexer.exe version mismatch ($existingVersion); a pinned release artifact is required."
+    Assert-VerifiedIndexer -Path $binaryPath
+    Write-Ok "Existing bsl-indexer.exe verified: $binaryPath"
+    return
   }
 
-  if ([string]::IsNullOrWhiteSpace($ReleaseTag) -or $IndexerSha256 -notmatch '^[0-9a-fA-F]{64}$') {
-    throw "No verified code-index 0.45.0 release pin is configured. Use the bundled installer, pass -ReleaseTag and -IndexerSha256 for an approved release, or build from source."
+  if ([string]::IsNullOrWhiteSpace($ReleaseTag)) {
+    throw "No approved release tag for the missing indexer. Pre-stage the exact verified binary or pass -ReleaseTag and -IndexerSha256."
   }
 
+  New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
   $indexerUrl = "https://github.com/timoshinoleg-eng/1c-ai-workbench/releases/download/$ReleaseTag/bsl-indexer.exe"
-  $expectedIndexerSha256 = $IndexerSha256.ToLowerInvariant()
   $tmpFile = Join-Path $env:TEMP ("bsl-indexer-{0}.exe" -f ([guid]::NewGuid().ToString("N")))
   try {
     Write-Step "Downloading bsl-indexer.exe from $ReleaseTag"
     Invoke-WebRequest -Uri $indexerUrl -OutFile $tmpFile -UseBasicParsing
-    $downloadHash = (Get-FileHash -LiteralPath $tmpFile -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($downloadHash -ne $expectedIndexerSha256) {
-      throw "bsl-indexer.exe SHA256 mismatch. Expected $expectedIndexerSha256, got $downloadHash."
-    }
-    $downloadVersion = (& $tmpFile --version 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $downloadVersion -ne $expectedIndexerVersion) {
-      throw "Downloaded bsl-indexer version mismatch. Expected '$expectedIndexerVersion', got '$downloadVersion'. Update the release tag and checksum pin before using this artifact."
-    }
-    Move-Item -LiteralPath $tmpFile -Destination $binaryPath -Force
+    Assert-VerifiedIndexer -Path $tmpFile
+    Move-Item -LiteralPath $tmpFile -Destination $binaryPath
     Write-Ok "bsl-indexer.exe downloaded and verified: $binaryPath"
   } finally {
     if (Test-Path -LiteralPath $tmpFile) { Remove-Item -LiteralPath $tmpFile -Force }
@@ -194,7 +195,7 @@ function Ensure-BslIndexer {
 Write-Host "=== 1C AI Workbench Setup ==="
 Write-Host "Root: $root"
 
-if ($Offline) { Assert-OfflineIndexer }
+Ensure-BslIndexer
 $pythonSpec = Find-Python
 Write-Ok "Host Python: $($pythonSpec.Command) $($pythonSpec.Args -join ' ')"
 if ($Offline) {
@@ -231,7 +232,5 @@ foreach ($pkg in @("fastmcp", "pydantic", "httpx", "lxml")) {
   & $venvPython -c "import $pkg; print('$pkg OK')" 2>&1 | ForEach-Object { Write-Host "  $_" }
   if ($LASTEXITCODE -ne 0) { throw "$pkg import failed" }
 }
-
-Ensure-BslIndexer
 
 Write-Host "=== Setup complete ==="

@@ -5,7 +5,16 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$WorkbenchRoot = [System.IO.Path]::GetFullPath($WorkbenchRoot).TrimEnd('\')
+. (Join-Path $PSScriptRoot "scripts\local_path_safety.ps1")
+$WorkbenchRoot = Resolve-WorkbenchLocalPath $WorkbenchRoot
+$DumpPath = Resolve-WorkbenchLocalPath $DumpPath
+Assert-WorkbenchLocalDirectory $WorkbenchRoot -MustExist
+Assert-WorkbenchLocalDirectory $DumpPath
+# First launch itself is read-only. Reject unsafe managed parents before the
+# user can select a menu action that writes there.
+foreach ($managed in @("generated", "logs")) {
+  Assert-WorkbenchLocalDirectory (Join-Path $WorkbenchRoot $managed)
+}
 Set-Location -LiteralPath $WorkbenchRoot
 
 function Write-Info([string]$Message) { Write-Host $Message -ForegroundColor Cyan }
@@ -41,6 +50,10 @@ function Update-OpencodeConfig {
 
   $generatedDir = Resolve-WorkbenchPath "generated\configs"
   $generatedPath = Join-Path $generatedDir "opencode.jsonc"
+  Assert-WorkbenchDisjoint $DumpPath $generatedDir
+  Assert-WorkbenchLocalFile $templatePath -MustExist
+  Assert-WorkbenchLocalDirectory $generatedDir
+  Assert-WorkbenchLocalFile $generatedPath -Writable
   New-Item -ItemType Directory -Force -Path $generatedDir | Out-Null
 
   $jsonRoot = $WorkbenchRoot.Replace('\', '\\')
@@ -51,7 +64,11 @@ function Update-OpencodeConfig {
 }
 
 function Show-DumpFolder {
-  $fullDumpPath = [System.IO.Path]::GetFullPath($DumpPath)
+  $fullDumpPath = Resolve-WorkbenchLocalPath $DumpPath
+  foreach ($mutableRoot in @("generated", "logs")) {
+    Assert-WorkbenchDisjoint $fullDumpPath (Resolve-WorkbenchPath $mutableRoot)
+  }
+  Assert-WorkbenchLocalDirectory $fullDumpPath
   New-Item -ItemType Directory -Force -Path $fullDumpPath | Out-Null
   Write-Info "1C dump folder: $fullDumpPath"
   Write-Host "Export the 1C configuration files into this folder, then run menu item 4."
@@ -75,7 +92,7 @@ function Show-Menu {
   Write-Host "Root: $WorkbenchRoot"
   Write-Host "Dump: $DumpPath"
   Write-Host ""
-  Write-Host "1. Run setup (may use network)"
+  Write-Host "1. Run online setup (approved indexer SHA-256; may use network)"
   Write-Host "2. Run bridge smoke checks"
   Write-Host "3. Show/create dump folder"
   Write-Host "4. Index 1C dump"
@@ -91,16 +108,19 @@ function Show-Menu {
   Write-Host ""
 }
 
-Update-OpencodeConfig
-
 while ($true) {
   Show-Menu
   $choice = Read-Host "Choose item"
   try {
     switch ($choice) {
       "1" {
+        $approvedSha256 = (Read-Host "Enter the indexer SHA-256 from your verified build manifest").Trim()
+        if ($approvedSha256 -notmatch '^[0-9a-fA-F]{64}\z') {
+          throw "An approved 64-character SHA-256 is required. No setup started."
+        }
+        $releaseTag = (Read-Host "Approved release tag (leave empty for an already staged indexer)").Trim()
         Invoke-WorkbenchCommand "setup.ps1" {
-          & (Resolve-WorkbenchPath "scripts\setup.ps1")
+          & (Resolve-WorkbenchPath "scripts\setup.ps1") -WorkbenchRoot $WorkbenchRoot -IndexerSha256 $approvedSha256 -ReleaseTag $releaseTag
         }
         Wait-Menu
       }
@@ -157,6 +177,7 @@ while ($true) {
         Wait-Menu
       }
       "10" {
+        Update-OpencodeConfig
         Open-WorkbenchPath "docs\MCP_SETUP_ASSISTANT.md"
         Wait-Menu
       }

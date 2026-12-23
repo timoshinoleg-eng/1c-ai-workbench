@@ -97,7 +97,8 @@ MCP client
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 cd <workbench-root>
 
-.\scripts\setup.ps1
+# Подставьте SHA-256 из независимо проверенного манифеста/записи сборки.
+.\scripts\setup.ps1 -IndexerSha256 '<approved-sha256>'
 .\scripts\16_check_skills_bridge.ps1
 .\scripts\17_check_ibcmd_bridge.ps1
 .\scripts\18_check_prompt_gallery.ps1
@@ -112,7 +113,7 @@ cd <workbench-root>
 .\START_HERE.ps1
 ```
 
-`scripts/setup.ps1` создаёт `.venv`, устанавливает зависимости bridge-серверов и принимает только зафиксированную версию `code-index 0.45.0`. Автозагрузка разрешена только при явных `-ReleaseTag` и `-IndexerSha256`; отсутствие pin приводит к fail-closed поведению.
+`scripts/setup.ps1` создаёт `.venv`, устанавливает зависимости bridge-серверов и принимает только зафиксированную версию `code-index 0.45.0`. Как существующий, так и скачанный индексатор сверяется с независимо утверждённым `-IndexerSha256` до запуска, включая `--version`. Без pin или при несовпадении setup останавливается; несовпавший файл не удаляется и не заменяется. Если индексатора нет, автозагрузка дополнительно требует явного `-ReleaseTag`. Online-пункт 1 launcher запрашивает эти значения; для офлайн-установки используйте пункт 12. `-SkipBinaryDownload` без pin/tag в online-режиме предназначен только для подготовки Python: индексатор не проверяется и не запускается.
 
 ## MCP-серверы
 
