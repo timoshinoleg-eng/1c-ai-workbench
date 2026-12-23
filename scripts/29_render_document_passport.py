@@ -32,6 +32,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import re
@@ -79,6 +80,27 @@ class ClassifiedFinding:
 
 
 @dataclass(frozen=True)
+class OperatorDecisionEvent:
+    sequence: int
+    previous_sequence: int | None
+    finding_id: str
+    status: str
+    accepted_kind: str | None
+    note: str
+    at: str
+
+
+@dataclass(frozen=True)
+class OperatorRenderContext:
+    findings_sha256: str
+    link_check_sha256: str
+    journal_sha256: str
+    events: tuple[OperatorDecisionEvent, ...]
+    verified: bool
+    verification_notes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class DeclaredRegister:
     name: str
     owner: str
@@ -106,6 +128,56 @@ def render_passport(payload: dict[str, Any]) -> str:
 
     envelope = _parse_envelope(payload)
     return _render(envelope)
+
+
+def render_operator_passport(payload: dict[str, Any], context: OperatorRenderContext) -> str:
+    """Собрать паспорт по журналу решений, не меняя переданный словарь.
+
+    Временная копия нужна только существующему разбору находок: последнее
+    событие журнала задаёт вид и текущий итог. Исходный ``findings.json`` эта
+    функция не пишет и не изменяет.
+    """
+
+    if not isinstance(context, OperatorRenderContext):
+        raise PassportError("Для паспорта по журналу нужен OperatorRenderContext.")
+    findings = payload.get("findings")
+    if not isinstance(findings, list):
+        raise PassportError("findings должен быть массивом.")
+    finding_ids: list[str] = []
+    for item in findings:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            raise PassportError("Каждая находка должна быть объектом со строковым id.")
+        finding_ids.append(item["id"])
+    if len(finding_ids) != len(set(finding_ids)):
+        raise PassportError("Идентификатор находки повторяется.")
+    latest: dict[str, OperatorDecisionEvent] = {}
+    for event in context.events:
+        if event.finding_id not in finding_ids:
+            raise PassportError(f"Журнал ссылается на неизвестную находку: {event.finding_id}.")
+        latest[event.finding_id] = event
+    if set(latest) != set(finding_ids):
+        missing = sorted(set(finding_ids) - set(latest))
+        raise PassportError("Журнал не покрывает полный набор находок: " + ", ".join(missing))
+
+    effective = copy.deepcopy(payload)
+    for item in effective["findings"]:
+        event = latest[item["id"]]
+        if event.status == "accepted":
+            original_kind = item.get("kind")
+            if event.accepted_kind == DIRECT_WRITE and original_kind not in {DIRECT_WRITE, "direct_write_candidate"}:
+                raise PassportError(f"Находку {item['id']} нельзя принять как direct_write из вида {original_kind!r}.")
+            if event.accepted_kind == REGISTER_DECLARATION and original_kind != REGISTER_DECLARATION:
+                raise PassportError(
+                    f"Находку {item['id']} нельзя принять как register_declaration из вида {original_kind!r}."
+                )
+            if event.accepted_kind not in CONFIRMED_KINDS:
+                raise PassportError(f"Вид принятого заявления не поддерживается: {event.accepted_kind!r}.")
+            item["status"] = "confirmed"
+            item["kind"] = event.accepted_kind
+        else:
+            item["status"] = "draft"
+    envelope = _parse_envelope(effective, require_direct_write_procedure=False)
+    return _render(envelope, operator=context)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -210,7 +282,7 @@ def _create_new_file(destination: Path, data: bytes) -> None:
         os.close(descriptor)
 
 
-def _parse_envelope(payload: dict[str, Any]) -> Envelope:
+def _parse_envelope(payload: dict[str, Any], *, require_direct_write_procedure: bool = True) -> Envelope:
     if _looks_like_mcp_export(payload):
         raise PassportError(
             "Файл похож на ответ MCP (get_object_profile, get_register_writers "
@@ -247,7 +319,7 @@ def _parse_envelope(payload: dict[str, Any]) -> Envelope:
     )
     extensions = _extensions(payload.get("extensions"))
     findings_raw = _array(payload.get("findings"), "findings")
-    findings = _classify_all(findings_raw)
+    findings = _classify_all(findings_raw, require_direct_write_procedure=require_direct_write_procedure)
     limits = _object(payload.get("limits"), "limits")
     return Envelope(
         full_name=full_name,
@@ -287,7 +359,7 @@ def _looks_like_mcp_export(payload: dict[str, Any]) -> bool:
     return bool({"path", "snippet"} <= keys and "schema" not in keys)
 
 
-def _classify_all(items: list[Any]) -> tuple[ClassifiedFinding, ...]:
+def _classify_all(items: list[Any], *, require_direct_write_procedure: bool = True) -> tuple[ClassifiedFinding, ...]:
     classified: list[ClassifiedFinding] = []
     seen: set[str] = set()
     for index, item in enumerate(items, start=1):
@@ -300,11 +372,22 @@ def _classify_all(items: list[Any]) -> tuple[ClassifiedFinding, ...]:
         if finding_id in seen:
             raise PassportError(f"Идентификатор находки повторяется: {finding_id}.")
         seen.add(finding_id)
-        classified.append(_classify_finding(finding_id, item))
+        classified.append(
+            _classify_finding(
+                finding_id,
+                item,
+                require_direct_write_procedure=require_direct_write_procedure,
+            )
+        )
     return tuple(classified)
 
 
-def _classify_finding(finding_id: str, item: dict[str, Any]) -> ClassifiedFinding:
+def _classify_finding(
+    finding_id: str,
+    item: dict[str, Any],
+    *,
+    require_direct_write_procedure: bool = True,
+) -> ClassifiedFinding:
     kind = item.get("kind")
     kind_text = kind if isinstance(kind, str) else ""
     if item.get("status") != "confirmed":
@@ -336,9 +419,12 @@ def _classify_finding(finding_id: str, item: dict[str, Any]) -> ClassifiedFindin
     register = _name(item.get("register"))
     if not procedure_ok:
         return ClassifiedFinding(finding_id, kind, None, "имя процедуры не пригодно для ссылки")
-    if not module or not register or (kind == DIRECT_WRITE and not procedure):
+    if not module or not register or (kind == DIRECT_WRITE and require_direct_write_procedure and not procedure):
         if kind == DIRECT_WRITE:
-            reason = "для прямой записи не указаны модуль, процедура или регистр"
+            if require_direct_write_procedure:
+                reason = "для прямой записи не указаны модуль, процедура или регистр"
+            else:
+                reason = "для прямой записи не указаны модуль или регистр"
         else:
             reason = "для объявления регистра не указаны модуль или регистр"
         return ClassifiedFinding(finding_id, kind, None, reason)
@@ -521,7 +607,9 @@ def _date(value: object, label: str) -> str:
     return parsed.strftime("%Y-%m-%d")
 
 
-def _render(envelope: Envelope) -> str:
+def _render(envelope: Envelope, *, operator: OperatorRenderContext | None = None) -> str:
+    if operator is not None:
+        return _render_operator(envelope, operator)
     lines: list[str] = []
     title = f"# Паспорт документа: `{envelope.full_name}`"
     lines.extend([title, ""])
@@ -544,30 +632,7 @@ def _render(envelope: Envelope) -> str:
                 "Источник — схема `1c-document-passport-findings` версии 1 (находки оператора). Это не прямой экспорт MCP.",
             ]
         )
-    lines.extend(["", "## Метаданные", ""])
-    if envelope.synonym:
-        lines.append(f"- Объект: `{envelope.full_name}` ({envelope.synonym})")
-    else:
-        lines.append(f"- Объект: `{envelope.full_name}`")
-    lines.append(f"- Идентификатор среза: `{envelope.snapshot_id}`")
-    lines.append(f"- Дата среза: {envelope.reviewed_on}")
-    if envelope.declared_registers:
-        for register in envelope.declared_registers:
-            where = _owner_phrase(register.owner, register.extension_name)
-            lines.append(f"- Объявленный регистр: `{register.name}` — {where}. Это состав движений, не запись в коде.")
-    else:
-        if envelope.imported:
-            lines.append(
-                "- Объявленные регистры с владельцем: импорт не записал. Регистр без владельца остаётся заметкой, а не доказательством записи."
-            )
-        else:
-            lines.append("- Объявленные регистры: оператор не записал ни одного в этот срез.")
-    if envelope.extensions:
-        for name in envelope.extensions:
-            lines.append(f"- Расширение в срезе: `{name}`")
-    else:
-        lines.append("- Расширения в срезе: оператор не отметил ни одного.")
-    lines.append("")
+    _append_metadata(lines, envelope)
     confirmed = [item for item in envelope.findings if item.citation is not None]
     excluded = [item for item in envelope.findings if item.citation is None]
     writes = [item for item in confirmed if item.kind == DIRECT_WRITE]
@@ -612,6 +677,38 @@ def _render(envelope: Envelope) -> str:
         lines.append("")
     else:
         lines.extend(["Таких пунктов нет.", ""])
+    _append_manual(lines, envelope)
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def _append_metadata(lines: list[str], envelope: Envelope) -> None:
+    lines.extend(["", "## Метаданные", ""])
+    if envelope.synonym:
+        lines.append(f"- Объект: `{envelope.full_name}` ({envelope.synonym})")
+    else:
+        lines.append(f"- Объект: `{envelope.full_name}`")
+    lines.append(f"- Идентификатор среза: `{envelope.snapshot_id}`")
+    lines.append(f"- Дата среза: {envelope.reviewed_on}")
+    if envelope.declared_registers:
+        for register in envelope.declared_registers:
+            where = _owner_phrase(register.owner, register.extension_name)
+            lines.append(f"- Объявленный регистр: `{register.name}` — {where}. Это состав движений, не запись в коде.")
+    else:
+        if envelope.imported:
+            lines.append(
+                "- Объявленные регистры с владельцем: импорт не записал. Регистр без владельца остаётся заметкой, а не доказательством записи."
+            )
+        else:
+            lines.append("- Объявленные регистры: оператор не записал ни одного в этот срез.")
+    if envelope.extensions:
+        for name in envelope.extensions:
+            lines.append(f"- Расширение в срезе: `{name}`")
+    else:
+        lines.append("- Расширения в срезе: оператор не отметил ни одного.")
+    lines.append("")
+
+
+def _append_manual(lines: list[str], envelope: Envelope) -> None:
     note_label = "Заметка импорта" if envelope.imported else "Пометка оператора"
     manual_lead = (
         "Генератор код не запускал. Динамический вызов, закрытый модуль и пробел в источниках ниже — заметки импорта, а не результат выполнения."
@@ -657,7 +754,194 @@ def _render(envelope: Envelope) -> str:
     for index, step in enumerate(envelope.configurator_steps, start=1):
         lines.append(f"{index}. {step}")
     lines.append("")
+
+
+def _render_operator(envelope: Envelope, context: OperatorRenderContext) -> str:
+    latest: dict[str, OperatorDecisionEvent] = {}
+    histories: dict[str, list[OperatorDecisionEvent]] = defaultdict(list)
+    for event in context.events:
+        latest[event.finding_id] = event
+        histories[event.finding_id].append(event)
+    accepted = [item for item in envelope.findings if latest[item.finding_id].status == "accepted"]
+    rejected = [item for item in envelope.findings if latest[item.finding_id].status == "rejected"]
+    unresolved = [item for item in envelope.findings if latest[item.finding_id].status == "unresolved"]
+    for item in accepted:
+        if item.citation is None:
+            raise PassportError(f"У принятого заявления {item.finding_id} нет полной и допустимой ссылки.")
+    confirmed = accepted if context.verified else []
+    pending = [] if context.verified else accepted
+    accepted_events = {item.finding_id: latest[item.finding_id] for item in accepted}
+
+    lines: list[str] = [f"# Паспорт документа: `{envelope.full_name}`", ""]
+    if context.verified:
+        lines.extend(
+            [
+                "Статус: **ИТОГОВЫЙ — повторная локальная проверка выполнена**.",
+                "Для всех текущих решений `accepted` повторно получены `text=match`, `files=match`, `owner=match`.",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "Статус: **ЧЕРНОВИК — ТРЕБУЕТ ЛОКАЛЬНОЙ СВЕРКИ; итоговое подтверждение не выдано**.",
+                "Принятые экспертом заявления ниже не считаются финально подтверждёнными без полной повторной проверки.",
+            ]
+        )
+    lines.extend(
+        [
+            "Паспорт собран по исходным findings.json и link-check.json, журналу экспертных решений и результату повторной локальной проверки.",
+            "Журнал задаёт текущий статус каждой находки; предыдущие решения сохраняются в отдельном журнале применения.",
+            "Принятие заявления экспертом не доказывает реальное исполнение BSL и не подтверждает смысл цитаты.",
+            "Исходные findings.json, link-check.json, raw MCP и журнал решений не изменяются.",
+            "",
+            "Проверка и ограничения:",
+        ]
+    )
+    for note in context.verification_notes:
+        lines.append(f"- {note}")
+    lines.append(
+        "- Проверка ограничена цитируемыми файлами; новый preflight #42, вся выгрузка и исполнение BSL не проверялись."
+    )
+    lines.extend(
+        [
+            "",
+            "## Привязка входов",
+            "",
+            f"- findings.json SHA-256: `{context.findings_sha256}`",
+            f"- link-check.json SHA-256: `{context.link_check_sha256}`",
+            f"- журнал решений SHA-256: `{context.journal_sha256}`",
+            f"- Событий журнала: {len(context.events)}; текущих решений: принято — {len(accepted)}, отклонено — {len(rejected)}, не разрешено — {len(unresolved)}.",
+        ]
+    )
+    _append_metadata(lines, envelope)
+
+    lines.extend(
+        [
+            "## Подтверждено экспертом и повторно проверено локально",
+            "",
+            "Здесь только текущие решения `accepted`, для которых повторно подтверждены цитата, диапазон, SHA-256 цитируемого файла и единственный владелец.",
+            "Эксперт подтверждает заявление о находке; это не является подтверждением выполнения кода или смысла всей процедуры.",
+            "",
+        ]
+    )
+    if confirmed:
+        confirmed_writes = [item for item in confirmed if item.kind == DIRECT_WRITE]
+        confirmed_declarations = [item for item in confirmed if item.kind == REGISTER_DECLARATION]
+        lines.extend(
+            [
+                "### Прямая запись",
+                "",
+                "Только принятые заявления `direct_write`, прошедшие повторную локальную проверку. Объявление регистра сюда не входит.",
+                "",
+            ]
+        )
+        _render_citations(
+            lines,
+            _sorted_citations(confirmed_writes),
+            "Подтверждённых прямой записей движения нет.",
+            accepted_events,
+        )
+        lines.extend(
+            [
+                "### Только объявление регистра",
+                "",
+                "Только принятые заявления `register_declaration`, прошедшие повторную локальную проверку. Это состав движений, а не запись в коде.",
+                "",
+            ]
+        )
+        _render_citations(
+            lines,
+            _sorted_citations(confirmed_declarations),
+            "Подтверждённых объявлений регистра нет.",
+            accepted_events,
+        )
+    else:
+        lines.extend(["Финально подтверждённых заявлений нет.", ""])
+
+    lines.extend(
+        [
+            "## Принято экспертом, но требует локальной сверки",
+            "",
+            "Это заявления с текущим решением `accepted`, но без полной повторной локальной проверки. Они не подтверждены итоговым паспортом.",
+            "Цитаты ниже — заявленные данные для сверки, а не финальное подтверждение.",
+            "",
+        ]
+    )
+    if pending:
+        pending_writes = [item for item in pending if item.kind == DIRECT_WRITE]
+        pending_declarations = [item for item in pending if item.kind == REGISTER_DECLARATION]
+        lines.extend(["### Прямая запись", ""])
+        _render_citations(
+            lines,
+            _sorted_citations(pending_writes),
+            "Принятых, но требующих сверки прямых записей нет.",
+            accepted_events,
+        )
+        lines.extend(["### Только объявление регистра", ""])
+        _render_citations(
+            lines,
+            _sorted_citations(pending_declarations),
+            "Принятых, но требующих сверки объявлений регистра нет.",
+            accepted_events,
+        )
+    else:
+        lines.extend(["Таких пунктов нет.", ""])
+
+    lines.extend(
+        [
+            "## Отклонено экспертом",
+            "",
+            "Текущий статус этих находок — `rejected`; цитаты отклонённых пунктов не воспроизводятся как подтверждение.",
+            "",
+        ]
+    )
+    _append_decision_list(lines, rejected, latest, histories)
+    lines.extend(
+        [
+            "## Не разрешено экспертом",
+            "",
+            "Текущий статус этих находок — `unresolved`: решения нет, подтверждать их нельзя.",
+            "",
+        ]
+    )
+    _append_decision_list(lines, unresolved, latest, histories)
+    lines.extend(
+        [
+            "## Границы подтверждения и будущий многоссылочный контракт",
+            "",
+            "Сейчас итоговый паспорт может принять только одиночные `direct_write` (из `direct_write_candidate` или `direct_write`) и доказанный `register_declaration`.",
+            "Будущий контракт `subscription_handler`: XML-источник подписки + обработчик; одной ссылки недостаточно, нужны обе проверяемые ссылки.",
+            "Будущий контракт `extension_intercept`: расширение + базовая цель; нужны обе проверяемые ссылки, включая однозначных владельцев.",
+            "Пока обе ссылки многоссылочного контракта не проверяются, `subscription_handler` и `extension_intercept` (включая их candidate-виды) не подтверждаются.",
+            "",
+        ]
+    )
+    _append_manual(lines, envelope)
     return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def _append_decision_list(
+    lines: list[str],
+    items: list[ClassifiedFinding],
+    latest: dict[str, OperatorDecisionEvent],
+    histories: dict[str, list[OperatorDecisionEvent]],
+) -> None:
+    if not items:
+        lines.extend(["Таких пунктов нет.", ""])
+        return
+    for item in items:
+        event = latest[item.finding_id]
+        accepted_kind = f"`{event.accepted_kind}`" if event.accepted_kind is not None else "`null`"
+        history = " → ".join(f"{entry.sequence}: {entry.status}" for entry in histories[item.finding_id])
+        lines.extend(
+            [
+                f"- Идентификатор: `{item.finding_id}`",
+                f"- Последнее решение: `{event.status}`; accepted_kind: {accepted_kind}; событие: `{event.sequence}`; время UTC: `{event.at}`",
+                f"- История этой находки: {history}",
+                f"- Заметка эксперта (JSON-строка): {json.dumps(event.note, ensure_ascii=False)}",
+                "",
+            ]
+        )
 
 
 def _sorted_citations(items: list[ClassifiedFinding]) -> list[ClassifiedFinding]:
@@ -677,7 +961,12 @@ def _sorted_citations(items: list[ClassifiedFinding]) -> list[ClassifiedFinding]
     return sorted(items, key=key)
 
 
-def _render_citations(lines: list[str], items: list[ClassifiedFinding], empty: str) -> None:
+def _render_citations(
+    lines: list[str],
+    items: list[ClassifiedFinding],
+    empty: str,
+    decisions: dict[str, OperatorDecisionEvent] | None = None,
+) -> None:
     if not items:
         lines.extend([empty, ""])
         return
@@ -694,17 +983,29 @@ def _render_citations(lines: list[str], items: list[ClassifiedFinding], empty: s
         owner, extension_name = group_key
         lines.extend([f"#### {_owner_heading(owner, extension_name)}", ""])
         for item in grouped[group_key]:
-            lines.extend(_citation_block(item))
+            decision = decisions.get(item.finding_id) if decisions is not None else None
+            lines.extend(_citation_block(item, decision))
 
 
-def _citation_block(item: ClassifiedFinding) -> list[str]:
+def _citation_block(item: ClassifiedFinding, decision: OperatorDecisionEvent | None = None) -> list[str]:
     citation = item.citation
     assert citation is not None
     block = [
         f"- Идентификатор: `{item.finding_id}`",
-        f"- Владелец: {_owner_phrase(citation.owner, citation.extension_name)}",
-        f"- Модуль: `{citation.module}`",
     ]
+    if decision is not None:
+        block.extend(
+            [
+                f"- Решение эксперта: `accepted`; событие: `{decision.sequence}`; время UTC: `{decision.at}`",
+                f"- Заметка эксперта (JSON-строка): {json.dumps(decision.note, ensure_ascii=False)}",
+            ]
+        )
+    block.extend(
+        [
+            f"- Владелец: {_owner_phrase(citation.owner, citation.extension_name)}",
+            f"- Модуль: `{citation.module}`",
+        ]
+    )
     if citation.procedure:
         block.append(f"- Процедура: `{citation.procedure}`")
     block.extend(
