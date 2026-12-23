@@ -1,0 +1,39 @@
+name: Windows upgrade baseline diagnosis (WIP)
+on:
+  push:
+    branches:
+      - 'wip/windows-pilot-hardening-*'
+    paths:
+      - 'tests/windows_setup_upgrade_probe.py'
+      - 'scripts/setup.ps1'
+      - '.github/workflows/windows-upgrade-probe.yml'
+permissions:
+  contents: read
+jobs:
+  baseline-diagnosis:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+      - name: Record source and verify fresh hosted context
+        shell: pwsh
+        run: |
+          git rev-parse HEAD
+          git rev-parse 'HEAD^{tree}'
+          python --version
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+            throw 'Only fresh GitHub-hosted CI is allowed'
+          }
+      - name: Reproduce known upgrade risks using synthetic local wheels
+        shell: pwsh
+        run: |
+          python tests/windows_setup_upgrade_probe.py --fixture-self-check
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture preparation failed' }
+          python tests/windows_setup_upgrade_probe.py --mode baseline
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline reproduction failed or changed; inspect logs' }
