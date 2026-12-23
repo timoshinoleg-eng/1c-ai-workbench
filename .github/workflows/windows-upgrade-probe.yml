@@ -5,6 +5,11 @@ on:
       - 'wip/windows-pilot-hardening-*'
     paths:
       - 'tests/windows_setup_upgrade_probe.py'
+      - 'tests/test_installer_offline_contract.py'
+      - 'tests/test_setup_runtime_transaction.py'
+      - 'START_HERE.ps1'
+      - 'scripts/local_path_safety.ps1'
+      - '.gitignore'
       - 'scripts/setup.ps1'
       - '.github/workflows/windows-upgrade-probe.yml'
 permissions:
