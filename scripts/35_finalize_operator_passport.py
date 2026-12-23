@@ -912,8 +912,14 @@ def _validate_output_destinations(
     export_root: Path | None,
 ) -> None:
     outputs = [passport_path, journal_output_path]
-    if renderer._same_path(passport_path, journal_output_path):
-        raise FinalizationError("--output-passport и --output-journal должны быть разными файлами.")
+    passport_resolved = passport_path.resolve(strict=False)
+    journal_resolved = journal_output_path.resolve(strict=False)
+    if (
+        renderer._same_path(passport_path, journal_output_path)
+        or passport_resolved.is_relative_to(journal_resolved)
+        or journal_resolved.is_relative_to(passport_resolved)
+    ):
+        raise FinalizationError("--output-passport и --output-journal должны быть разными и не вложенными путями.")
     for output in outputs:
         for source in input_paths:
             if renderer._same_path(output, source):

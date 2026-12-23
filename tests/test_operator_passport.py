@@ -782,3 +782,182 @@ def test_replacing_capture_and_manifest_after_review_cannot_finalize(tmp_path: P
     kwargs.update(export_root=export, preflight_path=replacement_path)
     with pytest.raises(finalizer.FinalizationError, match="preflight_sha256"):
         finalizer.finalize(FINDINGS, LINK_CHECK, DECISIONS, **kwargs)
+
+
+def test_real_js_decision_core_journal_is_finalized_by_cli(tmp_path: Path) -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required for the real decision-core integration")
+    helper = ROOT / "prototypes" / "workbench-desktop" / "tests" / "qualified-decision-journal.js"
+    decisions = tmp_path / "js-decisions.json"
+    generated = subprocess.run(
+        [node, str(helper), str(decisions)],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert generated.returncode == 0, generated.stderr
+    passport_path = tmp_path / "js-passport.md"
+    journal_path = tmp_path / "js-application-journal.md"
+
+    completed = _run_cli(_cli_args(decisions=decisions, output_passport=passport_path, output_journal=journal_path))
+
+    assert completed.returncode == 0, completed.stderr
+    passport_text = passport_path.read_text(encoding="utf-8")
+    journal_text = journal_path.read_text(encoding="utf-8")
+    assert "Статус: **ИТОГОВЫЙ" in passport_text
+    assert "### `grep-007`" in journal_text
+    assert "действующих решений: accepted — 1, rejected — 0, unresolved — 13." in journal_text
+
+
+def test_malformed_module_map_duplicate_owner_is_rejected(tmp_path: Path) -> None:
+    module_map = _json(MODULE_MAP)
+    module_map["modules"].append(
+        {
+            "code_path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+            "extension_name": None,
+            "module_type": "ObjectModule",
+        }
+    )
+    malformed = tmp_path / "malformed-map.json"
+    _write_json(malformed, module_map)
+
+    with pytest.raises(link_checker.LinkCheckError, match="module"):
+        link_checker.check_links(FINDINGS, EXPORT, MANIFEST, malformed, preflight_path=PREFLIGHT)
+
+
+@pytest.mark.parametrize("artifact", ["manifest", "module-map", "capture"])
+def test_duplicate_json_keys_in_evidence_files_are_rejected(tmp_path: Path, artifact: str) -> None:
+    if artifact == "manifest":
+        raw = MANIFEST.read_text(encoding="utf-8")
+        line = '  "snapshot_id": "evidence-binding-2026-12-22",\n'
+        assert line in raw
+        duplicate = tmp_path / "duplicate-manifest.json"
+        duplicate.write_text(raw.replace(line, '  "snapshot_id": "foreign",\n' + line), encoding="utf-8")
+        manifest_path, module_map_path, preflight_path = duplicate, MODULE_MAP, PREFLIGHT
+    elif artifact == "module-map":
+        payload = _json(MODULE_MAP)
+        text = json.dumps(payload, ensure_ascii=False, indent=2)
+        duplicate_modules = json.dumps([payload["modules"][0]], ensure_ascii=False, indent=2).replace("\n", "\n  ")
+        raw = text.rstrip()[:-1] + ',\n  "modules": ' + duplicate_modules + "\n}\n"
+        duplicate = tmp_path / "duplicate-module-map.json"
+        duplicate.write_text(raw, encoding="utf-8")
+        manifest_path, module_map_path, preflight_path = MANIFEST, duplicate, PREFLIGHT
+    else:
+        raw = PREFLIGHT.read_text(encoding="utf-8")
+        line = '  "status": "ok",\n'
+        assert line in raw
+        duplicate = tmp_path / "duplicate-capture.json"
+        duplicate.write_text(raw.replace(line, '  "status": "failed",\n' + line), encoding="utf-8")
+        manifest_path, module_map_path, preflight_path = MANIFEST, MODULE_MAP, duplicate
+
+    with pytest.raises(link_checker.LinkCheckError, match=r"повтор|JSON"):
+        link_checker.check_links(FINDINGS, EXPORT, manifest_path, module_map_path, preflight_path=preflight_path)
+
+
+def test_crlf_quote_keeps_verified_result_and_lf_only_rendering(tmp_path: Path) -> None:
+    payload = _json(FINDINGS)
+    finding = next(item for item in payload["findings"] if item["id"] == "grep-007")
+    finding["quote"] = finding["quote"] + "\r\n    Движение.Количество = 1;"
+    finding["line_start"] = 3
+    finding["line_end"] = 4
+    findings_path = tmp_path / "crlf-findings.json"
+    _write_json(findings_path, payload)
+    report = link_checker.check_links(findings_path, EXPORT, MANIFEST, MODULE_MAP, preflight_path=PREFLIGHT)
+    report_path = tmp_path / "crlf-link-check.json"
+    _write_json(report_path, report)
+    journal = _base_journal()
+    journal["findings_sha256"] = _sha(findings_path.read_bytes())
+    journal["link_check_sha256"] = _sha(report_path.read_bytes())
+
+    result = finalizer.finalize(
+        findings_path,
+        report_path,
+        _journal_at(tmp_path, journal),
+        **_full_kwargs(),
+    )
+
+    assert result.verified is True
+    assert "\r" not in result.passport_markdown
+    assert "\r" not in result.application_journal_markdown
+
+
+def test_output_journal_cannot_be_parent_directory_of_passport(tmp_path: Path) -> None:
+    journal_output = tmp_path / "both"
+    passport_output = journal_output / "passport.md"
+
+    completed = _run_cli(_cli_args(output_passport=passport_output, output_journal=journal_output))
+
+    assert completed.returncode == 1
+    assert not journal_output.exists()
+    assert not passport_output.exists()
+
+
+def test_second_output_failure_rolls_back_first_created_file(tmp_path: Path) -> None:
+    first = tmp_path / "passport.md"
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_bytes(b"keep")
+    second = blocker / "application-journal.md"
+
+    with pytest.raises(OSError):
+        finalizer._write_new_outputs(first, "passport\n", second, "journal\n")
+
+    assert not first.exists()
+    assert blocker.read_bytes() == b"keep"
+    assert not second.exists()
+
+
+def test_partial_second_output_write_removes_both_new_files(tmp_path: Path, monkeypatch: Any) -> None:
+    first = tmp_path / "passport.md"
+    second = tmp_path / "application-journal.md"
+    renderer_os = finalizer.renderer.os
+    real_open = renderer_os.open
+    real_write = renderer_os.write
+    second_fds: set[int] = set()
+
+    def tracking_open(path: Any, flags: int, mode: int = 0o777) -> int:
+        descriptor = real_open(path, flags, mode)
+        if Path(path) == second:
+            second_fds.add(descriptor)
+        return descriptor
+
+    def failing_write(descriptor: int, data: Any) -> int:
+        if descriptor in second_fds:
+            real_write(descriptor, bytes(data[:2]))
+            raise OSError("simulated disk full")
+        return real_write(descriptor, data)
+
+    monkeypatch.setattr(renderer_os, "open", tracking_open)
+    monkeypatch.setattr(renderer_os, "write", failing_write)
+
+    with pytest.raises(OSError, match="simulated disk full"):
+        finalizer._write_new_outputs(first, "passport\n", second, "journal\n")
+
+    assert not first.exists()
+    assert not second.exists()
+
+
+def test_manifest_change_after_local_recheck_is_rejected(tmp_path: Path, monkeypatch: Any) -> None:
+    manifest = tmp_path / "manifest.json"
+    manifest.write_bytes(MANIFEST.read_bytes())
+    real_check = finalizer.link_checker.check_links
+    calls = 0
+
+    def check_then_change(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        nonlocal calls
+        report = real_check(*args, **kwargs)
+        calls += 1
+        manifest.write_bytes(manifest.read_bytes() + b"\n")
+        return report
+
+    monkeypatch.setattr(finalizer.link_checker, "check_links", check_then_change)
+    kwargs = _full_kwargs()
+    kwargs["manifest_path"] = manifest
+
+    with pytest.raises(finalizer.FinalizationError, match="изменился во время выполнения"):
+        finalizer.finalize(FINDINGS, LINK_CHECK, DECISIONS, **kwargs)
+
+    assert calls == 1

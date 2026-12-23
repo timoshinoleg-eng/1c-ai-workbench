@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -353,6 +355,21 @@ class BenchmarkQuestionDiagnosisTests(unittest.TestCase):
             self.assertEqual(completed.returncode, 0, completed.stderr)
             payload = json.loads(output_path.read_text(encoding="utf-8"))
             self.assertEqual(payload["reason"], diagnosis.REASON_EVIDENCE_KEPT)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX mode bits; Windows uses directory ACLs")
+    def test_capture_evidence_is_private_and_never_overwritten(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "control.json"
+            previous = os.umask(0)
+            try:
+                capture._write_new_text(path, "синтетика")
+            finally:
+                os.umask(previous)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            original = path.read_bytes()
+            with self.assertRaises(FileExistsError):
+                capture._write_new_text(path, "replacement")
+            self.assertEqual(path.read_bytes(), original)
 
     def test_etalon_is_recorded_from_public_fixture_before_any_call(self) -> None:
         etalon = capture.record_etalon(ROOT / "tests" / "fixtures" / "passport-demo-dump")

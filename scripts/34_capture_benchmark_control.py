@@ -82,7 +82,8 @@ def capture_control(binary: Path, fixture: Path, output: Path, origin: str) -> d
     if output.exists():
         raise CaptureError(f"Каталог уже существует и не перезаписывается: {output}")
     etalon = record_etalon(fixture)
-    output.mkdir(parents=True)
+    # Evidence may contain source excerpts; on Windows use a private destination ACL.
+    output.mkdir(parents=True, mode=0o700)
     _write_new(output / "etalon.json", etalon)
 
     binary = binary.resolve(strict=True)
@@ -147,6 +148,7 @@ def capture_control(binary: Path, fixture: Path, output: Path, origin: str) -> d
                         if ready:
                             break
                     except (OSError, ValueError, KeyError):
+                        # Daemon may still be starting; retry within the bounded health deadline.
                         pass
                     time.sleep(0.1)
                 if not ready:
@@ -274,6 +276,7 @@ def capture_control(binary: Path, fixture: Path, output: Path, origin: str) -> d
                         ).close()
                         daemon.wait(8)
                     except (OSError, subprocess.TimeoutExpired):
+                        # Fall back to explicit termination of the owned process below.
                         pass
                 _close_process(daemon)
                 log.append("owned daemon and stdio stopped")
@@ -395,7 +398,7 @@ def _write_new_text(path: Path, text: str) -> None:
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
     if hasattr(os, "O_BINARY"):
         flags |= os.O_BINARY
-    descriptor = os.open(os.fspath(path), flags, 0o644)
+    descriptor = os.open(os.fspath(path), flags, 0o600)
     try:
         os.write(descriptor, data)
     finally:

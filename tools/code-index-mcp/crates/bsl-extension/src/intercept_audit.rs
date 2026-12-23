@@ -55,6 +55,8 @@ pub struct MethodEvidence {
     pub signature: String,
     pub quote: String,
     pub parameters: Vec<Parameter>,
+    pub compilation_scope: Option<String>,
+    pub export: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -580,16 +582,80 @@ fn audit_intercept(
             &base.evidence.parameters,
             &extension_method.parameters,
         ));
+        match (
+            &base.evidence.compilation_scope,
+            &extension_method.compilation_scope,
+        ) {
+            (Some(base_scope), Some(ext_scope)) if base_scope != ext_scope => {
+                signature_differences.push(SignatureDifference {
+                    kind: "compilation_scope".to_string(),
+                    position: None,
+                    base: base_scope.clone(),
+                    extension: ext_scope.clone(),
+                });
+            }
+            (Some(_), None) | (None, Some(_)) => {
+                reasons.push(
+                    "compilation_scope_unverified: область компиляции указана только с одной стороны; XML-флаги модуля не проверяются"
+                        .to_string(),
+                );
+            }
+            _ => {}
+        }
+        if base.evidence.export != extension_method.export {
+            signature_differences.push(SignatureDifference {
+                kind: "export".to_string(),
+                position: None,
+                base: if base.evidence.export { "Экспорт" } else { "без Экспорт" }.to_string(),
+                extension: if extension_method.export { "Экспорт" } else { "без Экспорт" }
+                    .to_string(),
+            });
+        }
         if function.override_type.as_deref() == Some("Вместо") {
             let body = comparison_body(function)?;
             source_comparison = Some(compare_sources(base, &extension_method, &body));
+        }
+        if function.override_type.as_deref() == Some("ИзменениеИКонтроль") {
+            // Тело обязано повторять базу вне #Вставка/#Удаление: реконструкция
+            // (вставки убрать, удаления оставить) сравнивается с телом базы.
+            let body = comparison_body(function)?;
+            match reconstruct_base_body(&body) {
+                Ok(reconstructed) => {
+                    let comparison = compare_sources(
+                        base,
+                        &extension_method,
+                        &normalize_body(&reconstructed),
+                    );
+                    // compare_sources сравнивает с ненормализованным телом базы;
+                    // changed пересчитываем по нормализованным телам.
+                    let changed = normalize_body(&base.body) != normalize_body(&reconstructed);
+                    source_comparison = Some(SourceComparison { changed, ..comparison });
+                    if changed {
+                        reasons.push(
+                            "change_and_validate_body_mismatch: тело вне #Вставка/#Удаление не повторяет базу"
+                                .to_string(),
+                        );
+                    }
+                }
+                Err(_) => {
+                    reasons.push(
+                        "change_and_validate_markers_unbalanced: маркеры #Вставка/#Удаление не сбалансированы"
+                            .to_string(),
+                    );
+                }
+            }
         }
     }
 
     let hard_mismatch = signature_differences.iter().any(|difference| {
         matches!(
             difference.kind.as_str(),
-            "parameter_count" | "parameter_order" | "parameter_by_value" | "method_kind"
+            "parameter_count"
+                | "parameter_order"
+                | "parameter_by_value"
+                | "method_kind"
+                | "compilation_scope"
+                | "export"
         )
     });
     if hard_mismatch {
@@ -665,7 +731,101 @@ fn method_evidence(function: &ParsedFunction, relative: &str, source: &str) -> R
         signature: display_signature(args),
         quote,
         parameters,
+        compilation_scope: compilation_scope(source, function),
+        export: args.ends_with(" Экспорт"),
     })
+}
+
+
+fn compilation_scope(source: &str, function: &ParsedFunction) -> Option<String> {
+    let lines = source.lines().collect::<Vec<_>>();
+    let mut scope = None;
+    for index in (0..function.line_start.saturating_sub(1)).rev() {
+        let line = lines.get(index).copied().unwrap_or_default();
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("//") {
+            continue;
+        }
+        if !trimmed.starts_with('&') {
+            break;
+        }
+        let name = trimmed
+            .trim_start_matches('&')
+            .split(|ch: char| ch == '(' || ch.is_whitespace())
+            .next()
+            .unwrap_or_default()
+            .to_lowercase();
+        let canonical = match name.as_str() {
+            "наклиенте" | "atclient" => Some("НаКлиенте"),
+            "насервере" | "atserver" => Some("НаСервере"),
+            "наклиентенасерверебезконтекста" | "atclientatserverwithoutcontext" => {
+                Some("НаКлиентеНаСервереБезКонтекста")
+            }
+            "наклиентенасервере" | "atclientatserver" => Some("НаКлиентеНаСервере"),
+            "насерверебезконтекста" | "atserverwithoutcontext" => {
+                Some("НаСервереБезКонтекста")
+            }
+            _ => None,
+        };
+        if let Some(canonical) = canonical {
+            if scope.is_none() {
+                scope = Some(canonical.to_string());
+            }
+        }
+    }
+    scope
+}
+
+fn normalize_body(body: &str) -> String {
+    body.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn reconstruct_base_body(body: &str) -> Result<String> {
+    let mut kept = Vec::new();
+    let mut in_insertion = false;
+    let mut in_deletion = false;
+    for line in body.lines() {
+        let head = line.trim_start().to_lowercase();
+        if head.starts_with("#вставка") || head.starts_with("#insert") {
+            if in_insertion || in_deletion {
+                return Err(anyhow!("Вложенные маркеры изменения"));
+            }
+            in_insertion = true;
+            continue;
+        }
+        if head.starts_with("#конецвставки") || head.starts_with("#endinsert") {
+            if !in_insertion {
+                return Err(anyhow!("КонецВставки без Вставки"));
+            }
+            in_insertion = false;
+            continue;
+        }
+        if head.starts_with("#удаление") || head.starts_with("#delete") {
+            if in_insertion || in_deletion {
+                return Err(anyhow!("Вложенные маркеры изменения"));
+            }
+            in_deletion = true;
+            continue;
+        }
+        if head.starts_with("#конецудаления") || head.starts_with("#enddelete") {
+            if !in_deletion {
+                return Err(anyhow!("КонецУдаления без Удаления"));
+            }
+            in_deletion = false;
+            continue;
+        }
+        if !in_insertion {
+            kept.push(line);
+        }
+    }
+    if in_insertion || in_deletion {
+        return Err(anyhow!("Незакрытый маркер изменения"));
+    }
+    Ok(kept.join("\n"))
 }
 
 fn display_signature(args: &str) -> String {

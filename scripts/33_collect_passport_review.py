@@ -927,6 +927,7 @@ def run_live_stdio(
                         if ready:
                             break
                     except (OSError, ValueError, KeyError):
+                        # Daemon may still be starting; retry within the bounded health deadline.
                         pass
                     time.sleep(0.1)
                 if not ready:
@@ -1077,6 +1078,7 @@ def run_live_stdio(
                         ).close()
                         daemon.wait(8)
                     except (OSError, subprocess.TimeoutExpired):
+                        # Fall back to explicit termination of the owned process below.
                         pass
                 _close_process(daemon)
                 log.append("owned daemon and stdio stopped")

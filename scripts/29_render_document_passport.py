@@ -1070,6 +1070,7 @@ def _format_lines(start: int, end: int) -> str:
 
 
 def _fence_lines(quote: str, language: str) -> list[str]:
+    quote = quote.replace("\r\n", "\n").replace("\r", "\n")
     fence = "```"
     while fence in quote:
         fence += "`"

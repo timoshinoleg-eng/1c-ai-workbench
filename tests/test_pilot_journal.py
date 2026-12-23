@@ -524,6 +524,31 @@ class TestPilotJournal(unittest.TestCase):
         self.assertIn("не являются прогоном на 1С", checked.stdout)
         self.assertIn("kept_failures_block_false_savings: PASS", checked.stdout)
 
+    def test_incomplete_attempt_at_exact_numeric_threshold_never_passes(self) -> None:
+        payload = _timed_journal(correct_until=18, rg_search=50, good=(30, 0, 0), bad=(70, 5, 5))
+        complete = journal.score_journal(payload)
+        self.assertEqual(complete["verdict"], "PASS")
+        self.assertEqual(complete["modes"]["workbench"]["correct"], 18)
+        self.assertEqual(complete["modes"]["workbench"]["critical"], 0)
+        self.assertEqual(complete["workbench_vs_rg"]["time_savings_ratio"], 0.30)
+
+        incomplete = _copy(payload)
+        row = next(item for item in incomplete["answers"] if item["mode"] == "workbench" and item["question_id"] == "q01")
+        self.assertEqual(row["review_seconds"], 0)
+        del row["review_seconds"]
+        report = journal.score_journal(incomplete)
+
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
+        self.assertFalse(report["threshold_met"])
+        self.assertFalse(report["data_valid"])
+        self.assertFalse(report["counts_as_configurator_threshold"])
+        self.assertFalse(report["comparison_complete"])
+        self.assertIsNone(report["modes"]["workbench"]["correct"])
+        self.assertIsNone(report["modes"]["workbench"]["critical"])
+        self.assertIsNone(report["modes"]["workbench"]["full_seconds"])
+        self.assertIsNone(report["workbench_vs_rg"]["time_savings_ratio"])
+        self.assertIn("missing_time", report["gate_reasons"])
+
 
 if __name__ == "__main__":
     unittest.main()

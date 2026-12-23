@@ -1032,6 +1032,15 @@ fn update_event_subscription_for_file(
         match parse_event_subscription_file(xml_path) {
             Ok(Some(sub)) => {
                 let sources_json = subscription_sources_json(&sub)?;
+                // Имя файла — прежнее имя подписки: переименование <Name>
+                // внутри XML не должно оставлять строку-призрак.
+                if let Some(stem) = xml_path.file_stem().and_then(|s| s.to_str()) {
+                    conn.execute(
+                        "DELETE FROM event_subscriptions \
+                         WHERE repo = ? AND name = ? AND owner IS ?",
+                        params![REPO_DEFAULT, stem, &owner],
+                    )?;
+                }
                 conn.execute(
                     "DELETE FROM event_subscriptions \
                      WHERE repo = ? AND name = ? AND owner IS ?",
@@ -1052,12 +1061,17 @@ fn update_event_subscription_for_file(
                     ],
                 )?;
             }
-            Ok(None) => {}
-            Err(e) => tracing::warn!(
-                "update_event_subscription_for_file {}: {}",
-                xml_path.display(),
-                e
-            ),
+            Ok(None) | Err(_) => {
+                // Файл больше не является подпиской или битый: полный индекс
+                // такую строку не создаёт, инкремент обязан убрать устаревшую.
+                if let Some(stem) = xml_path.file_stem().and_then(|s| s.to_str()) {
+                    conn.execute(
+                        "DELETE FROM event_subscriptions \
+                         WHERE repo = ? AND name = ? AND owner IS ?",
+                        params![REPO_DEFAULT, stem, &owner],
+                    )?;
+                }
+            }
         }
     } else {
         // Файл удалён — имя подписки прочитать неоткуда; в выгрузке 1С имя
@@ -2458,6 +2472,22 @@ fn index_data_links(repo_root: &Path, conn: &rusqlite::Connection) -> Result<()>
 fn index_metadata_refs(repo_root: &Path, conn: &rusqlite::Connection) -> Result<()> {
     let roots = sub_config_roots(repo_root);
     if roots.is_empty() {
+        // Нет ни одного Configuration.xml: полный индекс defined_types и
+        // config-уровневых рёбер не создаёт. Устаревшие строки обязаны
+        // исчезнуть, иначе подписки разрешаются по мёртвым типам.
+        let _ = conn.execute("ROLLBACK", []);
+        conn.execute("BEGIN", [])?;
+        conn.execute(
+            "DELETE FROM data_links WHERE repo = ?1 AND link_kind IN \
+             ('subsystem_content','exchange_plan_content','defined_type_content',\
+              'functional_option_location','functional_option_content')",
+            params![REPO_DEFAULT],
+        )?;
+        conn.execute(
+            "DELETE FROM defined_types WHERE repo = ?",
+            params![REPO_DEFAULT],
+        )?;
+        conn.execute("COMMIT", [])?;
         return Ok(());
     }
 
@@ -5660,6 +5690,67 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(left, vec![Some(String::new())]);
+    }
+
+
+    #[test]
+    fn p1_incremental_subscription_rename_and_broken_xml_leave_no_ghost() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        let sub = repo.join("EventSubscriptions").join("СтароеИмя.xml");
+        let xml = |name: &str| format!(
+            r#"<?xml version="1.0"?>
+<MetaDataObject><EventSubscription><Properties>
+<Name>{name}</Name>
+<Source><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type></Source>
+<Event>OnWrite</Event><Handler>Модуль.Обработчик</Handler>
+</Properties></EventSubscription></MetaDataObject>"#
+        );
+        write(&sub, &xml("СтароеИмя"));
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let names = |storage: &Storage| -> Vec<String> {
+            let conn = storage.conn();
+            let mut stmt = conn.prepare("SELECT name FROM event_subscriptions ORDER BY name").unwrap();
+            stmt.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()
+        };
+        assert_eq!(names(&storage), vec!["СтароеИмя".to_string()]);
+        // Переименование <Name> внутри того же файла: призрака быть не должно.
+        write(&sub, &xml("НовоеИмя"));
+        run_incremental_extras(&repo, &mut storage, std::slice::from_ref(&sub), &[]).unwrap();
+        assert_eq!(names(&storage), vec!["НовоеИмя".to_string()]);
+        // Битый XML: устаревшая строка не должна пережить инкремент.
+        // Имя файла в выгрузке совпадает с именем подписки.
+        let renamed = repo.join("EventSubscriptions").join("НовоеИмя.xml");
+        std::fs::rename(&sub, &renamed).unwrap();
+        write(&renamed, "<MetaDataObject><EventSubscription><Properties><Name>НовоеИмя");
+        run_incremental_extras(&repo, &mut storage, std::slice::from_ref(&renamed), &[]).unwrap();
+        assert!(names(&storage).is_empty(), "{:?}", names(&storage));
+    }
+
+    #[test]
+    fn p1_defined_types_cleared_when_configuration_xml_disappears() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        write(
+            &repo.join("Configuration.xml"),
+            r#"<MetaDataObject><Configuration><Properties><Name>C</Name></Properties></Configuration></MetaDataObject>"#,
+        );
+        write(
+            &repo.join("DefinedTypes").join("Тип.xml"),
+            r#"<MetaDataObject xmlns:v8="c"><DefinedType><Properties>
+<Name>Тип</Name><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type>
+</Properties></DefinedType></MetaDataObject>"#,
+        );
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let count = |storage: &Storage| -> i64 {
+            storage.conn().query_row("SELECT COUNT(*) FROM defined_types", [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(count(&storage), 1);
+        std::fs::remove_file(repo.join("Configuration.xml")).unwrap();
+        index_metadata_refs(&repo, storage.conn()).unwrap();
+        assert_eq!(count(&storage), 0, "устаревшие defined_types должны очищаться без Configuration.xml");
     }
 
     #[test]

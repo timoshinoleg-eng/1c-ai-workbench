@@ -8,12 +8,27 @@
   const EVENT_FIELDS = ['sequence', 'previous_sequence', 'id', 'status', 'accepted_kind', 'note', 'at'];
   const contexts = new WeakMap();
   const statuses = new Set(['accepted', 'rejected', 'unresolved']);
+  const UTC = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?Z$/;
 
   const fail = (message) => { throw new Review.ReviewInputError(message); };
   const textValue = (value) => typeof value === 'string' && value.trim().length > 0;
   const object = (value) => value && typeof value === 'object' && !Array.isArray(value);
   const exactFields = (value, fields) => object(value) && Object.keys(value).length === fields.length &&
     fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+
+  function validUtc(value) {
+    if (typeof value !== 'string') return false;
+    const match = UTC.exec(value);
+    if (!match) return false;
+    const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number);
+    if (year < 1) return false;
+    const date = new Date(0);
+    date.setUTCFullYear(year, month - 1, day);
+    date.setUTCHours(hour, minute, second, 0);
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day && date.getUTCHours() === hour &&
+      date.getUTCMinutes() === minute && date.getUTCSeconds() === second;
+  }
 
   async function digest(subtle, bytes) {
     if (!subtle || typeof subtle.digest !== 'function') fail('SHA-256 недоступен; решения не привязаны.');
@@ -69,7 +84,7 @@
   function validateEvent(ctx, event, sequence, previous) {
     if (!exactFields(event, EVENT_FIELDS) || event.sequence !== sequence || event.previous_sequence !== previous) fail('Нарушена последовательность истории решений.');
     if (!rowsFor(ctx).has(event.id) || !statuses.has(event.status) || !textValue(event.note) || event.note.length > 4096) fail('Некорректный id, решение или комментарий.');
-    if (typeof event.at !== 'string' || !Number.isFinite(Date.parse(event.at)) || new Date(event.at).toISOString() !== event.at) fail('Время решения должно быть ISO UTC.');
+    if (!validUtc(event.at)) fail('Время решения должно быть ISO UTC.');
     if (event.status === 'accepted') {
       if (!allowedKinds(ctx, event.id).includes(event.accepted_kind)) fail('Недостаточно связанных доказательств или тип утверждения не поддержан.');
     } else if (event.accepted_kind !== null) fail('Принятый тип допустим только для accepted.');

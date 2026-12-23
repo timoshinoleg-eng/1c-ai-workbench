@@ -64,11 +64,37 @@ def _safe_relative(value: object) -> str:
         raise PreflightError(str(exc)) from exc
 
 
+def _read_json_object(raw: bytes, label: str) -> dict[str, Any]:
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise PreflightError(f"{label}: файл не является строгим UTF-8.") from exc
+
+    def no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise PreflightError(f"{label}: ключ JSON повторяется: {key!r}.")
+            result[key] = value
+        return result
+
+    def no_constants(token: str) -> None:
+        raise PreflightError(f"{label}: недопустимая JSON-константа {token!r}.")
+
+    try:
+        payload = json.loads(text, object_pairs_hook=no_duplicates, parse_constant=no_constants)
+    except json.JSONDecodeError as exc:
+        raise PreflightError(f"{label}: файл не является JSON: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise PreflightError(f"{label}: корень JSON должен быть объектом.")
+    return payload
+
+
 def _load_declaration(path: Path | None) -> tuple[dict[str, Any] | None, str | None]:
     if path is None:
         return None, None
     raw = read_verified_file(path)
-    payload = json.loads(raw.decode("utf-8"))
+    payload = _read_json_object(raw, str(path))
     return _normalize_declaration(payload), hashlib.sha256(raw).hexdigest()
 
 
@@ -432,9 +458,7 @@ def _capture(export_root: Path, declaration: dict[str, Any] | None, declaration_
 
 
 def _load_baseline(path: Path) -> dict[str, Any]:
-    payload = json.loads(read_verified_file(path).decode("utf-8"))
-    if not isinstance(payload, dict):
-        raise PreflightError("Исходный отчёт должен быть JSON-объектом.")
+    payload = _read_json_object(read_verified_file(path), str(path))
     if (
         payload.get("schema") != REPORT_SCHEMA
         or payload.get("schema_version") != SCHEMA_VERSION

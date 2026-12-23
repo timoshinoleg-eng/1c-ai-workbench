@@ -74,3 +74,21 @@ test('import rejects unknown ids, corrupted history, unsupported statuses and mi
     assert.throws(() => Decisions.parse(ctx, JSON.stringify({ ...journal, events: [bad] })));
   }
 });
+
+test('decision timestamps accept valid UTC ISO forms and reject impossible instants', async () => {
+  const ctx = await bound();
+  for (const timestamp of ['2026-12-23T00:00:00Z', '2026-12-23T00:00:00.1Z', '2026-12-23T00:00:00.123456Z']) {
+    const journal = Decisions.append(ctx, Decisions.empty(ctx), {
+      id: 'syn-base-write', status: 'rejected', accepted_kind: null,
+      note: 'Сверено оператором', at: timestamp
+    });
+    assert.equal(journal.events[0].at, timestamp);
+    assert.deepEqual(Decisions.parse(ctx, JSON.stringify(journal)), journal);
+  }
+  for (const timestamp of ['2026-02-30T00:00:00Z', '2026-12-23T24:00:00Z', '2026-12-23T00:00:00.1234567Z']) {
+    assert.throws(() => Decisions.append(ctx, Decisions.empty(ctx), {
+      id: 'syn-base-write', status: 'rejected', accepted_kind: null,
+      note: 'Сверено оператором', at: timestamp
+    }), /ISO UTC/);
+  }
+});

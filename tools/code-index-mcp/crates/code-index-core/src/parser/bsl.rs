@@ -450,12 +450,29 @@ fn parse_bsl_impl(source: &str, audit_mode: bool) -> Result<ParseResult> {
     // имена рвутся (например, «СчётаУчёта» → «Сч») и часть объявлений теряется.
     let for_parser = bsl_parse::normalize_for_parser(source);
 
-    let tree = match ts_parser.parse(for_parser.as_ref(), None) {
+    let mut tree = match ts_parser.parse(for_parser.as_ref(), None) {
         Some(t) => t,
         None if audit_mode => return Err(anyhow!("BSL parser timeout")),
         None => return Ok(empty_parse_result(source)),
     };
 
+    if audit_mode && tree.root_node().has_error() {
+        // Модуль расширения: блок #Удаление может разрывать строковый
+        // литерал, и файл целиком перестаёт быть корректным BSL, хотя
+        // скомпилированный модуль валиден. Повторяем разбор с затертыми
+        // директивами расширений (длина и позиции сохранены, тексты узлов
+        // по-прежнему читаются из оригинала). Настоящая синтаксическая
+        // ошибка вне удаляемых блоков останется ошибкой.
+        let stripped = bsl_parse::strip_extension_directives(source);
+        if stripped != source {
+            let retry_source = bsl_parse::normalize_for_parser(&stripped);
+            if let Some(retry) = ts_parser.parse(retry_source.as_ref(), None) {
+                if !retry.root_node().has_error() {
+                    tree = retry;
+                }
+            }
+        }
+    }
     let root = tree.root_node();
     if audit_mode && root.has_error() {
         return Err(anyhow!("BSL syntax tree contains errors"));

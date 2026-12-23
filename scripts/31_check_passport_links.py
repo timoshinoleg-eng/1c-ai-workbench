@@ -45,7 +45,26 @@ class LinkCheckError(ValueError):
 
 
 def _read_json(path: Path, raw: bytes) -> dict[str, Any]:
-    payload = json.loads(raw.decode("utf-8"))
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise LinkCheckError(f"{path}: файл не является строгим UTF-8.") from exc
+
+    def no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise LinkCheckError(f"{path}: ключ JSON повторяется: {key!r}.")
+            result[key] = value
+        return result
+
+    def no_constants(token: str) -> None:
+        raise LinkCheckError(f"{path}: недопустимая JSON-константа {token!r}.")
+
+    try:
+        payload = json.loads(text, object_pairs_hook=no_duplicates, parse_constant=no_constants)
+    except json.JSONDecodeError as exc:
+        raise LinkCheckError(f"{path}: файл не является JSON: {exc}") from exc
     if not isinstance(payload, dict):
         raise LinkCheckError(f"{path}: корень JSON должен быть объектом.")
     return payload
@@ -237,16 +256,16 @@ def _load_module_map(path: Path | None, raw: bytes | None) -> dict[str, list[dic
     if not isinstance(result, dict) or not isinstance(result.get("modules"), list):
         raise LinkCheckError("Карта модулей должна содержать массив modules.")
     grouped: dict[str, list[dict[str, str]]] = {}
-    for module in result["modules"]:
+    for index, module in enumerate(result["modules"]):
         if not isinstance(module, dict):
-            continue
+            raise LinkCheckError(f"Карта модулей: modules[{index}] должен быть объектом.")
         relative = _relative_path(module.get("code_path"))
         extension_name = module.get("extension_name")
         module_type = module.get("module_type", "")
         if relative is None or not isinstance(extension_name, str) or not isinstance(module_type, str):
-            continue
+            raise LinkCheckError(f"Карта модулей: modules[{index}] содержит небезопасный путь или неверные типы полей.")
         if any(char in extension_name or char in module_type for char in "`\r\n"):
-            continue
+            raise LinkCheckError(f"Карта модулей: modules[{index}] содержит недопустимые символы.")
         grouped.setdefault(relative[0], []).append(
             {"extension_name": extension_name.strip(), "module_type": module_type.strip()}
         )
@@ -310,9 +329,7 @@ def check_links(
     """Построить отчёт по ссылкам, ничего не меняя во входном findings.json."""
 
     findings_bytes = findings_path.read_bytes()
-    payload = json.loads(findings_bytes.decode("utf-8"))
-    if not isinstance(payload, dict):
-        raise LinkCheckError(f"{findings_path}: корень JSON должен быть объектом.")
+    payload = _read_json(findings_path, findings_bytes)
     findings_sha256 = hashlib.sha256(findings_bytes).hexdigest()
     if payload.get("schema") != FINDINGS_SCHEMA or payload.get("schema_version") != 1:
         raise LinkCheckError("Ожидается 1c-document-passport-findings версии 1.")
@@ -355,6 +372,7 @@ def check_links(
                 safe_existing_path(source)
                 blob = read_verified_file(source)
             except FileNotFoundError:
+                # Keep blob absent so the result explicitly reports file_not_found.
                 pass
             except (UnsafeExportPath, OSError):
                 read_error = OSError("путь или файл изменился, недоступен либо небезопасен")

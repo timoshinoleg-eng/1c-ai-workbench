@@ -305,3 +305,62 @@ fn instead_compares_inline_statements_after_signature() {
     assert!(comparison.changed);
     assert!(comparison.diff.contains("Сообщить(2)"));
 }
+
+#[test]
+fn p1_compilation_scope_and_export_mismatch_are_not_compatible() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let ext = dir.path().join("ext");
+    let path = "Documents/Док/Forms/Первая/Ext/Form/Module.bsl";
+    write_module(&base, path, "&НаКлиенте\nПроцедура Цель(Парам) Экспорт\nКонецПроцедуры\n");
+    write_module(&ext, path, "&После(\"Цель\")\n&НаСервере\nПроцедура Расш_Цель(Парам)\nКонецПроцедуры\n");
+    let report = temp_report(&base, &ext);
+    assert_eq!(report.intercepts.len(), 1, "{report:#?}");
+    let item = &report.intercepts[0];
+    assert_ne!(item.status, "compatible", "{item:#?}");
+    assert!(item.signature_differences.iter().any(|d| d.kind == "compilation_scope"), "{item:#?}");
+    assert!(item.signature_differences.iter().any(|d| d.kind == "export"), "{item:#?}");
+}
+
+#[test]
+fn p1_change_and_validate_body_mismatch_is_not_compatible() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let ext = dir.path().join("ext");
+    let path = "CommonModules/Общий/Ext/Module.bsl";
+    write_module(&base, path, "Процедура Цель() Экспорт\n    Сообщить(1);\nКонецПроцедуры\n");
+    write_module(&ext, path, "&ИзменениеИКонтроль(\"Цель\")\nПроцедура Расш_Цель() Экспорт\n    Сообщить(999);\nКонецПроцедуры\n");
+    let report = temp_report(&base, &ext);
+    assert_eq!(report.intercepts.len(), 1, "{report:#?}");
+    let item = &report.intercepts[0];
+    assert_eq!(item.status, "review_required", "{item:#?}");
+    assert!(item.reasons.iter().any(|r| r.contains("change_and_validate")), "{item:#?}");
+    assert!(item.source_comparison.as_ref().is_some_and(|c| c.changed), "{item:#?}");
+}
+
+#[test]
+fn p1_change_and_validate_with_marked_insertion_can_be_compatible() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let ext = dir.path().join("ext");
+    let path = "CommonModules/Общий/Ext/Module.bsl";
+    write_module(&base, path, "Процедура Цель() Экспорт\n    Сообщить(1);\nКонецПроцедуры\n");
+    write_module(&ext, path, "&ИзменениеИКонтроль(\"Цель\")\nПроцедура Расш_Цель() Экспорт\n    Сообщить(1);\n#Вставка\n    Сообщить(2);\n#КонецВставки\nКонецПроцедуры\n");
+    let report = temp_report(&base, &ext);
+    assert_eq!(report.intercepts.len(), 1, "{report:#?}");
+    assert_eq!(report.intercepts[0].status, "compatible", "{:#?}", report.intercepts[0]);
+}
+
+#[test]
+fn p1_deleted_block_with_broken_string_does_not_fail_whole_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let ext = dir.path().join("ext");
+    let path = "CommonModules/Общий/Ext/Module.bsl";
+    write_module(&base, path, "Процедура Цель() Экспорт\n    Текст = \"начало\n    |продолжение\";\nКонецПроцедуры\n");
+    write_module(&ext, path, "&ИзменениеИКонтроль(\"Цель\")\nПроцедура Расш_Цель() Экспорт\n#Удаление\n    Текст = \"начало\n#КонецУдаления\n#Вставка\n    Текст = \"начало изменено\n#КонецВставки\n    |продолжение\";\nКонецПроцедуры\n");
+    let report = temp_report(&base, &ext);
+    assert_eq!(report.intercepts.len(), 1, "{report:#?}");
+    assert!(report.complete, "{report:#?}");
+    assert_eq!(report.intercepts[0].status, "compatible", "{:#?}", report.intercepts[0]);
+}
