@@ -40,6 +40,7 @@ const mockServers: McpServerInfo[] = MCP_SERVER_CATALOG.map((entry) => ({
 }));
 
 let mockConfig = DEFAULT_CONFIG;
+let mockCredentialConfigured = false;
 
 function shouldUseMockInvoke(): boolean {
   if (import.meta.env.MODE !== "test" || typeof window === "undefined") {
@@ -112,8 +113,24 @@ async function mockInvoke<T>(command: string, args: Record<string, unknown>): Pr
       } as WorkbenchStatus as T;
     case "load_config":
       return structuredClone(mockConfig) as T;
-    case "save_config":
-      mockConfig = structuredClone(args.config as CockpitConfig);
+    case "save_config": {
+      const next = withoutLlmSecret(args.config as CockpitConfig);
+      if (mockConfig.llm?.baseUrl !== next.llm?.baseUrl || mockConfig.llm?.model !== next.llm?.model) {
+        mockCredentialConfigured = false;
+      }
+      mockConfig = structuredClone(next);
+      return undefined as T;
+    }
+    case "llm_credential_configured":
+      return mockCredentialConfigured as T;
+    case "set_llm_credential":
+      if (!args.credential || mockConfig.llm?.baseUrl !== args.expectedBaseUrl || mockConfig.llm?.model !== args.expectedModel) {
+        throw new Error("Save provider settings before setting a session credential.");
+      }
+      mockCredentialConfigured = true;
+      return undefined as T;
+    case "clear_llm_credential":
+      mockCredentialConfigured = false;
       return undefined as T;
     case "validate_dump_dir":
       return {
@@ -227,12 +244,36 @@ export async function getStatus(): Promise<WorkbenchStatus> {
   return invokeCommand<WorkbenchStatus>("get_status");
 }
 
+// Runtime allowlist: old backends / untyped callers may still send an apiKey.
+export function withoutLlmSecret(config: CockpitConfig): CockpitConfig {
+  return {
+    dumpPath: config.dumpPath,
+    workbenchPath: config.workbenchPath,
+    codeIndexHome: config.codeIndexHome,
+    helpDbPath: config.helpDbPath,
+    servers: config.servers,
+    llm: config.llm ? { baseUrl: config.llm.baseUrl, model: config.llm.model } : undefined,
+  };
+}
+
 export async function loadConfig(): Promise<CockpitConfig> {
-  return invokeCommand<CockpitConfig>("load_config");
+  return withoutLlmSecret(await invokeCommand<CockpitConfig>("load_config"));
 }
 
 export async function saveConfig(config: CockpitConfig): Promise<void> {
-  await invokeCommand("save_config", { config });
+  await invokeCommand("save_config", { config: withoutLlmSecret(config) });
+}
+
+export async function llmCredentialConfigured(): Promise<boolean> {
+  return invokeCommand<boolean>("llm_credential_configured");
+}
+
+export async function setLlmCredential(credential: string, expectedBaseUrl: string, expectedModel: string): Promise<void> {
+  await invokeCommand("set_llm_credential", { credential, expectedBaseUrl, expectedModel });
+}
+
+export async function clearLlmCredential(): Promise<void> {
+  await invokeCommand("clear_llm_credential");
 }
 
 export async function validateDumpDir(path: string): Promise<ValidationReport> {
@@ -240,7 +281,7 @@ export async function validateDumpDir(path: string): Promise<ValidationReport> {
 }
 
 export async function validateConfig(config: CockpitConfig): Promise<ValidationReport> {
-  return invokeCommand<ValidationReport>("validate_config", { config });
+  return invokeCommand<ValidationReport>("validate_config", { config: withoutLlmSecret(config) });
 }
 
 export async function pickDumpDir(): Promise<string | null> {
