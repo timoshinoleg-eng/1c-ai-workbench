@@ -156,12 +156,13 @@ try {
   } finally { Set-Location -LiteralPath $previousLocation }
 
   $case = New-Case "ordinary local путь"
-  $script:robocopyCalled = $false
+  $reachedMock = $false
   try { & $script:indexer -WorkbenchRoot $case.Workbench -DumpRoot $case.Dump -Force }
   catch {
     if ($_.Exception.Message -ne "MOCK_ROBOCOPY_REACHED") { throw }
+    $reachedMock = $true
   }
-  if (-not $script:robocopyCalled) { throw "Ordinary paths failed before mocked copy" }
+  if (-not $reachedMock) { throw "Ordinary paths failed before mocked copy" }
   if ((Get-Content -LiteralPath (Join-Path $case.Dump "Configuration.xml") -Raw) -ne "<Configuration/>") {
     throw "Ordinary source changed"
   }
