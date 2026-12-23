@@ -5,12 +5,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from provider_contract.fixture_tool import ToolRefusedError, read_fixture_line  # noqa: E402
-from provider_contract.probe import chat_url, default_ssl_context, load_config  # noqa: E402
+from provider_contract.probe import _evidence_present, chat_url, default_ssl_context, load_config, run_probe  # noqa: E402
 from provider_contract.redact import redact  # noqa: E402
 from provider_contract.suite import run_suite  # noqa: E402
 
@@ -79,6 +80,110 @@ class TestProviderContract(unittest.TestCase):
             self.assertEqual(providers[name]["live"], "LIVE_NOT_RUN")
             failed = [item for item in providers[name]["scenarios"] if item["status"] != "PASS"]
             self.assertEqual(failed, [])
+
+    def test_final_evidence_requires_exact_fields(self) -> None:
+        result = {"owner": "base", "path": "synthetic.bsl", "line": 2, "text": "TEST = 1;"}
+        self.assertTrue(_evidence_present("owner=base\npath=synthetic.bsl\nline=2\ntext=TEST = 1;", result))
+        for incorrect in (
+            "owner=database\npath=synthetic.bsl\nline=2\ntext=TEST = 1;",
+            "owner=base\npath=synthetic.bsl\nline=12\ntext=TEST = 1;",
+            "owner=base\npath=synthetic.bsl.bak\nline=2\ntext=TEST = 1;",
+            "owner=base\npath=synthetic.bsl\nline=2\ntext=TEST = 1; # extra",
+            "owner=base\npath=synthetic.bsl\nline=0\ntext=TEST = 1;",
+            "owner=base\npath=synthetic.bsl\nline=2\nline=12\ntext=TEST = 1;",
+            "owner=base\npath=synthetic.bsl\nline=2.0\ntext=TEST = 1;",
+        ):
+            self.assertFalse(_evidence_present(incorrect, result), incorrect)
+        for invalid_line in (True, 0, -1, "2"):
+            self.assertFalse(
+                _evidence_present("owner=base\npath=synthetic.bsl\nline=2\ntext=TEST = 1;", {**result, "line": invalid_line})
+            )
+
+    def test_final_without_execution_is_not_success(self) -> None:
+        config = load_config(ROOT / "configs" / "providers" / "deepseek.example.json").with_overrides(
+            cloud_mode=True, chat_base_url="http://127.0.0.1:1"
+        )
+        expected = read_fixture_line(FIXTURE, {"path": "CommonModules/ПилотИндекса/Ext/Module.bsl", "line": 2})
+        answer = "\n".join(f"{key}={value}" for key, value in expected.items())
+        response = {"choices": [{"message": {"role": "assistant", "content": answer}, "finish_reason": "stop"}]}
+        with patch("provider_contract.probe.post", return_value=(200, json.dumps(response))):
+            outcome = run_probe(config, FIXTURE, "synthetic-key")
+        self.assertEqual(outcome.kind, "final_missing_tool")
+        self.assertEqual(outcome.executed, [])
+
+    def test_tool_calling_another_line_cannot_count_as_success(self) -> None:
+        config = load_config(ROOT / "configs" / "providers" / "deepseek.example.json").with_overrides(
+            cloud_mode=True, chat_base_url="http://127.0.0.1:1"
+        )
+        path = "CommonModules/ПилотИндекса/Ext/Module.bsl"
+        another_line = read_fixture_line(FIXTURE, {"path": path, "line": 1})
+        answer = "\n".join(f"{key}={value}" for key, value in another_line.items())
+        call = {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "id": "synthetic-id",
+                    "type": "function",
+                    "function": {"name": "read_fixture_line", "arguments": json.dumps({"path": path, "line": 1})},
+                }
+            ],
+        }
+        responses = [
+            (200, json.dumps({"choices": [{"message": call, "finish_reason": "tool_calls"}]})),
+            (
+                200,
+                json.dumps({"choices": [{"message": {"role": "assistant", "content": answer}, "finish_reason": "stop"}]}),
+            ),
+        ]
+        with patch("provider_contract.probe.post", side_effect=responses) as post:
+            outcome = run_probe(config, FIXTURE, "synthetic-key")
+        self.assertEqual(outcome.kind, "contract_error")
+        self.assertEqual(outcome.executed, [])
+        self.assertEqual(post.call_count, 1)
+
+    def test_documented_gigachat_function_call_without_id_roundtrips(self) -> None:
+        config = load_config(ROOT / "configs" / "providers" / "gigachat.example.json").with_overrides(
+            cloud_mode=True,
+            chat_base_url="http://127.0.0.1:1/v1",
+            oauth_url="http://127.0.0.1:1/api/v2/oauth",
+        )
+        path = "CommonModules/ПилотИндекса/Ext/Module.bsl"
+        expected = read_fixture_line(FIXTURE, {"path": path, "line": 2})
+        function_call = {"name": "read_fixture_line", "arguments": {"path": path, "line": 2}}
+        state_id = "synthetic-state"
+        answer = "\n".join(f"{key}={value}" for key, value in expected.items())
+
+        def response(message: dict, finish_reason: str) -> tuple[int, str]:
+            return 200, json.dumps({"choices": [{"message": message, "finish_reason": finish_reason}]})
+
+        responses = [
+            (200, json.dumps({"access_token": "synthetic-token"})),
+            response(
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "function_call": function_call,
+                    "functions_state_id": state_id,
+                },
+                "function_call",
+            ),
+            response({"role": "assistant", "content": answer}, "stop"),
+        ]
+        with patch("provider_contract.probe.post", side_effect=responses) as post:
+            outcome = run_probe(config, FIXTURE, "synthetic-key")
+
+        self.assertEqual(outcome.kind, "final", outcome.error)
+        self.assertEqual(len(outcome.executed), 1)
+        self.assertIsNone(outcome.executed[0]["call_id"])
+        self.assertEqual(outcome.executed[0]["state_id"], state_id)
+        self.assertEqual(post.call_count, 3)
+        followup = json.loads(post.call_args_list[-1].args[2])
+        assistant, result = followup["messages"][-2:]
+        self.assertEqual(assistant["function_call"], function_call)
+        self.assertNotIn("id", assistant["function_call"])
+        self.assertEqual(assistant["functions_state_id"], state_id)
+        self.assertEqual(result["role"], "function")
+        self.assertEqual(json.loads(result["content"]), expected)
 
     def test_command_writes_report_without_secrets(self) -> None:
         import subprocess

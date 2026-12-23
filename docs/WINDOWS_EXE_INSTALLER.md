@@ -134,3 +134,60 @@ Actual CA trust, timestamp availability, and Microsoft SmartScreen reputation
 can only be verified after a real production Authenticode certificate is
 provisioned. A production release must not be published until that signed run is
 green.
+
+## Transfer to a disconnected acceptance VM
+
+The CI job uploads `workbench-windows-ci-test-only` only after its installer
+smoke, upgrade and uninstall succeed. This is an unsigned, short-lived test
+artifact, not a signed release. Its `installer-evidence.json` records the
+intended branch head, actual checkout and tree, run/attempt, Windows version,
+CPython ABI, wheelhouse manifest digest, expected indexer digest, and each
+installer SHA-256.
+
+Before using the package, match the intended head and tested tree to the
+accepted candidate, and independently compute each installer SHA-256 against
+the CI evidence. Transfer the exact package and evidence to a separate clean
+Windows VM with CPython 3.11 x64 already installed. Disable its network
+adapter as part of the controlled test environment, not the production
+computer, then exercise the local installer, verified indexer and a meaningful
+synthetic query. Do not disable endpoint protection to obtain a pass.
+
+The CI JSON records independent disconnected install and real 1C as
+`NOT_RUN`; update these only in a separate acceptance record based on the
+actual independent test. Do not publish the unsigned installer as a release.
+
+The test-only artifact includes the public qualified synthetic export in
+`acceptance/fixture` and a standard-library test harness in
+`acceptance/windows_acceptance_handoff.py`. The CI evidence identifies the
+source paths, exact Git blob IDs and SHA-256 of the transferred files; it also
+identifies the scripts expected inside the installed package. Get the artifact
+from the verified run/attempt, and independently check the evidence's head,
+checkout/tree, hashes and run ID before executing either the test installer or
+the harness. In particular, check the harness SHA-256 against
+`installer-evidence.json` before running it.
+
+On the disconnected VM (CPython 3.11 x64 already installed), substitute the
+independently verified head/tree/run ID and paths below. The first command
+validates transfer integrity, not install or query success. Install the first
+test-only package to a fresh isolated directory using the approved installer
+digest; do not install over a production copy. Run verified offline setup with
+the indexer digest from CI, then run the installed query:
+
+```powershell
+python .\acceptance\windows_acceptance_handoff.py verify `
+  --handoff . --expected-head $expectedHead --expected-tree $expectedTree `
+  --expected-run-id $expectedRun
+# After isolated test installation and verified offline setup:
+python .\acceptance\windows_acceptance_handoff.py query `
+  --handoff . --expected-head $expectedHead --expected-tree $expectedTree `
+  --expected-run-id $expectedRun --installed-root $installed `
+  --output C:\workbench-acceptance-new
+```
+
+The query uses the actual installed, hash-checked PowerShell wrapper and Python
+scripts (not a repository copy), the installed indexer's approved SHA-256 and
+the transferred public fixture. It runs qualified preflight, collects live
+local MCP findings, checks a known procedure and matched evidence, and verifies
+the fixture is unchanged. It does not require pytest, Node.js or Git on the
+acceptance VM. A successful result is `PASS_SYNTHETIC`; network isolation is
+an independent operator attestation and real 1C remains `NOT_RUN`.

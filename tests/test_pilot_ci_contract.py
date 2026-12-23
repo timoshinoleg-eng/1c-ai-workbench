@@ -34,6 +34,7 @@ def test_passport_regressions_run_on_both_os_without_providers() -> None:
 
 def test_ui_browser_tests_are_a_required_gate() -> None:
     job = section(CI.read_text(encoding="utf-8"), "review-ui", "rust-build")
+    assert "runs-on: ubuntu-24.04" in job  # Playwright 1.58.2 rejects the 26.04 latest image.
     for literal in (
         "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
         'node-version: "22"',
@@ -74,3 +75,40 @@ def test_installed_launcher_exposes_offline_review_and_verified_setup() -> None:
     assert "Run offline setup (approved SHA-256)" in launch
     assert "-Offline -SkipBinaryDownload -IndexerSha256 $approvedSha256" in launch
     assert "-match" in launch or "-notmatch" in launch
+
+
+def test_test_only_installer_artifact_is_exported_after_successful_smoke() -> None:
+    job = section(CI.read_text(encoding="utf-8"), "windows-installer", "license-check")
+    evidence_step = "Attest test-only installer packages"
+    upload_step = "Upload test-only Windows acceptance package"
+    assert job.index("Exercise offline setup, upgrade and uninstall") < job.index(evidence_step)
+    assert job.index(evidence_step) < job.index(upload_step)
+    for literal in (
+        "HEAD^{tree}",
+        "github.event.pull_request.head.sha",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT",
+        "APPROVED_INDEXER_SHA256",
+        "wheelhouse-metadata.json",
+        "installer-evidence.json",
+        "workbench-windows-ci-test-only",
+        "if-no-files-found: error",
+    ):
+        assert literal in job
+    assert "if: always()" not in job
+
+
+def test_installer_transfer_contains_attested_fixture_and_harness_before_upload() -> None:
+    job = section(CI.read_text(encoding="utf-8"), "windows-installer", "license-check")
+    assert job.index("Preserve exact package and synthetic acceptance source bytes") < job.index("actions/checkout")
+    assert job.index("Attest test-only installer packages") < job.index("tests/windows_acceptance_handoff.py stage")
+    assert job.index("tests/windows_acceptance_handoff.py stage") < job.index("Upload test-only Windows acceptance package")
+
+
+def test_legacy_powershell_argv_probe_decodes_object_envelope_and_checks_every_value() -> None:
+    smoke = (ROOT / "tests/34_collect_passport_review_local.ps1").read_text(encoding="utf-8-sig")
+    assert 'json.dumps({"argv":sys.argv[2:]}' in smoke
+    assert "$received = $decoded.argv" in smoke
+    assert "$received.Count -eq $probeArguments.Count" in smoke
+    assert "$received[$i] -ceq $probeArguments[$i]" in smoke
+    assert "'', 'quoted\"word'" in smoke

@@ -117,10 +117,15 @@ foreach ($name in @("Quote-WindowsArgument", "Invoke-Collector")) {
 $argTemp = Join-Path ([IO.Path]::GetTempPath()) ("wb-argv-" + [guid]::NewGuid().ToString() + ".json")
 $probeArguments = @('C:\путь с пробелом\', 'C:\кириллица\значение ', 'a\\"b', '', 'quoted"word', 'tail\\')
 try {
-  $argCode = Invoke-Collector (Get-Command python).Source (@('-c', 'import sys,json; open(sys.argv[1],"x",encoding="utf-8").write(json.dumps(sys.argv[2:],ensure_ascii=False))', $argTemp) + $probeArguments)
+  # Windows PowerShell 5.1 emits a top-level JSON array as a single pipeline
+  # object, unlike newer versions. Use an object envelope so that the exact
+  # child argv is compared without a version-dependent extra array layer.
+  $argCode = Invoke-Collector (Get-Command python).Source (@('-c', 'import sys,json; open(sys.argv[1],"x",encoding="utf-8").write(json.dumps({"argv":sys.argv[2:]},ensure_ascii=False))', $argTemp) + $probeArguments)
   Assert-True ($argCode -eq 0) "Проверка argv завершилась кодом $argCode"
-  $received = @(ConvertFrom-Json (Read-Utf8 $argTemp))
-  Assert-True ($received.Count -eq $probeArguments.Count) "Число аргументов изменилось"
+  $decoded = ConvertFrom-Json (Read-Utf8 $argTemp)
+  Assert-True ($decoded.argv -is [array]) "Дочерний процесс не вернул массив argv."
+  $received = $decoded.argv
+  Assert-True ($received.Count -eq $probeArguments.Count) "Число аргументов изменилось: ожидалось $($probeArguments.Count), получено $($received.Count)."
   for ($i = 0; $i -lt $received.Count; $i++) {
     Assert-True ($received[$i] -ceq $probeArguments[$i]) "Аргумент $i изменился"
   }

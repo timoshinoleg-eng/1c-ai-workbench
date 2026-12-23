@@ -11,7 +11,16 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from .fixture_tool import TOOL_DESCRIPTION, TOOL_NAME, TOOL_PARAMETERS, ToolRefusedError, execute_allowed
+from .fixture_tool import (
+    SAMPLE_LINE,
+    SAMPLE_PATH,
+    TOOL_DESCRIPTION,
+    TOOL_NAME,
+    TOOL_PARAMETERS,
+    ToolRefusedError,
+    execute_allowed,
+    parse_arguments,
+)
 from .redact import redact
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -20,9 +29,9 @@ SYSTEM_PROMPT = (
     "В итоговом ответе сохрани владельца, путь, номер строки и цитату из результата инструмента."
 )
 USER_PROMPT = (
-    "Найди строку модуля общего модуля через read_fixture_line. "
-    "Укажи владельца, относительный путь, номер строки и точную цитату. "
-    "Если доказательства нет, так и скажи."
+    f"Прочитай строку {SAMPLE_LINE} из {SAMPLE_PATH} через read_fixture_line. "
+    "Верни ровно четыре строки owner=..., path=..., line=..., text=... без Markdown и лишнего текста. "
+    "Сохрани точную цитату, включая пробелы. Если доказательства нет, так и скажи."
 )
 
 
@@ -208,12 +217,17 @@ def _openai_body(config: ProviderConfig, messages: list[dict[str, Any]]) -> dict
 
 
 def _evidence_present(final_text: str, result: dict[str, Any]) -> bool:
-    return (
-        str(result["owner"]) in final_text
-        and str(result["path"]) in final_text
-        and str(result["line"]) in final_text
-        and str(result["text"]) in final_text
-    )
+    # Exact separate fields, not substrings: line=12 is not evidence for line=2.
+    line = result["line"]
+    if not isinstance(line, int) or isinstance(line, bool) or line < 1:
+        return False
+    fields: dict[str, str] = {}
+    for row in final_text.splitlines():
+        key, sep, value = row.partition("=")
+        if not sep or key in fields or key not in {"owner", "path", "line", "text"}:
+            return False
+        fields[key] = value
+    return fields == {key: str(result[key]) for key in ("owner", "path", "line", "text")}
 
 
 def run_probe(config: ProviderConfig, fixture: Path, secret: str) -> ProbeOutcome:
@@ -337,15 +351,22 @@ def _run(
         call = _tool_call_from_message(config.wire, message)
         if call is None:
             final_text = str(message.get("content") or "")
-            if executed and not _evidence_present(final_text, executed[-1]["result"]):
+            if not executed:
+                return ProbeOutcome(kind="final_missing_tool", final_text=final_text)
+            if not _evidence_present(final_text, executed[0]["result"]):
                 return ProbeOutcome(kind="final_missing_evidence", final_text=final_text, executed=executed)
             return ProbeOutcome(kind="final", final_text=final_text, executed=executed)
         name = call["name"]
         if name not in config.allowed_tools or name != TOOL_NAME:
             logger.info("refused unknown tool %s", name)
             return ProbeOutcome(kind="unknown_tool", executed=executed)
+        if executed:
+            raise ContractError("model requested more than one tool call")
         try:
-            result = execute_allowed(name, call["arguments"], fixture, config.allowed_tools)
+            arguments = parse_arguments(call["arguments"])
+            if arguments.get("path") != SAMPLE_PATH or arguments.get("line") != SAMPLE_LINE:
+                raise ToolRefusedError("tool request does not match the public fixture target")
+            result = execute_allowed(name, arguments, fixture, config.allowed_tools)
         except ToolRefusedError as exc:
             raise ContractError(str(exc)) from exc
         executed.append({"name": name, "call_id": call["call_id"], "state_id": call.get("state_id"), "result": result})
@@ -365,8 +386,10 @@ def _tool_call_from_message(wire: str, message: dict[str, Any]) -> dict[str, Any
         call_id = function_call.get("id")
         if not isinstance(state_id, str) or not state_id:
             raise ContractError("functions_state_id was not returned")
-        if not isinstance(call_id, str) or not call_id:
-            raise ContractError("function_call.id was not returned")
+        # The documented GigaChat v1 response may omit a function-call id.
+        # Its continuation is correlated by functions_state_id and function name.
+        if "id" in function_call and (not isinstance(call_id, str) or not call_id):
+            raise ContractError("function_call.id is invalid")
         return {
             "name": name,
             "arguments": function_call.get("arguments"),

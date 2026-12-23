@@ -100,10 +100,12 @@ jobs:
           tests/test_provider_contract.py
           tests/test_pilot_ci_contract.py
           tests/test_installer_offline_contract.py
+          tests/test_windows_acceptance_handoff.py
 
   review-ui:
     name: Offline review UI and browser regressions
-    runs-on: ubuntu-latest
+    # Playwright 1.58.2 does not support the Ubuntu 26.04 runner image.
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: prototypes/workbench-desktop
@@ -284,6 +286,8 @@ jobs:
     needs: rust-build
     timeout-minutes: 30
     steps:
+      - name: Preserve exact package and synthetic acceptance source bytes
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.0.0
         with:
@@ -354,6 +358,70 @@ jobs:
           -UpgradeInstallerPath '.\dist\installer-ci2\1c-ai-workbench-setup-0.9.0.2.exe'
           -IndexerSha256 $env:APPROVED_INDEXER_SHA256
           -UpgradeIndexerSha256 $env:APPROVED_INDEXER_SHA256
+
+      - name: Attest test-only installer packages
+        shell: pwsh
+        env:
+          INTENDED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $checkout = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve tested checkout' }
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve tested tree' }
+          foreach ($digest in @($env:INTENDED_HEAD, $checkout, $tree)) {
+            if ($digest -notmatch '^[0-9a-f]{40}$') { throw 'Invalid Git evidence' }
+          }
+          $wheelRoot = '.\dist\offline-wheelhouse'
+          $wheelMeta = Get-Content -Raw "$wheelRoot\wheelhouse-metadata.json" | ConvertFrom-Json
+          if ($wheelMeta.python_abi -ne 'cp311' -or $wheelMeta.architecture -ne 'windows-x64') {
+            throw 'Incorrect wheelhouse ABI'
+          }
+          $handoff = '.\dist\windows-acceptance-test-only'
+          New-Item -ItemType Directory -Path $handoff | Out-Null
+          $packages = @()
+          foreach ($number in @(1, 2)) {
+            $filename = "1c-ai-workbench-setup-0.9.0.$number.exe"
+            $source = ".\dist\installer-ci$number\$filename"
+            $checksum = ((Get-Content -Raw "$source.sha256") -split '\s+')[0].ToLowerInvariant()
+            $actual = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $checksum) { throw "Installer digest mismatch: $filename" }
+            Copy-Item -LiteralPath $source -Destination $handoff
+            Copy-Item -LiteralPath "$source.sha256" -Destination $handoff
+            $packages += [ordered]@{ name = $filename; sha256 = $actual }
+          }
+          Copy-Item -LiteralPath "$wheelRoot\wheelhouse-metadata.json" -Destination $handoff
+          Copy-Item -LiteralPath "$wheelRoot\SHA256SUMS.txt" -Destination (Join-Path $handoff 'wheelhouse-SHA256SUMS.txt')
+          [ordered]@{
+            schema_version = 1
+            purpose = 'unsigned-test-only-not-production'
+            intended_head = $env:INTENDED_HEAD
+            tested_checkout = $checkout
+            tested_tree = $tree
+            run_id = $env:GITHUB_RUN_ID
+            run_attempt = $env:GITHUB_RUN_ATTEMPT
+            windows_version = [System.Environment]::OSVersion.Version.ToString()
+            python_abi = $wheelMeta.python_abi
+            python_version = $wheelMeta.python
+            architecture = $wheelMeta.architecture
+            production_lock_sha256 = $wheelMeta.lock_sha256
+            wheelhouse_manifest_sha256 = (Get-FileHash -LiteralPath "$wheelRoot\SHA256SUMS.txt" -Algorithm SHA256).Hash.ToLowerInvariant()
+            indexer_sha256 = $env:APPROVED_INDEXER_SHA256
+            packages = $packages
+            runner_install_upgrade_uninstall_pass = $true
+            independent_disconnected_install = 'NOT_RUN'
+            real_1c = 'NOT_RUN'
+          } | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $handoff 'installer-evidence.json')
+      - name: Stage exact public acceptance fixture and installed query harness
+        shell: pwsh
+        run: python tests/windows_acceptance_handoff.py stage --repo . --handoff dist/windows-acceptance-test-only
+      - name: Upload test-only Windows acceptance package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: workbench-windows-ci-test-only
+          path: dist/windows-acceptance-test-only/
+          if-no-files-found: error
+          retention-days: 3
 
   license-check:
     name: License compliance (REUSE)
