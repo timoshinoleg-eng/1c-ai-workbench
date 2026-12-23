@@ -1,0 +1,85 @@
+name: Cockpit security validation (WIP only)
+on:
+  push:
+    branches:
+      - 'wip/cockpit-security-*'
+    paths:
+      - 'tools/cockpit-app/**'
+      - '.github/workflows/cockpit-security-validation.yml'
+permissions:
+  contents: read
+concurrency:
+  group: cockpit-security-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  cockpit-native:
+    name: Cockpit native tests (Windows, no provider API)
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Record source and native toolchain
+        run: |
+          git rev-parse HEAD
+          git rev-parse 'HEAD^{tree}'
+          node --version
+          npm --version
+          rustc +stable --version
+          cargo +stable --version
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+            throw 'Only a fresh hosted CI runner is allowed'
+          }
+          if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA '1c-ai-workbench')) {
+            throw 'Existing Workbench data found; do not run embedded tests'
+          }
+      - name: Install locked JavaScript dependencies and test
+        working-directory: tools/cockpit-app
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+          npm run typecheck
+          if ($LASTEXITCODE -ne 0) { throw "Typecheck failed" }
+          npm test
+          if ($LASTEXITCODE -ne 0) { throw "Vitest failed" }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw "Frontend build failed" }
+      - name: Build indexer for native resources
+        working-directory: tools/code-index-mcp
+        run: |
+          cargo +stable build --locked --release -p bsl-indexer
+          if ($LASTEXITCODE -ne 0) { throw "Indexer build failed" }
+      - name: Stage real embedded resources for compilation
+        working-directory: tools/cockpit-app
+        run: |
+          & .\scripts\prepare-embedded.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Resource staging failed" }
+      - name: Resolve and record native dependencies
+        working-directory: tools/cockpit-app/src-tauri
+        run: |
+          # Current upstream ignores Cargo.lock. Capture the proposed resolution
+          # for review; no production release is claimed until it is pinned.
+          cargo +stable generate-lockfile
+          if ($LASTEXITCODE -ne 0) { throw "Cargo dependency resolution failed" }
+          Get-FileHash Cargo.lock -Algorithm SHA256
+      - name: Native tests and type check, no external provider keys
+        working-directory: tools/cockpit-app/src-tauri
+        run: |
+          cargo +stable test --locked --all-targets --no-fail-fast
+          if ($LASTEXITCODE -ne 0) { throw "Native tests failed" }
+      - name: Preserve dependency resolution for review only
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: cockpit-wip-lock-review
+          path: tools/cockpit-app/src-tauri/Cargo.lock
+          if-no-files-found: ignore
+          retention-days: 3
