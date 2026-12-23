@@ -15,6 +15,15 @@ Assert-WorkbenchLocalDirectory $DumpPath
 foreach ($managed in @("generated", "logs")) {
   Assert-WorkbenchLocalDirectory (Join-Path $WorkbenchRoot $managed)
 }
+# This gate protects this launcher only. External MCP clients can invoke paths
+# directly and must remain closed while setup is running or pending recovery.
+function Assert-LauncherRuntimeSettled {
+  $pending = Join-Path $WorkbenchRoot ".setup-runtime.pending.json"
+  if ($null -ne (Get-WorkbenchLocalAttributes $pending)) {
+    throw "Unfinished or ambiguous runtime transaction: $pending. Close Workbench clients and inspect the retained runtime paths before explicit recovery. Do not run the runtime or delete the journal blindly."
+  }
+}
+Assert-LauncherRuntimeSettled
 Set-Location -LiteralPath $WorkbenchRoot
 
 function Write-Info([string]$Message) { Write-Host $Message -ForegroundColor Cyan }
@@ -27,6 +36,7 @@ function Resolve-WorkbenchPath([string]$RelativePath) {
 }
 
 function Invoke-WorkbenchCommand([string]$Title, [scriptblock]$Command) {
+  Assert-LauncherRuntimeSettled
   Write-Host ""
   Write-Info $Title
   $global:LASTEXITCODE = 0
@@ -112,6 +122,8 @@ while ($true) {
   Show-Menu
   $choice = Read-Host "Choose item"
   try {
+    # Recheck because setup may have started while the menu was idle.
+    if ($choice -notin @("0", "q", "Q")) { Assert-LauncherRuntimeSettled }
     switch ($choice) {
       "1" {
         $approvedSha256 = (Read-Host "Enter the indexer SHA-256 from your verified build manifest").Trim()
@@ -205,7 +217,7 @@ while ($true) {
     }
   } catch {
     Write-Bad $_.Exception.Message
-    Write-Warn "Run item 5 for diagnostics or inspect logs under: $(Resolve-WorkbenchPath 'logs')"
+    Write-Warn "Resolve any pending setup before menu diagnostics; inspect logs under: $(Resolve-WorkbenchPath 'logs')"
     Wait-Menu
   }
 }

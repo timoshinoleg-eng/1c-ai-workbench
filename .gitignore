@@ -22,6 +22,12 @@
 __pycache__/
 *.pyc
 .venv/
+# Retained local setup artifacts are not release/source files.
+/.venv-backup-*/
+/.venv-failed-*/
+/.setup-runtime.lock
+/.setup-runtime.pending.json
+/.setup-runtime-*.json
 venv/
 scripts/tmp_*.txt
 

@@ -38,12 +38,14 @@ the previous runtime is restored **as-is, not newly verified**. The legacy
 
 A cooperative exclusive setup lock and a flushed
 `.setup-runtime.pending.json` journal protect setup operations. An unfinished
-or ambiguous journal prevents a subsequent setup attempt. Do not start MCP
-clients or run `.venv` until an operator inspects the recorded paths, confirms
+or ambiguous journal prevents a subsequent setup attempt and blocks
+START_HERE menu actions (checked on entry and before actions). Direct MCP
+client/config/CLI paths bypass this launcher; do not start them or run `.venv` until an operator inspects the recorded paths, confirms
 the correct state, and explicitly resolves recovery. Do not delete the
 journal blindly or execute retained candidates/backups. Setup never performs
 automatic cleanup of backups; retained directories and journal history may
-consume disk space and survive uninstall. Review them manually only after
+consume disk space and survive uninstall. They are ignored by Git to reduce
+accidental staging, not intended for source or release archives. Review them manually only after
 successful independent verification and preservation of needed data.
 
 This is runtime replacement, not an atomic installer/payload transaction.

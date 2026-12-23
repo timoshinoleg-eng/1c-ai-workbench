@@ -1,9 +1,11 @@
 """Static package contract checks (not an Inno/Windows execution test)."""
 
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -94,6 +96,49 @@ class InstallerOfflineContract(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("SETUP_INDEXER_INTEGRITY_PASS", result.stdout)
+
+    def test_launcher_refuses_pending_runtime_and_ignores_retained_artifacts(self):
+        launcher = read("START_HERE.ps1")
+        self.assertIn(".setup-runtime.pending.json", launcher)
+        self.assertIn("Assert-LauncherRuntimeSettled", launcher)
+        self.assertLess(launcher.index("Assert-LauncherRuntimeSettled\n"), launcher.index("Set-Location"))
+        command = launcher.split("function Invoke-WorkbenchCommand", 1)[1].split("function ", 1)[0]
+        self.assertLess(command.index("Assert-LauncherRuntimeSettled"), command.index("& $Command"))
+        menu = launcher.split('Read-Host "Choose item"', 1)[1]
+        self.assertLess(menu.index("Assert-LauncherRuntimeSettled"), menu.index("switch ($choice)"))
+        ignores = read(".gitignore")
+        for pattern in ("/.venv-backup-*/", "/.venv-failed-*/", "/.setup-runtime.lock", "/.setup-runtime-*.json", "/.setup-runtime.pending.json"):
+            self.assertIn(pattern, ignores)
+
+    @unittest.skipUnless(
+        sys.platform == "win32"
+        and shutil.which("powershell.exe")
+        and os.getenv("GITHUB_ACTIONS") == "true"
+        and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted",
+        "requires GitHub-hosted Windows PowerShell",
+    )
+    def test_pending_launcher_refuses_before_input_or_mutation(self):
+        with tempfile.TemporaryDirectory(prefix="wb-launch-pending-") as tmp:
+            root = Path(tmp)
+            journal = root / ".setup-runtime.pending.json"
+            original = b'{"synthetic_pending":true}\n'
+            journal.write_bytes(original)
+            result = subprocess.run(
+                [
+                    "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-File",
+                    str(ROOT / "START_HERE.ps1"), "-WorkbenchRoot", str(root),
+                    "-DumpPath", str(root / "dump"),
+                ],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=20,
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("unfinished or ambiguous runtime transaction", (result.stdout + result.stderr).lower())
+            self.assertEqual(journal.read_bytes(), original)
+            self.assertEqual({p.name for p in root.iterdir()}, {journal.name})
 
     def test_smoke_accepts_external_hash_for_install_and_upgrade(self):
         smoke = read("scripts/24_test_windows_installer.ps1")

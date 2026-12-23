@@ -37,3 +37,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Fixture preparation failed' }
           python tests/windows_setup_upgrade_probe.py --mode fixed
           if ($LASTEXITCODE -ne 0) { throw 'Fixed transaction acceptance failed; inspect logs' }
+      - name: Verify launcher refuses pending transaction
+        shell: powershell
+        run: |
+          python -m unittest discover -s tests -p test_installer_offline_contract.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher or installer contract failed' }
+          python -m unittest discover -s tests -p test_setup_runtime_transaction.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime static transaction contract failed' }
