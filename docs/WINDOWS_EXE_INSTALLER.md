@@ -28,6 +28,33 @@ the ABI and production lock. The approved indexer digest is checked before
 executing it, even with `-SkipBinaryDownload`. Never derive the expected digest
 from the installed file or use one from an unrelated build.
 
+Close all Workbench clients and deactivate Python environments before setup.
+Setup now always builds a fresh runtime at the final `.venv` path, including
+same-lock reruns. It never executes or trusts the previous runtime. Existing
+runtime directories are retained under unique `.venv-backup-*` names; on a
+known failed setup, the failed candidate is retained as `.venv-failed-*` and
+the previous runtime is restored **as-is, not newly verified**. The legacy
+`-RecreateVenv` switch is accepted but no longer deletes a runtime.
+
+A cooperative exclusive setup lock and a flushed
+`.setup-runtime.pending.json` journal protect setup operations. An unfinished
+or ambiguous journal prevents a subsequent setup attempt. Do not start MCP
+clients or run `.venv` until an operator inspects the recorded paths, confirms
+the correct state, and explicitly resolves recovery. Do not delete the
+journal blindly or execute retained candidates/backups. Setup never performs
+automatic cleanup of backups; retained directories and journal history may
+consume disk space and survive uninstall. Review them manually only after
+successful independent verification and preservation of needed data.
+
+This is runtime replacement, not an atomic installer/payload transaction.
+The installer can still overlay the prior wheelhouse; an extra stale wheel
+causes setup to reject the exact-set manifest. The new lock file may be pending
+even when a previous runtime is restored. Setup lock coordinates setup only,
+not independently launched clients or a hostile concurrent writer; close
+clients before setup and keep the workspace private. A clean installer
+upgrade between genuinely different payload generations remains a separate
+acceptance gate.
+
 The installer includes the offline review UI at
 `prototypes/workbench-desktop/review.html` and the synthetic example at
 `prototypes/workbench-desktop/index.html`, with their runtime JavaScript and

@@ -1,4 +1,4 @@
-name: Windows upgrade baseline diagnosis (WIP)
+name: Windows transactional runtime validation (WIP)
 on:
   push:
     branches:
@@ -10,9 +10,9 @@ on:
 permissions:
   contents: read
 jobs:
-  baseline-diagnosis:
+  transactional-venv:
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
         with:
@@ -30,10 +30,10 @@ jobs:
           if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
             throw 'Only fresh GitHub-hosted CI is allowed'
           }
-      - name: Reproduce known upgrade risks using synthetic local wheels
+      - name: Verify fresh runtime and rollback using synthetic local wheels
         shell: pwsh
         run: |
           python tests/windows_setup_upgrade_probe.py --fixture-self-check
           if ($LASTEXITCODE -ne 0) { throw 'Fixture preparation failed' }
-          python tests/windows_setup_upgrade_probe.py --mode baseline
-          if ($LASTEXITCODE -ne 0) { throw 'Baseline reproduction failed or changed; inspect logs' }
+          python tests/windows_setup_upgrade_probe.py --mode fixed
+          if ($LASTEXITCODE -ne 0) { throw 'Fixed transaction acceptance failed; inspect logs' }

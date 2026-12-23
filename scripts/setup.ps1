@@ -11,9 +11,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$root = (Resolve-Path -LiteralPath $WorkbenchRoot).Path
+. (Join-Path $PSScriptRoot "local_path_safety.ps1")
+$root = Resolve-WorkbenchLocalPath $WorkbenchRoot
 $venvDir = Join-Path $root ".venv"
 $venvPython = Join-Path $venvDir "Scripts\python.exe"
+$setupLockPath = Join-Path $root ".setup-runtime.lock"
+$setupPendingPath = Join-Path $root ".setup-runtime.pending.json"
 $releaseDir = Join-Path $root "tools\code-index-mcp\target\release"
 $binaryPath = Join-Path $releaseDir "bsl-indexer.exe"
 $productionLock = Join-Path $root "requirements-production.lock"
@@ -25,14 +28,26 @@ $expectedIndexerVersion = "code-index 0.45.0"
 function Write-Step([string]$Message) { Write-Host "  [INFO] $Message" }
 function Write-Ok([string]$Message) { Write-Host "  [OK] $Message" }
 
+function Assert-TrustedHostPythonPath([string]$Path) {
+  $full = Resolve-WorkbenchLocalPath $Path
+  if (Test-WorkbenchSameOrInside $full $root) {
+    throw "Host Python must be outside WorkbenchRoot. Deactivate the existing environment and use approved host CPython; no old runtime executed."
+  }
+  Assert-WorkbenchLocalFile $full -MustExist
+  return $full
+}
+
 function Find-Python {
-  $python = Get-Command python -ErrorAction SilentlyContinue
-  if ($python) { return @{ Command = $python.Source; Args = @() } }
+  if (-not [string]::IsNullOrWhiteSpace($env:VIRTUAL_ENV)) {
+    throw "Deactivate the active Python environment before setup. Use approved host CPython outside WorkbenchRoot."
+  }
+  $python = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($python) { return @{ Command = (Assert-TrustedHostPythonPath $python.Source); Args = @() } }
 
-  $py = Get-Command py -ErrorAction SilentlyContinue
-  if ($py) { return @{ Command = $py.Source; Args = @("-3") } }
+  $py = Get-Command py -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($py) { return @{ Command = (Assert-TrustedHostPythonPath $py.Source); Args = @("-3") } }
 
-  throw "Python 3.10+ not found. Install Python and rerun scripts\setup.ps1."
+  throw "Python 3.10+ not found. Install approved host Python and rerun scripts\setup.ps1."
 }
 
 function Invoke-HostPython {
@@ -40,7 +55,7 @@ function Invoke-HostPython {
     [hashtable]$PythonSpec,
     [string[]]$Arguments
   )
-  & $PythonSpec.Command @($PythonSpec.Args + $Arguments)
+  & $PythonSpec.Command @($PythonSpec.Args + @("-I") + $Arguments)
 }
 
 function Assert-OfflineHostPython([hashtable]$PythonSpec) {
@@ -139,7 +154,7 @@ function Install-Requirements([string]$PythonExe) {
     throw "Production requirements lock not found: $productionLock"
   }
   $installArgs = @(
-    "-m", "pip", "install", "--disable-pip-version-check",
+    "-I", "-m", "pip", "install", "--disable-pip-version-check",
     "--require-hashes", "-r", $productionLock
   )
   if ($Offline) {
@@ -148,8 +163,18 @@ function Install-Requirements([string]$PythonExe) {
   } else {
     Write-Step "Installing locked production requirements from package index"
   }
-  & $PythonExe @installArgs
-  if ($LASTEXITCODE -ne 0) { throw "pip install failed for production requirements lock." }
+  $oldPipConfig = $env:PIP_CONFIG_FILE
+  try {
+    if ($Offline) {
+      # Use exact Windows os.devnull spelling; pip compares the string.
+      $env:PIP_CONFIG_FILE = "nul" # pip disables config-file loading with os.devnull.
+      $installArgs = @("-I", "-m", "pip", "--isolated") + @($installArgs[3..($installArgs.Count - 1)])
+    }
+    & $PythonExe @installArgs
+    if ($LASTEXITCODE -ne 0) { throw "pip install failed for production requirements lock." }
+  } finally {
+    if ($Offline) { $env:PIP_CONFIG_FILE = $oldPipConfig }
+  }
 }
 
 function Ensure-BslIndexer {
@@ -192,45 +217,197 @@ function Ensure-BslIndexer {
   }
 }
 
+# Cooperative setup lock. A persistent empty file is intentional. Never delete
+# a lock path (another setup could acquire it between close and deletion).
+function Open-SetupLock {
+  try {
+    Assert-WorkbenchLocalFile $setupLockPath -Writable
+    return [IO.File]::Open($setupLockPath, [IO.FileMode]::OpenOrCreate,
+      [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+  } catch {
+    throw "Setup lock unavailable (another setup may be running): $setupLockPath ; $_"
+  }
+}
+
+function Assert-NoPendingSetup {
+  if ($null -ne (Get-WorkbenchLocalAttributes $setupPendingPath)) {
+    throw "Unfinished or ambiguous runtime transaction: $setupPendingPath. Close Workbench clients, do not run the runtime, and inspect the journal and retained paths before explicitly resolving recovery. Setup will not guess or delete anything."
+  }
+}
+
+function Assert-SetupPathAbsent([string]$Path) {
+  if ($null -ne (Get-WorkbenchLocalAttributes $Path)) {
+    throw "Expected an unused transaction path; refusing to overwrite: $Path"
+  }
+}
+
+function Write-PendingSetup([hashtable]$Transaction) {
+  Assert-NoPendingSetup
+  # CreateNew never overwrites an existing journal. The immutable record names
+  # every path before the first rename. Flush data to disk before mutation.
+  $bytes = [Text.UTF8Encoding]::new($false).GetBytes(($Transaction | ConvertTo-Json -Depth 4))
+  $journal = [IO.File]::Open($setupPendingPath, [IO.FileMode]::CreateNew,
+    [IO.FileAccess]::Write, [IO.FileShare]::None)
+  try {
+    $journal.Write($bytes, 0, $bytes.Length)
+    $journal.Flush($true)
+  } finally {
+    $journal.Dispose()
+  }
+}
+
+function Resolve-PendingSetup([string]$Destination) {
+  Assert-WorkbenchLocalFile $setupPendingPath -MustExist -Writable
+  Assert-SetupPathAbsent $Destination
+  # Retain the exact journal under a status-specific, unique history filename.
+  # Same-volume exact rename; no Force and no destination-directory semantics.
+  [IO.File]::Move($setupPendingPath, $Destination)
+}
+
+function Invoke-FreshRuntimeTransaction([hashtable]$PythonSpec, [string]$ExpectedLockSha) {
+  $previousAttributes = Get-WorkbenchLocalAttributes $venvDir
+  $hadPrevious = $null -ne $previousAttributes
+  if ($hadPrevious) {
+    Assert-WorkbenchLocalDirectory $venvDir -MustExist
+    # Do not move an unrelated/incomplete directory merely named .venv.
+    Assert-WorkbenchLocalFile (Join-Path $venvDir "pyvenv.cfg") -MustExist -Writable
+    Assert-WorkbenchLocalFile $venvPython -MustExist -Writable
+    Assert-WorkbenchLocalTree $venvDir -Writable
+  }
+
+  $id = [guid]::NewGuid().ToString("N")
+  $backup = Join-Path $root (".venv-backup-" + $id)
+  $failed = Join-Path $root (".venv-failed-" + $id)
+  $committed = Join-Path $root (".setup-runtime-" + $id + "-committed.json")
+  $rolledBack = Join-Path $root (".setup-runtime-" + $id + "-rolledback.json")
+  foreach ($path in @($backup, $failed, $committed, $rolledBack)) {
+    Assert-SetupPathAbsent $path
+  }
+  $lockSha = (Get-FileHash -LiteralPath $productionLock -Algorithm SHA256).Hash
+  if ($lockSha -ne $ExpectedLockSha) { throw "Production lock changed after setup preflight." }
+  Write-PendingSetup @{
+    schema_version = 1; transaction_id = $id; started_utc = [DateTime]::UtcNow.ToString("o")
+    runtime = $venvDir; had_previous = $hadPrevious; backup = $backup; failed_candidate = $failed
+    committed_journal = $committed; rolledback_journal = $rolledBack
+    requested_lock_sha256 = $lockSha; offline = [bool]$Offline
+  }
+
+  $previousMoved = $false
+  $creationStarted = $false
+  try {
+    if ($hadPrevious) {
+      # Root was checked recursively above; recheck rename endpoints immediately.
+      Assert-WorkbenchLocalDirectory $venvDir -MustExist
+      Assert-SetupPathAbsent $backup
+      [IO.Directory]::Move($venvDir, $backup)
+      $previousMoved = $true
+      Write-Step "Previous runtime retained, not executed or verified: $backup"
+    }
+    Assert-SetupPathAbsent $venvDir
+    $creationStarted = $true
+    Write-Step "Creating fresh .venv at its permanent path"
+    Invoke-HostPython -PythonSpec $PythonSpec -Arguments @("-m", "venv", $venvDir)
+    if ($LASTEXITCODE -ne 0) { throw "python -m venv failed" }
+
+    Assert-WorkbenchLocalFile $venvPython -MustExist -Writable
+    Assert-WorkbenchLocalTree $venvDir -Writable
+    Write-Ok "Using fresh .venv: $venvPython"
+    if ($Offline) { Assert-OfflineHostPython @{ Command = $venvPython; Args = @() } }
+
+    if ($Offline) {
+      Write-Step "Offline mode: no pip upgrade, package index or binary download. Network isolation must be enforced by the host."
+    } else {
+      Write-Step "Upgrading pip"
+      & $venvPython -I -m pip install --disable-pip-version-check --upgrade pip
+      if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed" }
+    }
+
+    Install-Requirements -PythonExe $venvPython
+    Assert-WorkbenchLocalTree $venvDir -Writable
+    if ((Get-FileHash -LiteralPath $productionLock -Algorithm SHA256).Hash -ne $lockSha) {
+      throw "Production lock changed during setup."
+    }
+    foreach ($pkg in @("fastmcp", "pydantic", "httpx", "lxml")) {
+      & $venvPython -I -c "import $pkg; print('$pkg OK')" 2>&1 | ForEach-Object { Write-Host "  $_" }
+      if ($LASTEXITCODE -ne 0) { throw "$pkg import failed" }
+    }
+    Assert-WorkbenchLocalFile $productionLock -MustExist -Writable
+    if ((Get-FileHash -LiteralPath $productionLock -Algorithm SHA256).Hash -ne $lockSha) {
+      throw "Production lock changed during runtime verification."
+    }
+  } catch {
+    $originalError = $_
+    # Roll back only known states. Never delete trees, overwrite endpoints or
+    # attempt a guessed recovery. A failed rollback leaves the pending journal.
+    try {
+      Assert-WorkbenchLocalFile $setupPendingPath -MustExist -Writable
+      Assert-SetupPathAbsent $failed
+      $activeAttributes = Get-WorkbenchLocalAttributes $venvDir
+      if ($creationStarted -and $null -ne $activeAttributes) {
+        Assert-WorkbenchLocalTree $venvDir -Writable
+        [IO.Directory]::Move($venvDir, $failed)
+        Write-Warning "Failed candidate retained, do not execute it: $failed"
+      }
+      if ($previousMoved) {
+        Assert-SetupPathAbsent $venvDir
+        Assert-WorkbenchLocalDirectory $backup -MustExist
+        Assert-WorkbenchLocalTree $backup -Writable
+        [IO.Directory]::Move($backup, $venvDir)
+        Write-Warning "Previous .venv restored as-is; its integrity is not verified."
+      } elseif ($hadPrevious) {
+        # Failed first rename is recoverable only if old path demonstrably remains
+        # and backup never appeared. Otherwise leave all paths for manual recovery.
+        Assert-SetupPathAbsent $backup
+        Assert-WorkbenchLocalDirectory $venvDir -MustExist
+        Assert-WorkbenchLocalTree $venvDir -Writable
+      } else {
+        Assert-SetupPathAbsent $venvDir
+        Assert-SetupPathAbsent $backup
+      }
+      Resolve-PendingSetup $rolledBack
+    } catch {
+      throw "Runtime setup failed and recovery is incomplete; do not execute .venv. Inspect $setupPendingPath and retained paths. Original: $originalError ; Recovery: $_"
+    }
+    throw $originalError
+  }
+
+  # Once the new runtime is verified, a journal-rename failure is ambiguous.
+  # Do not start a second implicit rollback; leave pending evidence for recovery.
+  try {
+    Resolve-PendingSetup $committed
+  } catch {
+    throw "Fresh runtime checks passed but transaction commit could not be confirmed. Do not start Workbench; inspect $setupPendingPath and retained paths. $_"
+  }
+}
+
 Write-Host "=== 1C AI Workbench Setup ==="
 Write-Host "Root: $root"
 
-Ensure-BslIndexer
-$pythonSpec = Find-Python
-Write-Ok "Host Python: $($pythonSpec.Command) $($pythonSpec.Args -join ' ')"
-if ($Offline) {
-  Assert-OfflineHostPython $pythonSpec
-  Assert-Wheelhouse $Wheelhouse
+Assert-WorkbenchLocalDirectory $root -MustExist
+$setupLock = Open-SetupLock
+try {
+  Assert-NoPendingSetup
+  Assert-WorkbenchLocalDirectory $venvDir
+  Assert-WorkbenchLocalFile $binaryPath -Writable
+  Assert-WorkbenchLocalFile $productionLock -MustExist -Writable
+  if ($Offline) {
+    $Wheelhouse = Resolve-WorkbenchLocalPath $Wheelhouse
+    Assert-WorkbenchDisjoint $venvDir $Wheelhouse
+    Assert-WorkbenchLocalDirectory $Wheelhouse -MustExist
+    Assert-WorkbenchLocalTree $Wheelhouse -Writable
+  }
+  $preflightLockSha = (Get-FileHash -LiteralPath $productionLock -Algorithm SHA256).Hash
+  Ensure-BslIndexer
+  $pythonSpec = Find-Python
+  Write-Ok "Host Python: $($pythonSpec.Command) $($pythonSpec.Args -join ' ')"
+  if ($Offline) {
+    Assert-OfflineHostPython $pythonSpec
+    Assert-Wheelhouse $Wheelhouse
+  }
+  if ($RecreateVenv) { Write-Step "-RecreateVenv retained for compatibility; setup now always builds fresh without deleting old runtime." }
+  Write-Step "Close all Workbench clients before setup. The lock serializes setup operations only."
+  Invoke-FreshRuntimeTransaction -PythonSpec $pythonSpec -ExpectedLockSha $preflightLockSha
+  Write-Host "=== Setup complete ==="
+} finally {
+  $setupLock.Dispose()
 }
-
-if ($RecreateVenv -and (Test-Path -LiteralPath $venvDir)) {
-  Write-Step "Removing existing .venv"
-  Remove-Item -LiteralPath $venvDir -Recurse -Force
-}
-
-if (-not (Test-Path -LiteralPath $venvPython)) {
-  Write-Step "Creating .venv"
-  Invoke-HostPython -PythonSpec $pythonSpec -Arguments @("-m", "venv", $venvDir)
-  if ($LASTEXITCODE -ne 0) { throw "python -m venv failed" }
-}
-
-if (-not (Test-Path -LiteralPath $venvPython)) { throw ".venv creation failed: $venvPython" }
-Write-Ok "Using .venv: $venvPython"
-if ($Offline) { Assert-OfflineHostPython @{ Command = $venvPython; Args = @() } }
-
-if ($Offline) {
-  Write-Step "Offline mode: no pip upgrade, package index or binary download. Network isolation must be enforced by the host."
-} else {
-  Write-Step "Upgrading pip"
-  & $venvPython -m pip install --disable-pip-version-check --upgrade pip
-  if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed" }
-}
-
-Install-Requirements -PythonExe $venvPython
-
-foreach ($pkg in @("fastmcp", "pydantic", "httpx", "lxml")) {
-  & $venvPython -c "import $pkg; print('$pkg OK')" 2>&1 | ForEach-Object { Write-Host "  $_" }
-  if ($LASTEXITCODE -ne 0) { throw "$pkg import failed" }
-}
-
-Write-Host "=== Setup complete ==="

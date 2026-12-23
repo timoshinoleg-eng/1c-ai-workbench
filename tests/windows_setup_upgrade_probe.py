@@ -310,6 +310,100 @@ def runtime(root: Path, env: dict[str, str]) -> dict[str, object]:
     return value
 
 
+def runtime_files(root: Path) -> dict[str, str]:
+    runtime_dir = root / ".venv"
+    return {str(path.relative_to(runtime_dir)): sha256(path.read_bytes()) for path in runtime_dir.rglob("*") if path.is_file()}
+
+
+def transaction_guard_probes(
+    root: Path, wheels: Path, pin: str, powershell: str, env: dict[str, str], top: Path
+) -> None:
+    """Actual setup entrypoint, with guard failures on private fixture paths only."""
+    previous = runtime(root, env)
+    backups = sorted(p.name for p in root.glob(".venv-backup-*"))
+    pending = root / ".setup-runtime.pending.json"
+    pending_contents = b'{"synthetic_interrupted_transaction":true}\n'
+    pending.write_bytes(pending_contents)
+    interrupted = setup(root, wheels, pin, powershell, env)
+    assert interrupted.returncode != 0 and "unfinished or ambiguous runtime transaction" in interrupted.stdout.lower(), interrupted.stdout
+    assert pending.read_bytes() == pending_contents
+    assert runtime(root, env) == previous
+    # Explicit fixture-only resolution; real setup must never do this itself.
+    pending.rename(root / "fixture-pending-evidence.json")
+    print("FIXED_INTERRUPTED_JOURNAL_REFUSAL_PASS")
+
+    # Hold the same Windows FileShare.None lock in the test PowerShell process
+    # while invoking the real entrypoint. No uncontrolled concurrent writes.
+    lock_probe = top / "hold-setup-lock.ps1"
+    lock_probe.write_text(
+        """param([string]$SetupPath,[string]$Root,[string]$Wheels,[string]$Pin)
+$ErrorActionPreference = "Stop"
+$held = [IO.File]::Open((Join-Path $Root ".setup-runtime.lock"),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+try {
+  $caught = $null
+  try { & $SetupPath -WorkbenchRoot $Root -Wheelhouse $Wheels -Offline -SkipBinaryDownload -IndexerSha256 $Pin }
+  catch { $caught = $_.Exception.Message }
+  if ($null -eq $caught -or $caught -notlike "*Setup lock unavailable*") { throw "Expected setup lock refusal, got: $caught" }
+  Write-Host "FIXED_EXCLUSIVE_LOCK_REFUSAL_PASS"
+} finally { $held.Dispose() }
+""",
+        encoding="utf-8",
+    )
+    held = run_capture(
+        [powershell, "-NoProfile", "-NonInteractive", "-File", str(lock_probe), "-SetupPath",
+         str(SETUP_SCRIPT), "-Root", str(root), "-Wheels", str(wheels), "-Pin", pin],
+        env=env, cwd=root,
+    )
+    assert held.returncode == 0 and "FIXED_EXCLUSIVE_LOCK_REFUSAL_PASS" in held.stdout, held.stdout
+    print("FIXED_EXCLUSIVE_LOCK_REFUSAL_PASS")
+
+    # The PATH may accidentally point at the existing runtime, even when
+    # VIRTUAL_ENV is unset. Reject it without executing that interpreter.
+    old_host = dict(env)
+    old_host["PATH"] = str(root / ".venv/Scripts") + os.pathsep + env["PATH"]
+    selection = setup(root, wheels, pin, powershell, old_host)
+    assert selection.returncode != 0 and "host python must be outside workbenchroot" in selection.stdout.lower(), selection.stdout
+    print("FIXED_EXISTING_VENV_HOST_REFUSAL_PASS")
+
+    external = top / "unrelated-synthetic-data"
+    external.mkdir()
+    sentinel = external / "preserve.txt"
+    sentinel.write_bytes(b"unrelated sentinel")
+    hardlink = root / ".venv/fixture-hardlink.txt"
+    os.link(sentinel, hardlink)
+    try:
+        linked = setup(root, wheels, pin, powershell, env)
+        assert linked.returncode != 0 and "hard-linked writable" in linked.stdout.lower(), linked.stdout
+        assert sentinel.read_bytes() == b"unrelated sentinel"
+    finally:
+        hardlink.unlink()  # unlink only the explicit synthetic fixture name
+    print("FIXED_HARDLINK_REFUSAL_PASS")
+
+    junction = root / ".venv/fixture-junction"
+    link_probe = top / "make-synthetic-junction.ps1"
+    link_probe.write_text(
+        'param([string]$Link,[string]$Target)\n$ErrorActionPreference="Stop"\n'
+        'New-Item -ItemType Junction -Path $Link -Target $Target | Out-Null\n',
+        encoding="utf-8",
+    )
+    created = run_capture(
+        [powershell, "-NoProfile", "-NonInteractive", "-File", str(link_probe), "-Link", str(junction), "-Target", str(external)],
+        env=env, cwd=root,
+    )
+    assert created.returncode == 0, created.stdout
+    try:
+        linked = setup(root, wheels, pin, powershell, env)
+        assert linked.returncode != 0 and "reparse points" in linked.stdout.lower(), linked.stdout
+        assert sentinel.read_bytes() == b"unrelated sentinel"
+    finally:
+        os.rmdir(junction)  # remove only the junction itself, never traverse it
+    assert sentinel.read_bytes() == b"unrelated sentinel"
+    print("FIXED_JUNCTION_REFUSAL_PASS")
+    assert not pending.exists()
+    assert sorted(p.name for p in root.glob(".venv-backup-*")) == backups
+    assert runtime(root, env) == previous
+
+
 def full_probe(mode: str) -> None:
     temp_root = checked_runner()
     env = sterile_environment()
@@ -352,6 +446,15 @@ def full_probe(mode: str) -> None:
 
         marker_path = Path(str(initial["marker_path"]))
         marker_path.write_bytes(TAMPERED.encode())
+        marker_relative = marker_path.relative_to(root.resolve() / ".venv")
+        execution_sentinel = top / "old-runtime-executed.txt"
+        if mode == "fixed":
+            # Python sitecustomize runs at startup even with -I. This benign
+            # marker would expose any accidental execution of the old venv.
+            marker_path.with_name("sitecustomize.py").write_text(
+                f"from pathlib import Path\nPath({str(execution_sentinel)!r}).write_text('executed')\n",
+                encoding="utf-8",
+            )
         require_success(setup(root, installed_wheels, pin, powershell, env), "same-lock rerun")
         same = runtime(root, env)
         check_sentinels()
@@ -361,7 +464,12 @@ def full_probe(mode: str) -> None:
             print("BASELINE_TAMPERED_VENV_REPRO (setup exit 0, changed module bytes survive)")
         else:
             assert same["marker_sha256"] == sha256(ORIGINAL.encode()), same
-            print("FIXED_TAMPERED_VENV_PASS")
+            assert not execution_sentinel.exists(), "old venv interpreter executed during setup"
+            retained = list(root.glob(".venv-backup-*"))
+            assert len(retained) == 1
+            assert (retained[0] / marker_relative).read_bytes() == TAMPERED.encode()
+            assert (retained[0] / marker_relative).with_name("sitecustomize.py").is_file()
+            print("FIXED_TAMPERED_VENV_PASS (old runtime not executed; original bytes retained)")
 
         # Model Inno [Files] overlay, not actual installation. Exact B manifest
         # is deliberately preserved, while two unlisted old wheels remain.
@@ -388,11 +496,14 @@ def full_probe(mode: str) -> None:
         else:
             assert not b["retired"] and b["marker_sha256"] == sha256(ORIGINAL.encode()), b
             print("FIXED_CHANGED_LOCK_VENV_PASS")
+            transaction_guard_probes(root, wheels_b, pin, powershell, env, top)
+            check_sentinels()
 
         # C has a fully matching manifest/lock but a deliberate package import
         # failure. Ensure the failed attempt cannot count as successful upgrade.
         # Current implementation mutates selected runtime in place. Future
         # transactional setup must leave previously verified B intact.
+        old_runtime_files = runtime_files(root) if mode == "fixed" else {}
         shutil.copyfile(lock_c, live_lock)
         broken = setup(root, wheels_c, pin, powershell, env)
         assert broken.returncode != 0 and "Setup complete" not in broken.stdout, broken.stdout
@@ -403,7 +514,15 @@ def full_probe(mode: str) -> None:
             print("BASELINE_FAILED_UPGRADE_MUTATION_REPRO (validly hashed, import-broken fixture)")
         else:
             assert after == b, "failed upgrade mutated active B runtime"
-            print("FIXED_FAILED_UPGRADE_ROLLBACK_PASS")
+            assert runtime_files(root) == old_runtime_files, "rollback did not preserve every previous runtime file byte"
+            failed_candidates = list(root.glob(".venv-failed-*"))
+            assert len(failed_candidates) == 1, failed_candidates
+            assert (failed_candidates[0] / marker_relative).with_name("httpx.py").read_bytes() == INTENTIONAL_FAILURE.encode()
+            assert not (root / ".setup-runtime.pending.json").exists()
+            assert len(list(root.glob(".setup-runtime-*-committed.json"))) == 3
+            assert len(list(root.glob(".setup-runtime-*-rolledback.json"))) == 1
+            assert not execution_sentinel.exists(), "retained old runtime executed"
+            print("FIXED_FAILED_UPGRADE_ROLLBACK_PASS (failed candidate retained)")
 
         print(f"WINDOWS_SETUP_UPGRADE_PROBE_PASS mode={mode}; no Inno, product, 1C or network-isolation attestation")
 
