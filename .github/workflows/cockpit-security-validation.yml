@@ -62,24 +62,29 @@ jobs:
         run: |
           & .\scripts\prepare-embedded.ps1
           if ($LASTEXITCODE -ne 0) { throw "Resource staging failed" }
-      - name: Resolve and record native dependencies
+      - name: Verify and record pinned native dependencies
         working-directory: tools/cockpit-app/src-tauri
         run: |
-          # Current upstream ignores Cargo.lock. Capture the proposed resolution
-          # for review; no production release is claimed until it is pinned.
-          cargo +stable generate-lockfile
-          if ($LASTEXITCODE -ne 0) { throw "Cargo dependency resolution failed" }
+          git ls-files --error-unmatch Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw "Cargo.lock must be tracked" }
+          $actual = git hash-object --no-filters Cargo.lock
+          $expected = git rev-parse 'HEAD:tools/cockpit-app/src-tauri/Cargo.lock'
+          if ($actual -ne $expected) { throw "Cargo.lock bytes differ from checkout" }
           Get-FileHash Cargo.lock -Algorithm SHA256
       - name: Native tests and type check, no external provider keys
         working-directory: tools/cockpit-app/src-tauri
         run: |
           cargo +stable test --locked --all-targets --no-fail-fast
           if ($LASTEXITCODE -ne 0) { throw "Native tests failed" }
-      - name: Preserve dependency resolution for review only
+          $actual = git hash-object --no-filters Cargo.lock
+          $expected = git rev-parse 'HEAD:tools/cockpit-app/src-tauri/Cargo.lock'
+          if ($actual -ne $expected) { throw "Native dependency lock changed during build" }
+          Get-FileHash Cargo.lock -Algorithm SHA256
+      - name: Preserve tested dependency lock
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: cockpit-wip-lock-review
+          name: cockpit-wip-pinned-lock
           path: tools/cockpit-app/src-tauri/Cargo.lock
           if-no-files-found: ignore
           retention-days: 3
