@@ -73,7 +73,7 @@ pub const SYSTEM_PROMPT_RU: &str = "\
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_TOOL_ROUNDS: usize = 5;
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 struct OpenAiRequest<'a> {
     model: &'a str,
     messages: Vec<Value>,
@@ -82,9 +82,55 @@ struct OpenAiRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_choice: Option<&'static str>,
     temperature: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChatDialect {
+    OpenAi,
+    DeepSeek,
+    Gemini,
+}
+
+impl ChatDialect {
+    fn for_approved_url(url: &str) -> Result<Self, String> {
+        match url {
+            "https://api.openai.com/v1/chat/completions" => Ok(Self::OpenAi),
+            "https://api.deepseek.com/chat/completions"
+            | "https://api.deepseek.com/v1/chat/completions" => Ok(Self::DeepSeek),
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" => {
+                Ok(Self::Gemini)
+            }
+            _ => Err("External chat protocol is not supported.".into()),
+        }
+    }
+}
+
+fn build_chat_request<'a>(
+    dialect: ChatDialect,
+    model: &'a str,
+    messages: &[Value],
+    tools: &[Value],
+) -> OpenAiRequest<'a> {
+    OpenAiRequest {
+        model,
+        messages: messages.to_vec(),
+        tools: if tools.is_empty() {
+            None
+        } else {
+            Some(tools.to_vec())
+        },
+        tool_choice: if tools.is_empty() { None } else { Some("auto") },
+        temperature: 0.2,
+        // DeepSeek requires reasoning_content to be replayed for tool
+        // continuations in thinking mode. This first contract supports only
+        // explicit non-thinking mode; it does not persist reasoning.
+        thinking: (dialect == ChatDialect::DeepSeek).then(|| json!({"type":"disabled"})),
+    }
+}
+
+#[derive(Deserialize)]
 struct OpenAiResponse {
     #[serde(default)]
     choices: Vec<OpenAiChoice>,
@@ -92,17 +138,35 @@ struct OpenAiResponse {
     model: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct OpenAiChoice {
-    message: OpenAiAssistantMessage,
+impl std::fmt::Debug for OpenAiResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenAiResponse").finish_non_exhaustive()
+    }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
+struct OpenAiChoice {
+    message: OpenAiAssistantMessage,
+    finish_reason: String,
+}
+
+#[derive(Deserialize)]
 struct OpenAiAssistantMessage {
+    role: String,
     #[serde(default)]
     content: Option<String>,
     #[serde(default)]
     tool_calls: Option<Vec<OpenAiToolCall>>,
+    #[serde(default)]
+    reasoning_content: Option<String>,
+    #[serde(default)]
+    extra_content: Option<GeminiExtra>,
+    // GigaChat v1 is a different protocol. Reject native continuation fields
+    // instead of interpreting them as a successful text-only completion.
+    #[serde(default)]
+    function_call: Option<Value>,
+    #[serde(default)]
+    functions_state_id: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,6 +176,28 @@ struct OpenAiToolCall {
     kind: String,
     #[serde(default)]
     function: Option<OpenAiFunction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    extra_content: Option<GeminiExtra>,
+}
+
+// Deliberately typed and narrow: never forward arbitrary response fields.
+// Preserve signatures byte-for-byte as opaque strings at their wire location.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GeminiExtra {
+    google: GeminiGoogleExtra,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GeminiGoogleExtra {
+    thought_signature: String,
+}
+
+impl std::fmt::Debug for GeminiExtra {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GeminiExtra").finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,6 +245,7 @@ pub async fn chat(
 ) -> Result<ChatResponse, String> {
     require_external_chat_scope()?;
     let url = approved_chat_url(&llm.base_url)?;
+    let dialect = ChatDialect::for_approved_url(url)?;
     if llm.api_key.trim().is_empty() {
         return Err("API key is not configured. Open Settings → AI и введите API key.".to_string());
     }
@@ -187,17 +274,7 @@ pub async fn chat(
     let mut model = llm.model.clone();
 
     for _round in 0..MAX_TOOL_ROUNDS {
-        let req = OpenAiRequest {
-            model: &llm.model,
-            messages: messages.clone(),
-            tools: if tools.is_empty() {
-                None
-            } else {
-                Some(tools.clone())
-            },
-            tool_choice: if tools.is_empty() { None } else { Some("auto") },
-            temperature: 0.2,
-        };
+        let req = build_chat_request(dialect, &llm.model, &messages, &tools);
 
         let resp = client
             .post(url)
@@ -227,6 +304,7 @@ pub async fn chat(
             .first()
             .ok_or_else(|| "no choices in response".to_string())?;
 
+        validate_provider_metadata(dialect, choice)?;
         let tool_calls = choice.message.tool_calls.clone().unwrap_or_default();
         if tool_calls.is_empty() {
             final_text = choice.message.content.clone().unwrap_or_default();
@@ -245,12 +323,7 @@ pub async fn chat(
 
         // Persist the validated assistant's tool-call message so the model
         // sees its own decision on the next round.
-        let mut assistant_msg = json!({"role": "assistant"});
-        if let Some(c) = &choice.message.content {
-            assistant_msg["content"] = json!(c);
-        }
-        assistant_msg["tool_calls"] = json!(tool_calls);
-        messages.push(assistant_msg);
+        messages.push(assistant_continuation(&choice.message));
 
         for call in planned {
             let result_text = dispatch_tool(mcp, &call).await?;
@@ -260,11 +333,7 @@ pub async fn chat(
                 tool_name: Some(format!("{}.{}", call.tool.server, call.tool.name)),
                 tool_result: Some(result_text.clone()),
             });
-            messages.push(json!({
-                "role": "tool",
-                "tool_call_id": call.id,
-                "content": result_text,
-            }));
+            messages.push(tool_continuation(dialect, &call, result_text));
         }
     }
 
@@ -293,8 +362,95 @@ fn provider_status_error(status: u16) -> String {
 }
 
 fn parse_provider_response(body: &str) -> Result<OpenAiResponse, String> {
-    serde_json::from_str(body)
-        .map_err(|_| "External chat response has an invalid format.".to_string())
+    let invalid = || "External chat response has an invalid format.".to_string();
+    let parsed: OpenAiResponse = serde_json::from_str(body).map_err(|_| invalid())?;
+    // A complete single-choice non-streaming tool or text round is required.
+    if parsed.choices.len() != 1 {
+        return Err(invalid());
+    }
+    let choice = &parsed.choices[0];
+    let message = &choice.message;
+    if message.role != "assistant"
+        || message.function_call.is_some()
+        || message.functions_state_id.is_some()
+    {
+        return Err("External chat response protocol is not supported.".into());
+    }
+    let has_calls = message
+        .tool_calls
+        .as_ref()
+        .is_some_and(|calls| !calls.is_empty());
+    match (choice.finish_reason.as_str(), has_calls) {
+        ("tool_calls", true) => Ok(parsed),
+        ("stop", false)
+            if message
+                .content
+                .as_ref()
+                .is_some_and(|content| !content.trim().is_empty()) =>
+        {
+            Ok(parsed)
+        }
+        _ => Err("External chat response is incomplete or unsupported.".into()),
+    }
+}
+
+fn validate_provider_metadata(dialect: ChatDialect, choice: &OpenAiChoice) -> Result<(), String> {
+    let message = &choice.message;
+    let invalid =
+        || "External chat continuation metadata is unsupported or incomplete.".to_string();
+    if message
+        .reasoning_content
+        .as_ref()
+        .is_some_and(|value| !value.is_empty())
+    {
+        // Do not silently discard state required by thinking-enabled models.
+        return Err(invalid());
+    }
+    let calls = message.tool_calls.as_deref().unwrap_or_default();
+    let metadata = message
+        .extra_content
+        .iter()
+        .chain(calls.iter().filter_map(|call| call.extra_content.as_ref()));
+    for extra in metadata {
+        if dialect != ChatDialect::Gemini || extra.google.thought_signature.trim().is_empty() {
+            return Err(invalid());
+        }
+    }
+    // Narrow Gemini contract: the first function call in each round needs a
+    // signature. Do not fabricate a signature or move it to other calls.
+    // Some older Gemini models may omit signatures, and are not supported here.
+    if dialect == ChatDialect::Gemini
+        && calls
+            .first()
+            .is_some_and(|call| call.extra_content.is_none())
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn assistant_continuation(message: &OpenAiAssistantMessage) -> Value {
+    let mut result = json!({
+        "role": "assistant",
+        "content": message.content,
+        "tool_calls": message.tool_calls,
+    });
+    if let Some(extra) = &message.extra_content {
+        result["extra_content"] = json!(extra);
+    }
+    result
+}
+
+fn tool_continuation(dialect: ChatDialect, call: &PlannedToolCall<'_>, result: String) -> Value {
+    let mut message = json!({
+        "role": "tool",
+        "tool_call_id": call.id,
+        "content": result,
+    });
+    if dialect == ChatDialect::Gemini {
+        message["name"] = json!(call.tool.name);
+    }
+    message
 }
 
 #[derive(Debug, Clone)]
@@ -593,6 +749,7 @@ mod policy_tests {
                 name: name.into(),
                 arguments: Some(arguments.into()),
             }),
+            extra_content: None,
         }
     }
 
@@ -796,5 +953,311 @@ for line in sys.stdin:
         manager.stop("1c-code-index").unwrap();
         assert!(dispatch_tool(&manager, &plan[0]).await.is_err());
         manager.stop("mock-custom").unwrap();
+    }
+}
+
+// Synthetic wire fixtures: no provider or account is contacted.
+#[cfg(test)]
+mod protocol_contract_tests {
+    use super::*;
+
+    const GEMINI_WIRE: &str = r#"{"model":"gemini-3-fixture","choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"fixture-1","type":"function","function":{"name":"find_symbol","arguments":"{\"name\":\"Проба\"}"},"extra_content":{"google":{"thought_signature":"synthetic-A+/="}}},{"id":"fixture-2","type":"function","function":{"name":"find_symbol","arguments":"{\"name\":\"ДругаяПроба\"}"}}]}}]}"#;
+
+    #[test]
+    fn gemini_preserves_signature_on_original_call() {
+        let parsed = parse_provider_response(GEMINI_WIRE).unwrap();
+        let calls = parsed.choices[0].message.tool_calls.as_ref().unwrap();
+        let output = json!(calls);
+        assert_eq!(
+            output[0]["extra_content"]["google"]["thought_signature"],
+            json!("synthetic-A+/=")
+        );
+        assert!(output[1].get("extra_content").is_none());
+    }
+
+    #[test]
+    fn reject_truncated_and_inconsistent_completions() {
+        for wire in [
+            r#"{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"partial"}}]}"#,
+            r#"{"choices":[{"finish_reason":"content_filter","message":{"role":"assistant","content":"partial"}}]}"#,
+            r#"{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":"no calls"}}]}"#,
+            r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"   "}}]}"#,
+        ] {
+            assert!(parse_provider_response(wire).is_err());
+        }
+    }
+
+    #[test]
+    fn gigachat_v1_native_call_is_not_an_empty_success() {
+        let wire = r#"{"choices":[{"finish_reason":"function_call","message":{"role":"assistant","content":"","functions_state_id":"SYNTHETIC-STATE","function_call":{"name":"find_symbol","arguments":{"name":"Проба"}}}}]}"#;
+        assert!(parse_provider_response(wire).is_err());
+        // Even text with native state cannot enter the OpenAI-compatible loop.
+        let mixed = r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Native result","functions_state_id":"SYNTHETIC-STATE"}}]}"#;
+        assert!(parse_provider_response(mixed).is_err());
+    }
+}
+
+#[cfg(test)]
+mod provider_round_tests {
+    use super::*;
+
+    #[test]
+    fn request_options_are_endpoint_bound_not_model_name_bound() {
+        for (base, model, thinking) in [
+            ("https://api.deepseek.com", "deepseek-fixture", true),
+            ("https://api.deepseek.com/v1", "custom-alias-fixture", true),
+            ("https://api.openai.com/v1", "deepseek-name-spoof", false),
+            (
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+                "gemini-fixture",
+                false,
+            ),
+        ] {
+            let dialect = ChatDialect::for_approved_url(approved_chat_url(base).unwrap()).unwrap();
+            let message = json!({"role":"user","content":"synthetic"});
+            for tools in [
+                vec![],
+                vec![json!({"type":"function","function":{"name":"find_symbol"}})],
+            ] {
+                let output = json!(build_chat_request(
+                    dialect,
+                    model,
+                    &[message.clone()],
+                    &tools
+                ));
+                assert_eq!(output["model"], model);
+                assert_eq!(output["messages"], json!([message]));
+                assert_eq!(
+                    output.get("thinking"),
+                    thinking.then_some(&json!({"type":"disabled"}))
+                );
+                assert_eq!(output.get("tools").is_some(), !tools.is_empty());
+                assert_eq!(output.get("tool_choice").is_some(), !tools.is_empty());
+            }
+        }
+        // In particular, native OAuth credentials are never treated as an
+        // OpenAI Bearer key based on a model name or permissive URL prefix.
+        assert!(approved_chat_url("https://api.giga.chat/v1").is_err());
+        assert!(
+            ChatDialect::for_approved_url("https://api.giga.chat/v1/chat/completions").is_err()
+        );
+    }
+
+    fn call(id: &str, name: &str, signature: Option<&str>) -> Value {
+        let mut wire = json!({
+            "id": id, "type": "function",
+            "function": {"name": name, "arguments": r#"{"name":"Проба"}"#}
+        });
+        if let Some(signature) = signature {
+            wire["extra_content"] = json!({"google":{"thought_signature":signature}});
+        }
+        wire
+    }
+
+    fn response(calls: Vec<Value>) -> Value {
+        json!({"choices":[{"finish_reason":"tool_calls","message":{
+            "role":"assistant", "content":null,"tool_calls":calls
+        }}]})
+    }
+
+    fn advertised() -> Vec<AdvertisedTool> {
+        advertise_for_servers(&HashSet::from(["1c-code-index".into()]))
+    }
+
+    #[test]
+    fn gemini_two_round_fixture_preserves_signature_attachment_and_call_order() {
+        let mut history = vec![json!({"role":"user","content":"synthetic"})];
+        let mut seen = HashSet::new();
+        let advertised = advertised();
+        let tools = advertised
+            .iter()
+            .map(|tool| tool.definition.clone())
+            .collect::<Vec<_>>();
+        let first_calls = vec![
+            call("a", "find_symbol", Some("opaque-A+/=")),
+            call("b", "find_symbol", None),
+        ];
+        let second_calls = vec![call("c", "find_symbol", Some("opaque-C+/="))];
+        for calls in [first_calls.clone(), second_calls.clone()] {
+            let mut wire = response(calls.clone());
+            wire["choices"][0]["message"]["extra_content"] =
+                json!({"google":{"thought_signature":"opaque-message+/="}});
+            let parsed = parse_provider_response(&wire.to_string()).unwrap();
+            let choice = &parsed.choices[0];
+            validate_provider_metadata(ChatDialect::Gemini, choice).unwrap();
+            let planned = plan_tool_calls(
+                &advertised,
+                choice.message.tool_calls.as_ref().unwrap(),
+                &mut seen,
+            )
+            .unwrap();
+            history.push(assistant_continuation(&choice.message));
+            for call in planned {
+                history.push(tool_continuation(
+                    ChatDialect::Gemini,
+                    &call,
+                    "{\"synthetic\":true}".into(),
+                ));
+            }
+        }
+        let req = json!(build_chat_request(
+            ChatDialect::Gemini,
+            "gemini-fixture",
+            &history,
+            &tools
+        ));
+        let messages = req["messages"].as_array().unwrap();
+        assert_eq!(messages[1]["tool_calls"], json!(first_calls));
+        assert_eq!(
+            messages[1]["extra_content"]["google"]["thought_signature"],
+            "opaque-message+/="
+        );
+        assert_eq!(messages[1]["content"], Value::Null);
+        assert_eq!(messages[4]["tool_calls"], json!(second_calls));
+        assert_eq!(messages[2]["tool_call_id"], "a");
+        assert_eq!(messages[3]["tool_call_id"], "b");
+        assert_eq!(messages[5]["tool_call_id"], "c");
+        assert_eq!(messages[5]["name"], "find_symbol");
+        assert_eq!(messages[5]["content"], r#"{"synthetic":true}"#);
+        assert!(req.get("thinking").is_none());
+    }
+
+    #[test]
+    fn unexpected_or_missing_provider_state_fails_before_tool_planning() {
+        let mut fixtures = vec![
+            (
+                ChatDialect::Gemini,
+                response(vec![call("a", "find_symbol", None)]),
+            ),
+            (
+                ChatDialect::Gemini,
+                response(vec![call("a", "find_symbol", Some(""))]),
+            ),
+            (
+                ChatDialect::DeepSeek,
+                response(vec![call("a", "find_symbol", Some("opaque"))]),
+            ),
+            (
+                ChatDialect::OpenAi,
+                response(vec![call("a", "find_symbol", Some("opaque"))]),
+            ),
+        ];
+        let mut reasoning = response(vec![call("a", "find_symbol", None)]);
+        reasoning["choices"][0]["message"]["reasoning_content"] =
+            json!("SENTINEL-UNEXPECTED-REASONING");
+        fixtures.push((ChatDialect::DeepSeek, reasoning));
+        for (dialect, fixture) in fixtures {
+            let parsed = parse_provider_response(&fixture.to_string()).unwrap();
+            let err = validate_provider_metadata(dialect, &parsed.choices[0]).unwrap_err();
+            assert!(!err.contains("SENTINEL"));
+            assert!(!err.contains("opaque"));
+            assert!(!format!("{parsed:?}").contains("SENTINEL"));
+        }
+        // Extra content must be structured exactly, not a place to tunnel
+        // arbitrary fields into a subsequent provider request.
+        let mut malformed = response(vec![call("a", "find_symbol", Some("opaque"))]);
+        malformed["choices"][0]["message"]["tool_calls"][0]["extra_content"]["google"]["unknown"] =
+            json!("SENTINEL");
+        assert!(!parse_provider_response(&malformed.to_string())
+            .unwrap_err()
+            .contains("SENTINEL"));
+        let duplicate = response(vec![call("a", "find_symbol", Some("opaque"))])
+            .to_string()
+            .replace(
+                r#""thought_signature":"opaque""#,
+                r#""thought_signature":"opaque","thought_signature":"duplicate""#,
+            );
+        assert!(parse_provider_response(&duplicate).is_err());
+    }
+
+    #[test]
+    fn valid_metadata_cannot_bypass_the_advertised_tool_contract() {
+        let wire = response(vec![
+            call("a", "find_symbol", Some("opaque")),
+            call("b", "hidden_tool", None),
+        ]);
+        let parsed = parse_provider_response(&wire.to_string()).unwrap();
+        let choice = &parsed.choices[0];
+        validate_provider_metadata(ChatDialect::Gemini, choice).unwrap();
+        let mut seen = HashSet::new();
+        assert!(plan_tool_calls(
+            &advertised(),
+            choice.message.tool_calls.as_ref().unwrap(),
+            &mut seen
+        )
+        .is_err());
+        assert!(seen.is_empty());
+    }
+
+    #[test]
+    fn deepseek_nonthinking_fixture_continues_with_results_and_plain_answer() {
+        let dialect = ChatDialect::DeepSeek;
+        let parsed =
+            parse_provider_response(&response(vec![call("ds-a", "find_symbol", None)]).to_string())
+                .unwrap();
+        let choice = &parsed.choices[0];
+        validate_provider_metadata(dialect, choice).unwrap();
+        let advertised = advertised();
+        let mut seen = HashSet::new();
+        let plan = plan_tool_calls(
+            &advertised,
+            choice.message.tool_calls.as_ref().unwrap(),
+            &mut seen,
+        )
+        .unwrap();
+        let history = vec![
+            json!({"role":"user","content":"synthetic"}),
+            assistant_continuation(&choice.message),
+            tool_continuation(dialect, &plan[0], "synthetic answer".into()),
+        ];
+        let tools = advertised
+            .iter()
+            .map(|t| t.definition.clone())
+            .collect::<Vec<_>>();
+        let next = json!(build_chat_request(
+            dialect,
+            "deepseek-fixture",
+            &history,
+            &tools
+        ));
+        assert_eq!(next["thinking"], json!({"type":"disabled"}));
+        assert_eq!(next["messages"][1]["tool_calls"][0]["id"], "ds-a");
+        assert_eq!(next["messages"][2]["tool_call_id"], "ds-a");
+        assert!(next["messages"][1].get("reasoning_content").is_none());
+        assert!(next["messages"][2].get("name").is_none());
+        let final_wire = r#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Synthetic final."}}]}"#;
+        let final_parsed = parse_provider_response(final_wire).unwrap();
+        validate_provider_metadata(dialect, &final_parsed.choices[0]).unwrap();
+        assert_eq!(
+            final_parsed.choices[0].message.content.as_deref(),
+            Some("Synthetic final.")
+        );
+    }
+
+    #[test]
+    fn contradictory_role_finish_or_choices_cannot_create_a_tool_plan() {
+        let proper_call = response(vec![call("a", "find_symbol", None)]);
+        for reason in ["stop", "length", "content_filter", "aborted", "unknown"] {
+            let mut wire = proper_call.clone();
+            wire["choices"][0]["finish_reason"] = json!(reason);
+            assert!(parse_provider_response(&wire.to_string()).is_err());
+        }
+        for role in ["user", "tool", "system"] {
+            let mut wire = proper_call.clone();
+            wire["choices"][0]["message"]["role"] = json!(role);
+            assert!(parse_provider_response(&wire.to_string()).is_err());
+        }
+        let mut multiple = proper_call.clone();
+        multiple["choices"]
+            .as_array_mut()
+            .unwrap()
+            .push(proper_call["choices"][0].clone());
+        assert!(parse_provider_response(&multiple.to_string()).is_err());
+        let mut missing = proper_call;
+        missing["choices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("finish_reason");
+        assert!(parse_provider_response(&missing.to_string()).is_err());
     }
 }
