@@ -105,6 +105,8 @@ jobs:
             --json-report 'target\release\prism-1c-eval.json' `
             --markdown-report 'target\release\prism-1c-eval.md'
           if ($LASTEXITCODE -ne 0) { throw "Provider-free evaluation failed." }
+          $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "APPROVED_INDEXER_SHA256=$digest" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Install pinned Inno Setup compiler
         shell: pwsh
@@ -178,6 +180,7 @@ jobs:
           $installer = ".\dist\installer\1c-ai-workbench-setup-$env:CANDIDATE_VERSION.exe"
           .\scripts\24_test_windows_installer.ps1 `
             -InstallerPath $installer `
+            -IndexerSha256 $env:APPROVED_INDEXER_SHA256 `
             -RequireSignature
 
       - name: Assemble immutable candidate artifact

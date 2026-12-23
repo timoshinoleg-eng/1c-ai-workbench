@@ -28,9 +28,9 @@ use crate::xml::configuration::parse_configuration_file;
 use crate::xml::event_subscriptions::parse_event_subscription_file;
 use crate::xml::forms::parse_form_file;
 use crate::xml::metadata_refs::{
-    parse_defined_type_targets_file, parse_exchange_plan_content_file,
-    parse_functional_option_content_file, parse_functional_option_location_file,
-    parse_role_rights_file, parse_subsystem_content_file,
+    parse_defined_type_members_file, parse_defined_type_targets_file,
+    parse_exchange_plan_content_file, parse_functional_option_content_file,
+    parse_functional_option_location_file, parse_role_rights_file, parse_subsystem_content_file,
 };
 use crate::xml::object_attributes::{
     parse_object_attributes_file, parse_object_belonging, parse_object_header_xml,
@@ -118,6 +118,44 @@ const ALL_OBJECT_FOLDERS: &[(&str, &str)] = &[
 /// В реальном демоне используется alias из daemon.toml; пока этой
 /// связки нет на стороне индексер — пишем как «default».
 const REPO_DEFAULT: &str = "default";
+
+/// Владелец объекта метаданных по пути его XML относительно корня репо:
+/// `Some("")` — база (корень выгрузки или `base/`), `Some("extensions/<Имя>")`
+/// — расширение, `None` — владелец по пути не определяется (неизвестный
+/// НЕ превращается в базу).
+fn owner_from_path(repo_root: &Path, path: &Path) -> Option<String> {
+    let rel = path.strip_prefix(repo_root).unwrap_or(path);
+    let comps: Vec<String> = rel
+        .components()
+        .filter_map(|c| c.as_os_str().to_str().map(|s| s.to_string()))
+        .collect();
+    if let Some(i) = comps.iter().position(|c| c == "extensions") {
+        return comps.get(i + 1).map(|name| format!("extensions/{}", name));
+    }
+    match comps.first().map(|s| s.as_str()) {
+        // Файл прямо в корневой папке типа (single-config) или в base/.
+        Some("EventSubscriptions") | Some("DefinedTypes") | Some("base") => Some(String::new()),
+        _ => None,
+    }
+}
+
+/// sources_json подписки: полные типы с признаком TypeSet.
+/// Формат: `[{"type":"cfg:…","via_type_set":bool}]`.
+fn subscription_sources_json(
+    sub: &crate::xml::event_subscriptions::EventSubscription,
+) -> Result<String> {
+    let arr: Vec<serde_json::Value> = sub
+        .sources
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "type": s,
+                "via_type_set": sub.type_sets.contains(s),
+            })
+        })
+        .collect();
+    Ok(serde_json::to_string(&arr)?)
+}
 
 /// Запустить полный проход по репо и заполнить специфичные таблицы.
 /// Реализация публичная, чтобы её можно было звать из тестов.
@@ -271,6 +309,10 @@ fn run_edt_metadata_layer(src_root: &Path, conn: &rusqlite::Connection) -> Resul
         "DELETE FROM event_subscriptions WHERE repo = ?",
         params![REPO_DEFAULT],
     )?;
+    conn.execute(
+        "DELETE FROM defined_types WHERE repo = ?",
+        params![REPO_DEFAULT],
+    )?;
 
     let mut ins_obj = conn.prepare(
         "INSERT OR IGNORE INTO metadata_objects \
@@ -288,8 +330,8 @@ fn run_edt_metadata_layer(src_root: &Path, conn: &rusqlite::Connection) -> Resul
     )?;
     let mut ins_sub = conn.prepare(
         "INSERT OR IGNORE INTO event_subscriptions \
-         (repo, name, event, handler_module, handler_proc, sources_json) \
-         VALUES (?, ?, ?, ?, ?, ?)",
+         (repo, owner, name, event, handler_module, handler_proc, sources_json) \
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )?;
 
     let mut objects = 0usize;
@@ -372,9 +414,19 @@ fn run_edt_metadata_layer(src_root: &Path, conn: &rusqlite::Connection) -> Resul
                 if let Some((nm, ev, module, proc_, sources)) =
                     edt_mdo::parse_mdo_event_subscription(&content)
                 {
-                    let sources_json = serde_json::to_string(&sources)?;
+                    // EDT: один проект = база (owner=""). DefinedType-члены
+                    // EDT здесь НЕ индексируются — разрешение через
+                    // DefinedType для EDT не доказано, тул честно даст
+                    // warning/complete=false на таких источниках.
+                    let sources_json = serde_json::to_string(
+                        &sources
+                            .iter()
+                            .map(|s| serde_json::json!({"type": s, "via_type_set": false}))
+                            .collect::<Vec<_>>(),
+                    )?;
                     ins_sub.execute(params![
                         REPO_DEFAULT,
+                        "",
                         &nm,
                         &ev,
                         &module,
@@ -959,7 +1011,11 @@ fn update_metadata_forms_for_file(
 
 /// Per-file обновление строки `event_subscriptions` по её XML. Слой
 /// `subscription` графа пересобирается отдельно (после всех подписок батча).
-fn update_event_subscription_for_file(conn: &rusqlite::Connection, xml_path: &Path) -> Result<()> {
+fn update_event_subscription_for_file(
+    repo_root: &Path,
+    conn: &rusqlite::Connection,
+    xml_path: &Path,
+) -> Result<()> {
     let in_dir = xml_path
         .parent()
         .and_then(|p| p.file_name())
@@ -968,22 +1024,35 @@ fn update_event_subscription_for_file(conn: &rusqlite::Connection, xml_path: &Pa
     if !in_dir || xml_path.extension().and_then(|e| e.to_str()) != Some("xml") {
         return Ok(());
     }
+    // Владелец — по пути: одноимённая подписка другого владельца не трогается.
+    let owner = owner_from_path(repo_root, xml_path);
     let _ = conn.execute("ROLLBACK", []);
     conn.execute("BEGIN", [])?;
     if xml_path.is_file() {
         match parse_event_subscription_file(xml_path) {
             Ok(Some(sub)) => {
-                let sources_json = serde_json::to_string(&sub.sources)?;
+                let sources_json = subscription_sources_json(&sub)?;
+                // Имя файла — прежнее имя подписки: переименование <Name>
+                // внутри XML не должно оставлять строку-призрак.
+                if let Some(stem) = xml_path.file_stem().and_then(|s| s.to_str()) {
+                    conn.execute(
+                        "DELETE FROM event_subscriptions \
+                         WHERE repo = ? AND name = ? AND owner IS ?",
+                        params![REPO_DEFAULT, stem, &owner],
+                    )?;
+                }
                 conn.execute(
-                    "DELETE FROM event_subscriptions WHERE repo = ? AND name = ?",
-                    params![REPO_DEFAULT, &sub.name],
+                    "DELETE FROM event_subscriptions \
+                     WHERE repo = ? AND name = ? AND owner IS ?",
+                    params![REPO_DEFAULT, &sub.name, &owner],
                 )?;
                 conn.execute(
                     "INSERT OR IGNORE INTO event_subscriptions \
-                     (repo, name, event, handler_module, handler_proc, sources_json) \
-                     VALUES (?, ?, ?, ?, ?, ?)",
+                     (repo, owner, name, event, handler_module, handler_proc, sources_json) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?)",
                     params![
                         REPO_DEFAULT,
+                        &owner,
                         &sub.name,
                         &sub.event,
                         &sub.handler_module,
@@ -992,12 +1061,17 @@ fn update_event_subscription_for_file(conn: &rusqlite::Connection, xml_path: &Pa
                     ],
                 )?;
             }
-            Ok(None) => {}
-            Err(e) => tracing::warn!(
-                "update_event_subscription_for_file {}: {}",
-                xml_path.display(),
-                e
-            ),
+            Ok(None) | Err(_) => {
+                // Файл больше не является подпиской или битый: полный индекс
+                // такую строку не создаёт, инкремент обязан убрать устаревшую.
+                if let Some(stem) = xml_path.file_stem().and_then(|s| s.to_str()) {
+                    conn.execute(
+                        "DELETE FROM event_subscriptions \
+                         WHERE repo = ? AND name = ? AND owner IS ?",
+                        params![REPO_DEFAULT, stem, &owner],
+                    )?;
+                }
+            }
         }
     } else {
         // Файл удалён — имя подписки прочитать неоткуда; в выгрузке 1С имя
@@ -1005,8 +1079,9 @@ fn update_event_subscription_for_file(conn: &rusqlite::Connection, xml_path: &Pa
         // удаляем по stem как приближению.
         if let Some(stem) = xml_path.file_stem().and_then(|s| s.to_str()) {
             conn.execute(
-                "DELETE FROM event_subscriptions WHERE repo = ? AND name = ?",
-                params![REPO_DEFAULT, stem],
+                "DELETE FROM event_subscriptions \
+                 WHERE repo = ? AND name = ? AND owner IS ?",
+                params![REPO_DEFAULT, stem, &owner],
             )?;
         }
     }
@@ -1167,7 +1242,7 @@ pub fn run_incremental_extras(
         update_metadata_forms_for_file(repo_root, conn, p)?;
     }
     for p in &sub_xmls {
-        update_event_subscription_for_file(conn, p)?;
+        update_event_subscription_for_file(repo_root, conn, p)?;
     }
     // .bsl — точечный per-file апдейт слоя direct (O(рёбер файла)) + обратного
     // индекса использований объектов МД в коде (metadata_code_usages).
@@ -2397,6 +2472,22 @@ fn index_data_links(repo_root: &Path, conn: &rusqlite::Connection) -> Result<()>
 fn index_metadata_refs(repo_root: &Path, conn: &rusqlite::Connection) -> Result<()> {
     let roots = sub_config_roots(repo_root);
     if roots.is_empty() {
+        // Нет ни одного Configuration.xml: полный индекс defined_types и
+        // config-уровневых рёбер не создаёт. Устаревшие строки обязаны
+        // исчезнуть, иначе подписки разрешаются по мёртвым типам.
+        let _ = conn.execute("ROLLBACK", []);
+        conn.execute("BEGIN", [])?;
+        conn.execute(
+            "DELETE FROM data_links WHERE repo = ?1 AND link_kind IN \
+             ('subsystem_content','exchange_plan_content','defined_type_content',\
+              'functional_option_location','functional_option_content')",
+            params![REPO_DEFAULT],
+        )?;
+        conn.execute(
+            "DELETE FROM defined_types WHERE repo = ?",
+            params![REPO_DEFAULT],
+        )?;
+        conn.execute("COMMIT", [])?;
         return Ok(());
     }
 
@@ -2412,6 +2503,16 @@ fn index_metadata_refs(repo_root: &Path, conn: &rusqlite::Connection) -> Result<
         "INSERT OR IGNORE INTO data_links \
          (repo, from_object, from_path, to_object, link_kind, is_composite, is_universal) \
          VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )?;
+    // defined_types пересобираем вместе с config-level рёбрами: тот же
+    // триггер инкремента (refs_dirty по DefinedTypes/**) держит обе таблицы.
+    conn.execute(
+        "DELETE FROM defined_types WHERE repo = ?",
+        params![REPO_DEFAULT],
+    )?;
+    let mut dt_stmt = conn.prepare(
+        "INSERT OR IGNORE INTO defined_types (repo, owner, name, members_json) \
+         VALUES (?, ?, ?, ?)",
     )?;
 
     let mut total: usize = 0;
@@ -2516,6 +2617,28 @@ fn index_metadata_refs(repo_root: &Path, conn: &rusqlite::Connection) -> Result<
                         None => continue,
                     };
                     let from_object = format!("DefinedType.{}", stem);
+                    // Полные члены с владельцем — для разрешения источников
+                    // подписок (data_links ниже теряет Object/Ref и владельца).
+                    match parse_defined_type_members_file(&path) {
+                        Ok(members) => {
+                            let members_json = serde_json::to_string(
+                                &members
+                                    .iter()
+                                    .map(|m| {
+                                        serde_json::json!({
+                                            "type": m.type_name,
+                                            "via_type_set": m.via_type_set,
+                                        })
+                                    })
+                                    .collect::<Vec<_>>(),
+                            )?;
+                            let owner = compute_extension_name(repo_root, root);
+                            dt_stmt.execute(params![REPO_DEFAULT, &owner, stem, &members_json])?;
+                        }
+                        Err(e) => {
+                            tracing::warn!("defined_types {}: {}", path.display(), e)
+                        }
+                    }
                     match parse_defined_type_targets_file(&path) {
                         Ok(targets) => {
                             let is_composite = targets.len() > 1;
@@ -2596,6 +2719,7 @@ fn index_metadata_refs(repo_root: &Path, conn: &rusqlite::Connection) -> Result<
         }
     }
     drop(stmt);
+    drop(dt_stmt);
     backfill_data_link_keys(conn)?;
     conn.execute("COMMIT", [])?;
 
@@ -3420,8 +3544,9 @@ fn index_event_subscriptions(repo_root: &Path, conn: &rusqlite::Connection) -> R
         params![REPO_DEFAULT],
     )?;
     let mut stmt = conn.prepare(
-        "INSERT OR IGNORE INTO event_subscriptions (repo, name, event, handler_module, handler_proc, sources_json) \
-         VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO event_subscriptions \
+         (repo, owner, name, event, handler_module, handler_proc, sources_json) \
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )?;
 
     for entry in WalkDir::new(repo_root)
@@ -3447,9 +3572,11 @@ fn index_event_subscriptions(repo_root: &Path, conn: &rusqlite::Connection) -> R
         }
         match parse_event_subscription_file(path) {
             Ok(Some(sub)) => {
-                let sources_json = serde_json::to_string(&sub.sources)?;
+                let sources_json = subscription_sources_json(&sub)?;
+                let owner = owner_from_path(repo_root, path);
                 stmt.execute(params![
                     REPO_DEFAULT,
+                    &owner,
                     &sub.name,
                     &sub.event,
                     &sub.handler_module,
@@ -3542,7 +3669,14 @@ fn index_metadata_modules(repo_root: &Path, conn: &rusqlite::Connection) -> Resu
         let extension_name = compute_extension_name(repo_root, sub_root);
         let config_versions = parse_config_dump_info(sub_root).unwrap_or_default();
 
-        for entry in WalkDir::new(sub_root).into_iter().filter_map(|e| e.ok()) {
+        // A root-level Configuration.xml may contain nested extension roots.
+        // Never walk another sub-config as part of this owner: doing so inserts
+        // an extension module as base, and INSERT OR IGNORE then drops the true base.
+        for entry in WalkDir::new(sub_root)
+            .into_iter()
+            .filter_entry(|e| e.depth() == 0 || !sub_configs.iter().any(|root| root == e.path()))
+            .filter_map(|e| e.ok())
+        {
             if !entry.file_type().is_file() {
                 continue;
             }
@@ -4084,6 +4218,60 @@ mod tests {
             .unwrap()
             .write_all(content.as_bytes())
             .unwrap();
+    }
+
+    #[test]
+    fn root_level_base_never_claims_nested_extension_modules() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        let ext = repo.join("extensions/EF_A");
+        for (root, names) in [
+            (&repo, vec![("Общий", "base-id")]),
+            (
+                &ext,
+                vec![("Общий", "ext-id"), ("ТолькоВРасширении", "ext-only-id")],
+            ),
+        ] {
+            write(
+                &root.join("Configuration.xml"),
+                "<MetaDataObject><Configuration/></MetaDataObject>",
+            );
+            for (name, uuid) in names {
+                write(&root.join(format!("CommonModules/{name}.xml")), &format!("<MetaDataObject><CommonModule uuid=\"{uuid}\"><Properties><Name>{name}</Name></Properties></CommonModule></MetaDataObject>"));
+                write(
+                    &root.join(format!("CommonModules/{name}/Ext/Module.bsl")),
+                    "Процедура П() Экспорт\nКонецПроцедуры",
+                );
+            }
+        }
+        let st = fresh_storage(&tmp);
+        index_metadata_modules(&repo, st.conn()).unwrap();
+        let mut query = st.conn().prepare("SELECT extension_name, object_id, code_path FROM metadata_modules ORDER BY extension_name, object_id").unwrap();
+        let rows: Vec<(String, String, String)> = query
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "".into(),
+                    "base-id".into(),
+                    "CommonModules/Общий/Ext/Module.bsl".into()
+                ),
+                (
+                    "extensions/EF_A".into(),
+                    "ext-id".into(),
+                    "extensions/EF_A/CommonModules/Общий/Ext/Module.bsl".into()
+                ),
+                (
+                    "extensions/EF_A".into(),
+                    "ext-only-id".into(),
+                    "extensions/EF_A/CommonModules/ТолькоВРасширении/Ext/Module.bsl".into()
+                ),
+            ]
+        );
     }
 
     #[test]
@@ -5364,6 +5552,205 @@ mod tests {
             row,
             ("MySub".into(), "МойМодуль".into(), "МойОбработчик".into())
         );
+    }
+
+    #[test]
+    fn same_name_subscriptions_base_and_extension_coexist_and_incremental_is_scoped() {
+        // Публичная синтетика: две одноимённые подписки (база + расширение)
+        // с разными обработчиками, источник через TypeSet/DefinedType;
+        // инкрементальное изменение и удаление только одной не трогает вторую.
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        let sub_xml = |handler: &str| {
+            format!(
+                r#"<?xml version="1.0"?>
+<MetaDataObject xmlns:v8="http://v8.1c.ru/8.3/data/core">
+  <EventSubscription><Properties>
+    <Name>ОбщаяПодписка</Name>
+    <Source><Type>
+      <v8:TypeSet>cfg:DefinedType.ДокументыПродажи</v8:TypeSet>
+    </Type></Source>
+    <Event>OnWrite</Event>
+    <Handler>{handler}</Handler>
+  </Properties></EventSubscription>
+</MetaDataObject>"#
+            )
+        };
+        write(
+            &repo.join("base").join("Configuration.xml"),
+            r#"<MetaDataObject><Configuration><Properties><Name>Base</Name></Properties></Configuration></MetaDataObject>"#,
+        );
+        write(
+            &repo
+                .join("extensions")
+                .join("EF_A")
+                .join("Configuration.xml"),
+            r#"<MetaDataObject><Configuration><Properties><Name>EF_A</Name></Properties></Configuration></MetaDataObject>"#,
+        );
+        let base_sub = repo
+            .join("base")
+            .join("EventSubscriptions")
+            .join("ОбщаяПодписка.xml");
+        let ext_sub = repo
+            .join("extensions")
+            .join("EF_A")
+            .join("EventSubscriptions")
+            .join("ОбщаяПодписка.xml");
+        write(&base_sub, &sub_xml("БазовыйМодуль.ОбработчикБазы"));
+        write(&ext_sub, &sub_xml("МодульРасширения.ОбработчикРасширения"));
+        write(
+            &repo
+                .join("base")
+                .join("DefinedTypes")
+                .join("ДокументыПродажи.xml"),
+            r#"<?xml version="1.0"?>
+<MetaDataObject xmlns:v8="c"><DefinedType><Properties>
+<Name>ДокументыПродажи</Name>
+<Type>
+  <v8:Type>cfg:DocumentObject.ЗаказКлиента</v8:Type>
+  <v8:TypeSet>cfg:DefinedType.ВложенныйТип</v8:TypeSet>
+</Type></Properties></DefinedType></MetaDataObject>"#,
+        );
+
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let rows: Vec<(Option<String>, String)> = {
+            let conn = storage.conn();
+            let mut stmt = conn
+                .prepare(
+                    "SELECT owner, handler_module FROM event_subscriptions \
+                     WHERE name='ОбщаяПодписка' ORDER BY owner",
+                )
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(
+            rows,
+            vec![
+                (Some(String::new()), "БазовыйМодуль".to_string()),
+                (
+                    Some("extensions/EF_A".to_string()),
+                    "МодульРасширения".to_string()
+                ),
+            ],
+            "одноимённые подписки разных владельцев не теряются, два обработчика на месте"
+        );
+        // DefinedType проиндексирован с владельцем и полными членами.
+        let (dt_owner, members): (Option<String>, String) = storage
+            .conn()
+            .query_row(
+                "SELECT owner, members_json FROM defined_types WHERE name='ДокументыПродажи'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(dt_owner, Some(String::new()));
+        assert!(members.contains("DocumentObject.ЗаказКлиента"), "{members}");
+        assert!(members.contains("DefinedType.ВложенныйТип"), "{members}");
+        assert!(members.contains("\"via_type_set\":true"), "{members}");
+
+        // Инкрементальное изменение только расширения.
+        write(&ext_sub, &sub_xml("МодульРасширения.НовыйОбработчик"));
+        run_incremental_extras(&repo, &mut storage, std::slice::from_ref(&ext_sub), &[]).unwrap();
+        let base_handler: String = storage
+            .conn()
+            .query_row(
+                "SELECT handler_proc FROM event_subscriptions \
+                 WHERE name='ОбщаяПодписка' AND owner=''",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(base_handler, "ОбработчикБазы", "база не тронута");
+        let ext_handler: String = storage
+            .conn()
+            .query_row(
+                "SELECT handler_proc FROM event_subscriptions \
+                 WHERE name='ОбщаяПодписка' AND owner='extensions/EF_A'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(ext_handler, "НовыйОбработчик");
+
+        // Удаление только расширения — базовая подписка остаётся.
+        std::fs::remove_file(&ext_sub).unwrap();
+        run_incremental_extras(&repo, &mut storage, &[], &[ext_sub]).unwrap();
+        let left: Vec<Option<String>> = {
+            let conn = storage.conn();
+            let mut stmt = conn
+                .prepare("SELECT owner FROM event_subscriptions WHERE name='ОбщаяПодписка'")
+                .unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(left, vec![Some(String::new())]);
+    }
+
+
+    #[test]
+    fn p1_incremental_subscription_rename_and_broken_xml_leave_no_ghost() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        let sub = repo.join("EventSubscriptions").join("СтароеИмя.xml");
+        let xml = |name: &str| format!(
+            r#"<?xml version="1.0"?>
+<MetaDataObject><EventSubscription><Properties>
+<Name>{name}</Name>
+<Source><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type></Source>
+<Event>OnWrite</Event><Handler>Модуль.Обработчик</Handler>
+</Properties></EventSubscription></MetaDataObject>"#
+        );
+        write(&sub, &xml("СтароеИмя"));
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let names = |storage: &Storage| -> Vec<String> {
+            let conn = storage.conn();
+            let mut stmt = conn.prepare("SELECT name FROM event_subscriptions ORDER BY name").unwrap();
+            stmt.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()
+        };
+        assert_eq!(names(&storage), vec!["СтароеИмя".to_string()]);
+        // Переименование <Name> внутри того же файла: призрака быть не должно.
+        write(&sub, &xml("НовоеИмя"));
+        run_incremental_extras(&repo, &mut storage, std::slice::from_ref(&sub), &[]).unwrap();
+        assert_eq!(names(&storage), vec!["НовоеИмя".to_string()]);
+        // Битый XML: устаревшая строка не должна пережить инкремент.
+        // Имя файла в выгрузке совпадает с именем подписки.
+        let renamed = repo.join("EventSubscriptions").join("НовоеИмя.xml");
+        std::fs::rename(&sub, &renamed).unwrap();
+        write(&renamed, "<MetaDataObject><EventSubscription><Properties><Name>НовоеИмя");
+        run_incremental_extras(&repo, &mut storage, std::slice::from_ref(&renamed), &[]).unwrap();
+        assert!(names(&storage).is_empty(), "{:?}", names(&storage));
+    }
+
+    #[test]
+    fn p1_defined_types_cleared_when_configuration_xml_disappears() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        write(
+            &repo.join("Configuration.xml"),
+            r#"<MetaDataObject><Configuration><Properties><Name>C</Name></Properties></Configuration></MetaDataObject>"#,
+        );
+        write(
+            &repo.join("DefinedTypes").join("Тип.xml"),
+            r#"<MetaDataObject xmlns:v8="c"><DefinedType><Properties>
+<Name>Тип</Name><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type>
+</Properties></DefinedType></MetaDataObject>"#,
+        );
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let count = |storage: &Storage| -> i64 {
+            storage.conn().query_row("SELECT COUNT(*) FROM defined_types", [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(count(&storage), 1);
+        std::fs::remove_file(repo.join("Configuration.xml")).unwrap();
+        index_metadata_refs(&repo, storage.conn()).unwrap();
+        assert_eq!(count(&storage), 0, "устаревшие defined_types должны очищаться без Configuration.xml");
     }
 
     #[test]

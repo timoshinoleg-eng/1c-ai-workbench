@@ -71,6 +71,14 @@ Source: "{#SourceRoot}\configs\*"; DestDir: "{app}\configs"; Flags: recursesubdi
 Source: "{#SourceRoot}\demo-answers\*"; DestDir: "{app}\demo-answers"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs"
 Source: "{#SourceRoot}\demo-questions\*"; DestDir: "{app}\demo-questions"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs"
 Source: "{#SourceRoot}\demo-showcase\*"; DestDir: "{app}\demo-showcase"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs"
+Source: "{#SourceRoot}\prototypes\workbench-desktop\index.html"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
+Source: "{#SourceRoot}\prototypes\workbench-desktop\review.html"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
+Source: "{#SourceRoot}\prototypes\workbench-desktop\shell-theme.css"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
+Source: "{#SourceRoot}\prototypes\workbench-desktop\shell-theme.js"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
+Source: "{#SourceRoot}\prototypes\workbench-desktop\review.css"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
+Source: "{#SourceRoot}\prototypes\workbench-desktop\review-core.js"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
+Source: "{#SourceRoot}\prototypes\workbench-desktop\decision-core.js"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
+Source: "{#SourceRoot}\prototypes\workbench-desktop\review.js"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
 Source: "{#SourceRoot}\docs\*"; DestDir: "{app}\docs"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,*.log.err,tmp_*,dist,generated,logs"
 Source: "{#SourceRoot}\prompts\*"; DestDir: "{app}\prompts"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs"
 Source: "{#SourceRoot}\rules\*"; DestDir: "{app}\rules"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs"

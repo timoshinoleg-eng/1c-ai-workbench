@@ -82,7 +82,7 @@ function Assert-WheelhouseManifest {
     if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Matches.hash) { throw "Wheelhouse checksum mismatch: $file" }
   }
   $actualNames = @(
-    Get-ChildItem -LiteralPath $Path -File |
+    Get-ChildItem -LiteralPath $Path -File -Force |
       Where-Object Name -ne "SHA256SUMS.txt" |
       ForEach-Object Name
   )
@@ -93,6 +93,29 @@ function Assert-WheelhouseManifest {
     if ($manifestNames -notcontains $requiredNotice) {
       throw "Wheelhouse notice missing from manifest: $requiredNotice"
     }
+  }
+  foreach ($required in @("wheelhouse-metadata.json", "THIRD_PARTY_PYTHON.json", "THIRD_PARTY_NOTICES.txt")) {
+    if ($manifestNames -notcontains $required) { throw "Wheelhouse manifest omits $required" }
+  }
+  foreach ($name in $manifestNames) {
+    if ($name -notlike "*.whl" -and $name -notin @("wheelhouse-metadata.json", "THIRD_PARTY_PYTHON.json", "THIRD_PARTY_NOTICES.txt")) {
+      throw "Unexpected wheelhouse payload: $name"
+    }
+  }
+  $wheelMetadata = Get-Content -LiteralPath (Join-Path $Path "wheelhouse-metadata.json") -Raw | ConvertFrom-Json
+  if ($wheelMetadata.schema_version -ne 1 -or $wheelMetadata.python_abi -ne "cp311" -or
+      $wheelMetadata.architecture -ne "windows-x64" -or
+      $wheelMetadata.python -notmatch '^3\.11\.' -or
+      $wheelMetadata.lock_file -ne "requirements-production.lock" -or
+      $wheelMetadata.lock_sha256 -ne (Get-FileHash -LiteralPath $productionLock -Algorithm SHA256).Hash) {
+    throw "Offline wheelhouse metadata does not match the Windows-x64 CPython 3.11 production lock."
+  }
+  if (@(Get-ChildItem -LiteralPath $Path -Directory -Force).Count -ne 0) {
+    throw "Offline wheelhouse cannot contain subdirectories."
+  }
+  if ($wheelMetadata.wheel_count -ne @(Get-ChildItem -LiteralPath $Path -File -Filter "*.whl").Count -or
+      $wheelMetadata.wheel_count -lt 1) {
+    throw "Offline wheelhouse wheel count mismatch."
   }
 }
 
@@ -115,7 +138,15 @@ $requiredInstallerFiles = @(
   "scripts\06_healthcheck.ps1",
   "scripts\16_check_skills_bridge.ps1",
   "scripts\20_check_corporate_mode.ps1",
-  "scripts\21_export_mcp_context.ps1"
+  "scripts\21_export_mcp_context.ps1",
+  "prototypes\workbench-desktop\index.html",
+  "prototypes\workbench-desktop\review.html",
+  "prototypes\workbench-desktop\shell-theme.css",
+  "prototypes\workbench-desktop\shell-theme.js",
+  "prototypes\workbench-desktop\review.css",
+  "prototypes\workbench-desktop\review-core.js",
+  "prototypes\workbench-desktop\decision-core.js",
+  "prototypes\workbench-desktop\review.js"
 )
 
 $requiredSkillScripts = @(
