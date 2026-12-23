@@ -118,8 +118,11 @@ class InstallerOfflineContract(unittest.TestCase):
         "requires GitHub-hosted Windows PowerShell",
     )
     def test_pending_launcher_refuses_before_input_or_mutation(self):
-        with tempfile.TemporaryDirectory(prefix="wb-launch-pending-") as tmp:
-            root = Path(tmp)
+        # The hosted runner's default TEMP can use an 8.3 alias (RUNNER~1).
+        # Use the resolved checkout, not an ambiguous test path, so the
+        # intended pending-journal guard is reached.
+        with tempfile.TemporaryDirectory(prefix="wb-launch-pending-", dir=ROOT) as tmp:
+            root = Path(tmp).resolve(strict=True)
             journal = root / ".setup-runtime.pending.json"
             original = b'{"synthetic_pending":true}\n'
             journal.write_bytes(original)
