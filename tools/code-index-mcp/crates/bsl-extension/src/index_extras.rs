@@ -624,6 +624,44 @@ fn form_handlers_json(
     serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string())
 }
 
+/// handlers_json формы Конфигуратора (Form.xml): та же честная схема, что
+/// EDT — владелец, декларация с диапазоном, статус тела по модулю формы.
+/// Модуль: `Ext/Form/Module.bsl` рядом с `Ext/Form.xml`, либо `Module.bsl`
+/// рядом с Form.xml. Модуля нет → unknown/incomplete, не found.
+fn configurator_form_handlers_json(
+    repo_root: &Path,
+    owner: &str,
+    form_xml: &Path,
+    handlers: &[crate::xml::forms::FormHandler],
+) -> String {
+    let dir = form_xml.parent().unwrap_or(form_xml);
+    let candidates = [
+        dir.join("Form").join("Module.bsl"),
+        dir.join("Module.bsl"),
+        dir.parent()
+            .map(|d| d.join("Module.bsl"))
+            .unwrap_or_default(),
+    ];
+    let module_file = candidates.iter().find(|c| c.is_file());
+    let decls: Vec<crate::xml::edt_mdo::FormHandlerDecl> = handlers
+        .iter()
+        .map(|h| crate::xml::edt_mdo::FormHandlerDecl {
+            event: h.event.clone(),
+            handler: h.handler.clone(),
+            call_type: None,
+            declaration_start_line: h.declaration_start_line,
+            declaration_end_line: h.declaration_end_line,
+        })
+        .collect();
+    form_handlers_json(
+        repo_root,
+        owner,
+        form_xml,
+        module_file.map(|c| c.as_path()).unwrap_or(&candidates[0]),
+        &decls,
+    )
+}
+
 /// Статус тела: Found(диапазон) / Absent (модуль прочитан, декларации нет) /
 /// Unknown (декларация есть, но метод незакрыт/повреждён — тело не доказано).
 enum BodyLookup {
@@ -903,7 +941,7 @@ fn form_event_edge(
     let owner_key = owner.unwrap_or("owner-unknown");
     let caller = format!("form::{owner_key}::{owner_full_name}::{form_name}::{event}");
     let callee = format!("{owner_key}::{owner_full_name}::{form_name}::{handler}");
-    let call_type = if h.get("body_status").and_then(|v| v.as_str()) == Some("found") {
+    let call_type = if crate::form_evidence::definition_proven(owner, h) {
         "form_event"
     } else {
         "form_event_declared"
@@ -918,7 +956,7 @@ fn rebuild_call_graph_form_event(conn: &rusqlite::Connection) -> Result<()> {
         "DELETE FROM proc_call_graph WHERE repo = ? AND call_type IN ('form_event', 'form_event_declared')",
         params![REPO_DEFAULT],
     )?;
-    let rows: Vec<(Option<String>, String, String, String)> = {
+    let rows: Vec<(Option<String>, String, String, Option<String>)> = {
         let mut stmt = conn.prepare(
             "SELECT owner, owner_full_name, form_name, handlers_json \
              FROM metadata_forms WHERE repo = ?",
@@ -929,7 +967,7 @@ fn rebuild_call_graph_form_event(conn: &rusqlite::Connection) -> Result<()> {
                     r.get::<_, Option<String>>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(3)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -943,8 +981,20 @@ fn rebuild_call_graph_form_event(conn: &rusqlite::Connection) -> Result<()> {
              VALUES (?, ?, ?, ?)",
         )?;
         for (owner, owner_full_name, form_name, handlers_json) in rows {
-            let parsed: Vec<serde_json::Value> =
-                serde_json::from_str(&handlers_json).unwrap_or_default();
+            // Повреждённый/NULL/не-массив handlers_json — не доказательство:
+            // ребра не выдумываем, форму пропускаем с предупреждением.
+            let parsed: Vec<serde_json::Value> = match handlers_json
+                .as_deref()
+                .and_then(|j| serde_json::from_str::<serde_json::Value>(j).ok())
+            {
+                Some(serde_json::Value::Array(a)) => a,
+                _ => {
+                    tracing::warn!(
+                        "form_event: handlers_json повреждён/NULL/не массив: {owner_full_name}/{form_name}"
+                    );
+                    continue;
+                }
+            };
             for h in &parsed {
                 if let Some((caller, callee, call_type)) =
                     form_event_edge(owner.as_deref(), &owner_full_name, &form_name, h)
@@ -1226,12 +1276,12 @@ fn update_metadata_forms_for_file(
     if form_xml_path.is_file() {
         match parse_form_file(form_xml_path) {
             Ok(handlers) => {
-                let handlers_json = serde_json::to_string(
-                    &handlers
-                        .iter()
-                        .map(|h| serde_json::json!({"event": h.event, "handler": h.handler}))
-                        .collect::<Vec<_>>(),
-                )?;
+                let handlers_json = configurator_form_handlers_json(
+                    repo_root,
+                    &form_owner,
+                    form_xml_path,
+                    &handlers,
+                );
                 conn.execute(
                     "INSERT OR IGNORE INTO metadata_forms \
                      (repo, owner, owner_full_name, form_name, handlers_json) \
@@ -1674,7 +1724,7 @@ fn build_call_graph(conn: &rusqlite::Connection) -> Result<()> {
     // SQLite до 3.45 не имеет чистого parsed-JSON для array-iteration,
     // поэтому обрабатываем построчно через rusqlite.
     let mut form_count = 0usize;
-    let rows: Vec<(Option<String>, String, String, String)> = {
+    let rows: Vec<(Option<String>, String, String, Option<String>)> = {
         let mut stmt = conn.prepare(
             "SELECT owner, owner_full_name, form_name, handlers_json \
              FROM metadata_forms WHERE repo = ?",
@@ -1685,7 +1735,7 @@ fn build_call_graph(conn: &rusqlite::Connection) -> Result<()> {
                     r.get::<_, Option<String>>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(3)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1699,8 +1749,20 @@ fn build_call_graph(conn: &rusqlite::Connection) -> Result<()> {
              VALUES (?, ?, ?, ?)",
         )?;
         for (owner, owner_full_name, form_name, handlers_json) in rows {
-            let parsed: Vec<serde_json::Value> =
-                serde_json::from_str(&handlers_json).unwrap_or_default();
+            // Повреждённый/NULL/не-массив handlers_json — не доказательство:
+            // ребра не выдумываем, форму пропускаем с предупреждением.
+            let parsed: Vec<serde_json::Value> = match handlers_json
+                .as_deref()
+                .and_then(|j| serde_json::from_str::<serde_json::Value>(j).ok())
+            {
+                Some(serde_json::Value::Array(a)) => a,
+                _ => {
+                    tracing::warn!(
+                        "form_event: handlers_json повреждён/NULL/не массив: {owner_full_name}/{form_name}"
+                    );
+                    continue;
+                }
+            };
             for h in &parsed {
                 if let Some((caller, callee, call_type)) =
                     form_event_edge(owner.as_deref(), &owner_full_name, &form_name, h)
@@ -3751,13 +3813,9 @@ fn index_metadata_forms(repo_root: &Path, conn: &rusqlite::Connection) -> Result
                 continue;
             }
         };
-        let handlers_json = serde_json::to_string(
-            &handlers
-                .iter()
-                .map(|h| serde_json::json!({"event": h.event, "handler": h.handler}))
-                .collect::<Vec<_>>(),
-        )?;
         let form_owner = form_owner_from_path(repo_root, path);
+        let handlers_json =
+            configurator_form_handlers_json(repo_root, &form_owner, path, &handlers);
         stmt.execute(params![
             REPO_DEFAULT,
             &form_owner,
@@ -4764,7 +4822,16 @@ mod tests {
             ("extensions/ExtB", "absent"),
             ("extensions/ExtC", "unknown"),
         ] {
-            let hj = serde_json::json!([{"event":"OnOpen","handler":"ПриОткрытии","body_status":status}]).to_string();
+            let hj = serde_json::json!([{
+                "event":"OnOpen", "handler":"ПриОткрытии", "owner":owner,
+                "source_path":format!("{owner}/Catalogs/X/Forms/F/Form.form"),
+                "declaration_range":{"start_line":1,"end_line":2},
+                "module_path":format!("{owner}/Catalogs/X/Forms/F/Module.bsl"),
+                "body_status":status,
+                "body_coverage":if status == "unknown" { "incomplete" } else { "complete" },
+                "body_range":if status == "found" { serde_json::json!({"start_line":1,"end_line":4}) } else { serde_json::Value::Null },
+                "definition_proven":status == "found"
+            }]).to_string();
             conn.execute("INSERT INTO metadata_forms (repo, owner, owner_full_name, form_name, handlers_json) VALUES ('default', ?1, 'Catalog.Товары', 'ФормаЭлемента', ?2)", params![owner, hj]).unwrap();
         }
         rebuild_call_graph_form_event(conn).unwrap();
@@ -4789,6 +4856,134 @@ mod tests {
                 "absent/unknown не исполняемая связь: {r:?}"
             );
         }
+    }
+
+    #[test]
+    fn edt56_configurator_form_full_incremental_honest_schema() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        // База: тело есть. Расширение: та же форма, тела нет в модуле.
+        for (prefix, module) in [
+            ("", "Процедура ПриОткрытии()\nКонецПроцедуры\n"),
+            ("extensions/ExtA/", "Процедура Другая()\nКонецПроцедуры\n"),
+        ] {
+            write(&repo.join(format!("{prefix}Catalogs/Товары/Forms/ФормаЭлемента/Ext/Form.xml")),
+                "<Form>\n<Events>\n<Event name=\"ПриОткрытии\">ПриОткрытии</Event>\n</Events>\n</Form>");
+            write(
+                &repo.join(format!(
+                    "{prefix}Catalogs/Товары/Forms/ФормаЭлемента/Ext/Form/Module.bsl"
+                )),
+                module,
+            );
+        }
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let read = |st: &Storage| -> Vec<(String, serde_json::Value)> {
+            let conn = st.conn();
+            let mut q = conn
+                .prepare("SELECT owner, handlers_json FROM metadata_forms ORDER BY owner")
+                .unwrap();
+            q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .unwrap()
+                .map(|r| {
+                    let (o, j) = r.unwrap();
+                    (o, serde_json::from_str(&j).unwrap())
+                })
+                .collect()
+        };
+        let rows = read(&storage);
+        assert_eq!(rows.len(), 2, "владельцы не смешаны: {rows:?}");
+        assert_eq!(rows[0].1[0]["owner"], "");
+        assert_eq!(rows[0].1[0]["body_status"], "found", "{rows:?}");
+        assert_eq!(rows[0].1[0]["definition_proven"], true);
+        assert_eq!(rows[0].1[0]["execution_proven"], false);
+        assert!(rows[0].1[0]["call_type"].is_null());
+        assert!(
+            rows[0].1[0]["declaration_range"]["start_line"]
+                .as_u64()
+                .unwrap()
+                >= 1
+        );
+        assert_eq!(rows[1].0, "extensions/ExtA");
+        assert_eq!(rows[1].1[0]["owner"], "extensions/ExtA");
+        assert_eq!(
+            rows[1].1[0]["body_status"], "absent",
+            "отсутствие не found: {rows:?}"
+        );
+        assert_eq!(rows[1].1[0]["definition_proven"], false);
+        // Граф full: found — form_event, absent — declared, владельцы в ключах.
+        let edges: Vec<(String, String)> = {
+            let conn = storage.conn();
+            let mut q = conn.prepare("SELECT caller_proc_key, call_type FROM proc_call_graph WHERE call_type LIKE 'form_event%' ORDER BY caller_proc_key").unwrap();
+            q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        assert!(
+            edges
+                .iter()
+                .any(|(c, t)| t == "form_event" && !c.contains("ExtA")),
+            "{edges:?}"
+        );
+        assert!(
+            edges
+                .iter()
+                .any(|(c, t)| t == "form_event_declared" && c.contains("ExtA")),
+            "{edges:?}"
+        );
+        // Инкремент: тот же Form.xml расширения → та же честная схема.
+        let form_xml =
+            repo.join("extensions/ExtA/Catalogs/Товары/Forms/ФормаЭлемента/Ext/Form.xml");
+        run_incremental_extras(&repo, &mut storage, &[form_xml], &[]).unwrap();
+        let rows2 = read(&storage);
+        assert_eq!(rows2, rows, "incremental == full");
+    }
+
+    #[test]
+    fn independent_form_graph_requires_evidence_not_status_marker() {
+        let h = serde_json::json!({
+            "event":"OnOpen", "handler":"H", "owner":"extensions/ExtA",
+            "body_status":"found"
+        });
+        let e = form_event_edge(Some("extensions/ExtA"), "Documents.X", "F", &h).unwrap();
+        assert_eq!(e.2, "form_event_declared", "{e:?}");
+        let full = serde_json::json!({
+            "event":"OnOpen","handler":"H","owner":"extensions/ExtA","body_status":"found",
+            "source_path":"extensions/ExtA/Documents/X/Forms/F/Form.form",
+            "module_path":"extensions/ExtA/Documents/X/Forms/F/Module.bsl",
+            "declaration_range":{"start_line":1,"end_line":3},
+            "body_range":{"start_line":1,"end_line":9},
+            "body_coverage":"complete","definition_proven":true,"execution_proven":false
+        });
+        for owner in [None, Some("extensions/ExtB")] {
+            let e = form_event_edge(owner, "Documents.X", "F", &full).unwrap();
+            assert_eq!(e.2, "form_event_declared", "{e:?}");
+        }
+        let e = form_event_edge(Some("extensions/ExtA"), "Documents.X", "F", &full).unwrap();
+        assert_eq!(e.2, "form_event", "{e:?}");
+    }
+
+    #[test]
+    fn edt56_graph_corrupt_handlers_no_edge() {
+        let tmp = TempDir::new().unwrap();
+        let storage = fresh_storage(&tmp);
+        let conn = storage.conn();
+        for (owner, hj) in [("", "{broken"), ("extensions/ExtA", "{\"x\":1}")] {
+            conn.execute("INSERT INTO metadata_forms (repo, owner, owner_full_name, form_name, handlers_json) VALUES ('default', ?1, 'Catalog.Товары', 'ФормаЭлемента', ?2)", params![owner, hj]).unwrap();
+        }
+        // NULL handlers_json: граф не падает и не выдумывает ребро.
+        conn.execute("INSERT INTO metadata_forms (repo, owner, owner_full_name, form_name, handlers_json) VALUES ('default', 'extensions/ExtB', 'Catalog.Товары', 'ФормаЭлемента', NULL)", []).unwrap();
+        rebuild_call_graph_form_event(conn).unwrap();
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM proc_call_graph WHERE call_type LIKE 'form_event%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 0);
     }
 
     #[test]

@@ -279,11 +279,9 @@ fn query_forms(conn: &rusqlite::Connection, owner_full_name: &str) -> rusqlite::
     let mut out = Vec::new();
     for row in rows {
         let (owner, form_name, handlers_json) = row?;
-        let handlers = handlers_json
-            .as_deref()
-            .and_then(|s| serde_json::from_str::<Value>(s).ok())
-            .unwrap_or(Value::Array(Vec::new()));
-        out.push(json!({ "owner": owner, "form_name": form_name, "handlers": handlers }));
+        let evidence =
+            crate::form_evidence::normalize_handlers(owner.as_deref(), handlers_json.as_deref());
+        out.push(json!({ "owner": owner, "form_name": form_name, "handlers": evidence.handlers, "complete": evidence.complete }));
     }
     Ok(out)
 }

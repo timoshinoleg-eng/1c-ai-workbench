@@ -17,8 +17,8 @@ use std::sync::Arc;
 use bsl_extension::{
     schema::SCHEMA_EXTENSIONS,
     tools::{
-        FindPathBslTool, GetEventSubscriptionsTool, GetFormHandlersTool, GetObjectStructureTool,
-        SearchTermsTool,
+        FindPathBslTool, GetEventSubscriptionsTool, GetFormHandlersTool, GetObjectProfileTool,
+        GetObjectStructureTool, SearchTermsTool,
     },
 };
 use code_index_core::extension::{IndexTool, ToolContext};
@@ -295,6 +295,201 @@ async fn get_form_handlers_returns_array() {
         Some(2),
         "plural-формат тоже находит форму"
     );
+}
+
+#[tokio::test]
+async fn edt56_corrupt_handlers_json_not_complete() {
+    for (owner, hj) in [
+        ("", Some("{broken")),
+        ("extensions/ExtA", None),
+        ("extensions/ExtB", Some("{\"event\":\"x\"}")),
+        (
+            "extensions/ExtC",
+            Some("[{\"event\":\"OnOpen\",\"handler\":\"H\"}]"),
+        ),
+    ] {
+        let (_tmp, storage) = fresh_storage();
+        {
+            let st = storage.get().await.unwrap();
+            st.conn().execute(
+                "INSERT INTO metadata_forms (repo, owner, owner_full_name, form_name, handlers_json) VALUES (?,?,?,?,?)",
+                params![REPO, owner, "Documents.Реализация", "ФормаДокумента", hj],
+            ).unwrap();
+        }
+        let res = run_tool(&GetFormHandlersTool, &storage, serde_json::json!({
+            "repo": REPO, "owner_full_name": "Documents.Реализация", "form_name": "ФормаДокумента"
+        })).await;
+        assert_eq!(res["complete"], false, "owner={owner} hj={hj:?}: {res}");
+        assert!(
+            res["warnings"].as_array().is_some_and(|w| !w.is_empty()),
+            "{res}"
+        );
+        // Повреждённое/неполное не превращается в доказанный обработчик.
+        let hs = res["forms"][0]["handlers"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            hs.iter()
+                .all(|h| h["body_status"] != "found" && h["execution_proven"] != true),
+            "{res}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn independent_form_tools_do_not_promote_incomplete_evidence() {
+    let full = serde_json::json!({
+        "event":"OnOpen", "handler":"H", "owner":"extensions/ExtA",
+        "source_path":"extensions/ExtA/Documents/X/Forms/F/Form.form",
+        "declaration_range":{"start_line":2,"end_line":3},
+        "module_path":"extensions/ExtA/Documents/X/Forms/F/Module.bsl",
+        "body_range":{"start_line":1,"end_line":9},
+        "body_coverage":"complete", "body_status":"found",
+        "definition_proven":true, "execution_proven":false, "execution_order_known":false
+    });
+    let mut wrong_owner = full.clone();
+    wrong_owner["owner"] = serde_json::json!("extensions/ExtB");
+    let mut missing_module = full.clone();
+    missing_module
+        .as_object_mut()
+        .unwrap()
+        .remove("module_path");
+    let mut reversed_range = full.clone();
+    reversed_range["body_range"] = serde_json::json!({"start_line":9,"end_line":1});
+    let mut missing_source = full.clone();
+    missing_source
+        .as_object_mut()
+        .unwrap()
+        .remove("source_path");
+    let mut invalid_declaration = full.clone();
+    invalid_declaration["declaration_range"]["start_line"] = serde_json::json!(0);
+    let cases = [
+        (
+            "missing",
+            Some("extensions/ExtA"),
+            vec![serde_json::json!({
+                "event":"OnOpen", "handler":"H", "body_status":"found", "owner":"extensions/ExtA",
+                "definition_proven":true, "execution_proven":true
+            })],
+            false,
+        ),
+        (
+            "module",
+            Some("extensions/ExtA"),
+            vec![missing_module],
+            false,
+        ),
+        (
+            "source",
+            Some("extensions/ExtA"),
+            vec![missing_source],
+            false,
+        ),
+        (
+            "body_range",
+            Some("extensions/ExtA"),
+            vec![reversed_range],
+            false,
+        ),
+        (
+            "declaration_range",
+            Some("extensions/ExtA"),
+            vec![invalid_declaration],
+            false,
+        ),
+        ("owner", Some("extensions/ExtA"), vec![wrong_owner], false),
+        ("legacy", None, vec![full.clone()], false),
+        ("legacy_empty", None, vec![], false),
+        ("known_empty", Some("extensions/ExtA"), vec![], true),
+        (
+            "known_full",
+            Some("extensions/ExtA"),
+            vec![full.clone()],
+            true,
+        ),
+    ];
+    for (label, owner, handlers, complete) in cases {
+        let (_tmp, storage) = fresh_storage();
+        {
+            let st = storage.get().await.unwrap();
+            st.conn().execute(
+                "INSERT INTO metadata_forms (repo, owner, owner_full_name, form_name, handlers_json) VALUES (?,?,?,?,?)",
+                params![REPO, owner, "Documents.X", "F", serde_json::to_string(&handlers).unwrap()],
+            ).unwrap();
+        }
+        let detail = run_tool(
+            &GetFormHandlersTool,
+            &storage,
+            serde_json::json!({
+                "repo":REPO,"owner_full_name":"Document.X","form_name":"F"
+            }),
+        )
+        .await;
+        let profile = run_tool(
+            &GetObjectProfileTool,
+            &storage,
+            serde_json::json!({
+                "repo":REPO,"full_name":"Document.X","sections":["forms"]
+            }),
+        )
+        .await;
+        assert_eq!(detail["complete"], complete, "{label} detail={detail}");
+        assert_eq!(
+            profile["forms"][0]["complete"], complete,
+            "{label} profile={profile}"
+        );
+        for result in [&detail, &profile] {
+            let hs = result["forms"][0]["handlers"].as_array().unwrap();
+            assert!(
+                hs.iter().all(|h| h["execution_proven"] != true),
+                "{label}: {result}"
+            );
+            if !complete {
+                assert!(
+                    hs.iter()
+                        .all(|h| h["definition_proven"] != true && h["body_status"] != "found"),
+                    "{label}: {result}"
+                );
+            } else if !hs.is_empty() {
+                assert_eq!(hs[0]["definition_proven"], true, "{label}: {result}");
+                assert_eq!(hs[0]["body_status"], "found", "{label}: {result}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn independent_form_profile_never_returns_execution_proven() {
+    let (_tmp, storage) = fresh_storage();
+    {
+        let st = storage.get().await.unwrap();
+        let h = serde_json::json!([{
+            "event":"OnOpen", "handler":"H", "owner":"",
+            "source_path":"Documents/X/Forms/F/Form.form",
+            "declaration_range":{"start_line":2,"end_line":3},
+            "module_path":"Documents/X/Forms/F/Module.bsl",
+            "body_range":{"start_line":1,"end_line":9},
+            "body_coverage":"complete","body_status":"found","definition_proven":true,
+            "execution_proven":true,"execution_order_known":true
+        }]);
+        st.conn().execute(
+            "INSERT INTO metadata_forms (repo, owner, owner_full_name, form_name, handlers_json) VALUES (?,?,?,?,?)",
+            params![REPO,"","Documents.X","F",h.to_string()],
+        ).unwrap();
+    }
+    let profile = run_tool(
+        &GetObjectProfileTool,
+        &storage,
+        serde_json::json!({
+            "repo":REPO,"full_name":"Document.X","sections":["forms"]
+        }),
+    )
+    .await;
+    let h = &profile["forms"][0]["handlers"][0];
+    assert_eq!(h["execution_proven"], false, "{profile}");
+    assert_eq!(h["execution_order_known"], false, "{profile}");
+    assert_eq!(h["definition_proven"], true, "{profile}");
 }
 
 #[tokio::test]

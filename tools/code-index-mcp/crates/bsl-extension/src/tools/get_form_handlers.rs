@@ -118,7 +118,14 @@ impl IndexTool for GetFormHandlersTool {
                     Ok(mut stmt) => match stmt.query_map(params!["default", key, &form_name], |r| {
                         Ok((r.get(0)?, r.get(1)?))
                     }) {
-                        Ok(mapped) => mapped.flatten().collect(),
+                        Ok(mapped) => match mapped.collect::<Result<FormOwnerRows, _>>() {
+                            Ok(rows) => rows,
+                            Err(e) => {
+                                return crate::tools::wrap_error(json!({
+                                    "error": format!("database error: {}", e)
+                                }));
+                            }
+                        },
                         Err(e) => {
                             return crate::tools::wrap_error(json!({
                                 "error": format!("database error: {}", e)
@@ -139,28 +146,22 @@ impl IndexTool for GetFormHandlersTool {
 
             let result_value = match found {
                 Some((matched_owner, rows)) => {
+                    // Keep direct detail, object profile and graph on the same evidence contract.
+                    let mut corrupt = false;
+                    let mut incomplete = false;
                     let forms: Vec<Value> = rows
                         .iter()
                         .map(|(owner, handlers_json)| {
-                            let handlers = handlers_json
-                                .as_deref()
-                                .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                                .unwrap_or_else(|| Value::Array(Vec::new()));
-                            json!({ "owner": owner, "handlers": handlers })
+                            let evidence = crate::form_evidence::normalize_handlers(
+                                owner.as_deref(),
+                                handlers_json.as_deref(),
+                            );
+                            corrupt |= evidence.corrupt;
+                            incomplete |= !evidence.complete;
+                            json!({ "owner": owner, "handlers": evidence.handlers })
                         })
                         .collect();
                     let unknown_owner = rows.iter().any(|(o, _)| o.is_none());
-                    // Неполная обработка: тело не найдено (absent/unknown) —
-                    // декларация не доказана, complete=false + предупреждение.
-                    let incomplete = forms.iter().any(|f| {
-                        f["handlers"].as_array().is_some_and(|hs| {
-                            hs.iter().any(|h| {
-                                h.get("body_status")
-                                    .and_then(|v| v.as_str())
-                                    .is_some_and(|s| s != "found")
-                            })
-                        })
-                    });
                     // handlers верхнего уровня — только при единственном
                     // владельце (обратная совместимость); при нескольких
                     // владельцы разделены в forms[], смешивать нельзя.
@@ -181,6 +182,12 @@ impl IndexTool for GetFormHandlersTool {
                         warnings.push(
                             "owner=null: индекс создан до разделения владельцев форм; \
                              нужна переиндексация для точных владельцев, call_type и диапазонов"
+                                .to_string(),
+                        );
+                    }
+                    if corrupt {
+                        warnings.push(
+                            "handlers_json повреждён или доказательства обработчика неполны: нужна переиндексация"
                                 .to_string(),
                         );
                     }
@@ -211,7 +218,14 @@ impl IndexTool for GetFormHandlersTool {
                             let rows =
                                 stmt.query_map(params!["default", key], |r| r.get::<_, String>(0));
                             if let Ok(rows) = rows {
-                                available.extend(rows.flatten());
+                                match rows.collect::<Result<Vec<String>, _>>() {
+                                    Ok(v) => available.extend(v),
+                                    Err(e) => {
+                                        return crate::tools::wrap_error(json!({
+                                            "error": format!("database error: {}", e)
+                                        }));
+                                    }
+                                }
                             }
                         }
                         if !available.is_empty() {
