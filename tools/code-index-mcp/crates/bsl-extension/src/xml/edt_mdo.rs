@@ -90,6 +90,9 @@ struct FieldBuild {
     types: Vec<String>,
     synonym: Option<String>,
     required: bool,
+    belonging: Option<String>,
+    number_precision: Option<i64>,
+    number_scale: Option<i64>,
 }
 
 impl FieldBuild {
@@ -100,6 +103,9 @@ impl FieldBuild {
             types: Vec::new(),
             synonym: None,
             required: false,
+            belonging: None,
+            number_precision: None,
+            number_scale: None,
         }
     }
 }
@@ -120,6 +126,9 @@ pub fn parse_mdo_structure_xml(content: &str) -> Result<ObjectStructure> {
         TypeValue,
         SynValue,
         FillChecking,
+        Belonging,
+        NumberPrecision,
+        NumberScale,
         PostingProp,
         HeaderProp,
     }
@@ -204,6 +213,17 @@ pub fn parse_mdo_structure_xml(content: &str) -> Result<ObjectStructure> {
                             tt = T::FillChecking;
                         }
                     }
+                    // Принадлежность: у объекта (field нет) и у реквизита.
+                    "objectBelonging" => {
+                        tt = T::Belonging;
+                    }
+                    // Квалификаторы Number внутри <type><numberQualifiers>.
+                    "precision" if field.is_some() => {
+                        tt = T::NumberPrecision;
+                    }
+                    "scale" if field.is_some() => {
+                        tt = T::NumberScale;
+                    }
                     "posting"
                     | "realTimePosting"
                     | "registerRecordsDeletion"
@@ -278,6 +298,24 @@ pub fn parse_mdo_structure_xml(content: &str) -> Result<ObjectStructure> {
                             f.required = txt == "ShowError";
                         }
                     }
+                    T::Belonging => {
+                        if !txt.is_empty() {
+                            match field.as_mut() {
+                                Some(f) => f.belonging = Some(txt),
+                                None => out.object_belonging = Some(txt),
+                            }
+                        }
+                    }
+                    T::NumberPrecision => {
+                        if let Some(f) = field.as_mut() {
+                            f.number_precision = txt.parse().ok();
+                        }
+                    }
+                    T::NumberScale => {
+                        if let Some(f) = field.as_mut() {
+                            f.number_scale = txt.parse().ok();
+                        }
+                    }
                     T::PostingProp => {
                         if let Some(p) = cur_posting_prop.take() {
                             if !txt.is_empty() {
@@ -332,6 +370,10 @@ pub fn parse_mdo_structure_xml(content: &str) -> Result<ObjectStructure> {
                                             type_str: pretty_types(&fb.types),
                                             synonym: fb.synonym,
                                             required: fb.required,
+                                            belonging: fb.belonging,
+                                            belonging_by_owner: Vec::new(),
+                                            number_precision: fb.number_precision,
+                                            number_scale: fb.number_scale,
                                         };
                                         match fb.kind {
                                             FieldKind::Dimension => out.dimensions.push(f),
@@ -660,32 +702,66 @@ pub fn parse_mdo_header(content: &str) -> Option<(String, String, Option<String>
 /// русскому имени через `event_to_russian` — чтобы совпадать с форматом
 /// Конфигуратора (где события формы по-русски). Привязки команд
 /// (`<action ...><handler>`) — это не event-обработчики, их не берём.
-pub fn parse_mdo_form_handlers(content: &str) -> Vec<(String, String)> {
+/// Декларация обработчика события формы из EDT `Form.form` с сохранением
+/// вида вызова расширения и диапазона строк декларации в исходном файле.
+/// `call_type`: Before/After/Instead/ChangeAndValidate у заимствованной
+/// формы расширения; None — обычный обработчик или источник не сообщил
+/// (не угадываем Before по умолчанию). Порядок в векторе — порядок
+/// деклараций в файле, НЕ порядок выполнения.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormHandlerDecl {
+    pub event: String,
+    pub handler: String,
+    pub call_type: Option<String>,
+    pub declaration_start_line: usize,
+    pub declaration_end_line: usize,
+}
+
+pub fn parse_mdo_form_handler_decls(content: &str) -> Vec<FormHandlerDecl> {
     use super::event_subscriptions::event_to_russian;
 
+    let line_at = |pos: usize| -> usize {
+        // buffer_position — начало непрочитанного остатка (может включать
+        // пробелы перед тегом); строка декларации — строка самого '<'.
+        let pos = content[pos.min(content.len())..]
+            .find('<')
+            .map(|i| pos + i)
+            .unwrap_or(pos);
+        content[..pos.min(content.len())]
+            .bytes()
+            .filter(|b| *b == b'\n')
+            .count()
+            + 1
+    };
     let mut reader = Reader::from_str(content);
     reader.config_mut().trim_text(true);
-    let mut out: Vec<(String, String)> = Vec::new();
+    let mut out: Vec<FormHandlerDecl> = Vec::new();
     let mut buf = Vec::new();
 
     let mut in_handlers = false;
+    let mut decl_start = 0usize;
     let mut cur_event: Option<String> = None;
     let mut cur_name: Option<String> = None;
-    // 0 — нет; 1 — ждём текст <event>; 2 — ждём текст <name>.
+    let mut cur_call_type: Option<String> = None;
+    // 0 — нет; 1 — event; 2 — name; 3 — callType.
     let mut tt = 0u8;
 
     loop {
+        let pos = reader.buffer_position() as usize;
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
                 let local = local_name(&String::from_utf8_lossy(e.name().as_ref())).to_string();
                 match local.as_str() {
                     "handlers" => {
                         in_handlers = true;
+                        decl_start = line_at(pos);
                         cur_event = None;
                         cur_name = None;
+                        cur_call_type = None;
                     }
                     "event" if in_handlers => tt = 1,
                     "name" if in_handlers => tt = 2,
+                    "callType" if in_handlers => tt = 3,
                     _ => {}
                 }
             }
@@ -697,19 +773,30 @@ pub fn parse_mdo_form_handlers(content: &str) -> Vec<(String, String)> {
                         .unwrap_or_default()
                         .trim()
                         .to_string();
-                    if tt == 1 && !txt.is_empty() {
-                        cur_event = Some(txt);
-                    } else if tt == 2 && !txt.is_empty() {
-                        cur_name = Some(txt);
+                    if !txt.is_empty() {
+                        match tt {
+                            1 => cur_event = Some(txt),
+                            2 => cur_name = Some(txt),
+                            3 => cur_call_type = Some(txt),
+                            _ => {}
+                        }
                     }
                     tt = 0;
                 }
             }
             Ok(Event::End(e)) => {
                 let local = local_name(&String::from_utf8_lossy(e.name().as_ref())).to_string();
-                if local == "handlers" {
+                if local == "handlers" && in_handlers {
                     if let (Some(ev), Some(nm)) = (cur_event.take(), cur_name.take()) {
-                        out.push((event_to_russian(&ev).to_string(), nm));
+                        out.push(FormHandlerDecl {
+                            event: event_to_russian(&ev).to_string(),
+                            handler: nm,
+                            call_type: cur_call_type.take(),
+                            declaration_start_line: decl_start,
+                            declaration_end_line: line_at(pos),
+                        });
+                    } else {
+                        cur_call_type = None;
                     }
                     in_handlers = false;
                 }
@@ -721,6 +808,13 @@ pub fn parse_mdo_form_handlers(content: &str) -> Vec<(String, String)> {
         buf.clear();
     }
     out
+}
+
+pub fn parse_mdo_form_handlers(content: &str) -> Vec<(String, String)> {
+    parse_mdo_form_handler_decls(content)
+        .into_iter()
+        .map(|d| (d.event, d.handler))
+        .collect()
 }
 
 /// Разобрать `.mdo` подписки на событие (EventSubscriptions/<Имя>/<Имя>.mdo).
@@ -810,8 +904,21 @@ pub fn parse_mdo_event_subscription(
 /// типов (`src/`, где лежат `Catalogs/`, `Documents/` и т.д.).
 /// Признак EDT: файл `<...>/Configuration/Configuration.mdo`.
 pub fn detect_edt_src(repo_root: &Path) -> Option<PathBuf> {
+    detect_edt_srcs(repo_root)
+        .into_iter()
+        .next()
+        .map(|(_, s)| s)
+}
+
+/// Все EDT-проекты репо: (owner, src_root). Owner — относительный путь
+/// каталога проекта от корня репо (`base`, `extensions/ExtA`); проект в
+/// самом корне (`src/Configuration/...`) — owner `""` (база). Несколько
+/// проектов = база + расширения: одноимённые объекты/формы разных
+/// владельцев нельзя смешивать, поэтому owner едет дальше в индекс.
+pub fn detect_edt_srcs(repo_root: &Path) -> Vec<(String, PathBuf)> {
+    let mut out: Vec<(String, PathBuf)> = Vec::new();
     for entry in WalkDir::new(repo_root)
-        .max_depth(4)
+        .max_depth(6)
         .into_iter()
         .filter_map(|e| e.ok())
     {
@@ -819,13 +926,22 @@ pub fn detect_edt_src(repo_root: &Path) -> Option<PathBuf> {
             if let Some(cfg_dir) = entry.path().parent() {
                 if cfg_dir.file_name().and_then(|s| s.to_str()) == Some("Configuration") {
                     if let Some(src) = cfg_dir.parent() {
-                        return Some(src.to_path_buf());
+                        let project = src.parent().unwrap_or(src);
+                        let owner = project
+                            .strip_prefix(repo_root)
+                            .map(|r| r.to_string_lossy().replace('\\', "/"))
+                            .unwrap_or_default();
+                        let owner = if owner == "." { String::new() } else { owner };
+                        if !out.iter().any(|(_, s)| s == src) {
+                            out.push((owner, src.to_path_buf()));
+                        }
                     }
                 }
             }
         }
     }
-    None
+    out.sort();
+    out
 }
 
 #[cfg(test)]
@@ -1036,5 +1152,44 @@ mod tests {
         assert_eq!(module, "CommonModule.УчетЗарплаты");
         assert_eq!(proc_, "ПриПроведении");
         assert_eq!(sources, vec!["DocumentObject.АвансовыйОтчет"]);
+    }
+    #[test]
+    fn edt52_adopted_object_field_and_number_qualifiers_preserved() {
+        let mdo = r#"<?xml version="1.0" encoding="UTF-8"?>
+<mdclass:Catalog xmlns:mdclass="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="x">
+  <name>Контрагенты</name>
+  <objectBelonging>Adopted</objectBelonging>
+  <attributes uuid="a1"><name>Сумма</name><objectBelonging>Adopted</objectBelonging>
+    <type><types>Number</types><numberQualifiers><precision>15</precision><scale>2</scale></numberQualifiers></type>
+  </attributes>
+  <attributes uuid="a2"><name>Расш_НовоеПоле</name><objectBelonging>Native</objectBelonging>
+    <type><types>Number</types><numberQualifiers><precision>10</precision><scale>0</scale></numberQualifiers></type>
+  </attributes>
+  <attributes uuid="a3"><name>БезПринадлежности</name><type><types>String</types></type></attributes>
+</mdclass:Catalog>"#;
+        let s = parse_mdo_structure_xml(mdo).unwrap();
+        let j = s.to_json();
+        assert_eq!(j["object_belonging"], "Adopted");
+        assert_eq!(j["attributes"][0]["belonging"], "Adopted");
+        assert_eq!(j["attributes"][0]["number_precision"], 15);
+        assert_eq!(j["attributes"][0]["number_scale"], 2);
+        assert_eq!(j["attributes"][1]["belonging"], "Native");
+        assert_eq!(j["attributes"][1]["number_precision"], 10);
+        assert_eq!(j["attributes"][1]["number_scale"], 0);
+        // Неизвестное не угадываем: ключа нет.
+        assert!(j["attributes"][2].get("belonging").is_none());
+        assert!(j["attributes"][2].get("number_precision").is_none());
+    }
+
+    #[test]
+    fn edt52_form_handler_call_type_and_declaration_range() {
+        let form = "<form:Form>\n  <handlers>\n    <event>OnOpen</event>\n    <name>Расш_ПриОткрытииПеред</name>\n    <callType>Before</callType>\n  </handlers>\n  <handlers><event>OnClose</event><name>ПриЗакрытии</name></handlers>\n</form:Form>";
+        let h = parse_mdo_form_handler_decls(form);
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0].call_type.as_deref(), Some("Before"));
+        assert_eq!(h[0].declaration_start_line, 2);
+        assert_eq!(h[0].declaration_end_line, 6);
+        assert_eq!(h[1].call_type, None);
+        assert_eq!(h[1].declaration_start_line, 7);
     }
 }

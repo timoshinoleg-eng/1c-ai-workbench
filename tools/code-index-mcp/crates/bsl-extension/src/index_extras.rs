@@ -14,7 +14,7 @@
 // поэтому используется константа REPO_DEFAULT. Когда мы перейдём на
 // демон-режим (этап 4d/8), repo будет приходить из конфига.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use code_index_core::storage::Storage;
@@ -141,6 +141,23 @@ fn owner_from_path(repo_root: &Path, path: &Path) -> Option<String> {
     }
 }
 
+/// Владелец формы выгрузки Конфигуратора по пути: `extensions/<Имя>` для
+/// расширения, '' для базы (корень или base/). Одноимённые формы разных
+/// владельцев — разные строки metadata_forms.
+fn form_owner_from_path(repo_root: &Path, path: &Path) -> String {
+    let rel = path.strip_prefix(repo_root).unwrap_or(path);
+    let comps: Vec<String> = rel
+        .components()
+        .filter_map(|c| c.as_os_str().to_str().map(|s| s.to_string()))
+        .collect();
+    if let Some(i) = comps.iter().position(|c| c == "extensions") {
+        if let Some(name) = comps.get(i + 1) {
+            return format!("extensions/{}", name);
+        }
+    }
+    String::new()
+}
+
 /// sources_json подписки: полные типы с признаком TypeSet.
 /// Формат: `[{"type":"cfg:…","via_type_set":bool}]`.
 fn subscription_sources_json(
@@ -224,8 +241,9 @@ pub fn run_index_extras(repo_root: &Path, storage: &mut Storage) -> Result<()> {
 fn run_index_extras_metadata_layer(repo_root: &Path, conn: &rusqlite::Connection) -> Result<()> {
     // Формат 1C:EDT (`.mdo`) — отдельный путь разбора. Заполняет ТЕ ЖЕ таблицы
     // (metadata_objects / data_links), поэтому downstream-инструменты не меняются.
-    if let Some(src_root) = crate::xml::edt_mdo::detect_edt_src(repo_root) {
-        if let Err(e) = run_edt_metadata_layer(&src_root, conn) {
+    let edt_roots = crate::xml::edt_mdo::detect_edt_srcs(repo_root);
+    if !edt_roots.is_empty() {
+        if let Err(e) = run_edt_metadata_layer(repo_root, &edt_roots, conn) {
             tracing::warn!("edt metadata layer: {}", e);
         }
         return Ok(());
@@ -290,45 +308,36 @@ fn run_index_extras_metadata_layer(repo_root: &Path, conn: &rusqlite::Connection
 /// объектам вместо серии раздельных (в формате EDT весь объект — в одном
 /// `.mdo`, читать файл повторно незачем). Идемпотентно: DELETE+INSERT всего
 /// репо. Формы/подписки/права/модули EDT — отдельными проходами (этап 2).
-fn run_edt_metadata_layer(src_root: &Path, conn: &rusqlite::Connection) -> Result<()> {
+fn run_edt_metadata_layer(
+    repo_root: &Path,
+    roots: &[(String, PathBuf)],
+    conn: &rusqlite::Connection,
+) -> Result<()> {
     use crate::xml::edt_mdo;
 
     let _ = conn.execute("ROLLBACK", []);
     conn.execute("BEGIN", [])?;
-    conn.execute(
-        "DELETE FROM metadata_objects WHERE repo = ?",
-        params![REPO_DEFAULT],
-    )?;
-    conn.execute(
-        "DELETE FROM data_links WHERE repo = ?",
-        params![REPO_DEFAULT],
-    )?;
-    conn.execute(
-        "DELETE FROM metadata_forms WHERE repo = ?",
-        params![REPO_DEFAULT],
-    )?;
-    conn.execute(
-        "DELETE FROM event_subscriptions WHERE repo = ?",
-        params![REPO_DEFAULT],
-    )?;
-    conn.execute(
-        "DELETE FROM defined_types WHERE repo = ?",
-        params![REPO_DEFAULT],
-    )?;
+    for table in [
+        "metadata_objects",
+        "data_links",
+        "metadata_forms",
+        "event_subscriptions",
+        "defined_types",
+    ] {
+        conn.execute(
+            &format!("DELETE FROM {} WHERE repo = ?", table),
+            params![REPO_DEFAULT],
+        )?;
+    }
 
-    let mut ins_obj = conn.prepare(
-        "INSERT OR IGNORE INTO metadata_objects \
-         (repo, full_name, meta_type, name, synonym, attributes_json) \
-         VALUES (?, ?, ?, ?, ?, ?)",
-    )?;
     let mut ins_link = conn.prepare(
         "INSERT OR IGNORE INTO data_links \
          (repo, from_object, from_path, to_object, link_kind, is_composite, is_universal) \
          VALUES (?, ?, ?, ?, ?, ?, ?)",
     )?;
     let mut ins_form = conn.prepare(
-        "INSERT OR IGNORE INTO metadata_forms (repo, owner_full_name, form_name, handlers_json) \
-         VALUES (?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO metadata_forms \
+         (repo, owner, owner_full_name, form_name, handlers_json) VALUES (?, ?, ?, ?, ?)",
     )?;
     let mut ins_sub = conn.prepare(
         "INSERT OR IGNORE INTO event_subscriptions \
@@ -336,190 +345,317 @@ fn run_edt_metadata_layer(src_root: &Path, conn: &rusqlite::Connection) -> Resul
          VALUES (?, ?, ?, ?, ?, ?, ?)",
     )?;
 
-    let mut objects = 0usize;
+    // Структуры объектов накапливаем и сливаем по владельцам: заимствованный
+    // объект расширения и базовый — одна строка metadata_objects, но
+    // принадлежность по владельцам сохраняется в attributes_json.
+    struct AccObj {
+        meta_type: String,
+        name: String,
+        synonym: Option<String>,
+        structure: ObjectStructure,
+        sub_config: String,
+    }
+    let mut acc: std::collections::HashMap<String, AccObj> = std::collections::HashMap::new();
     let mut links = 0usize;
     let mut forms = 0usize;
     let mut subs = 0usize;
-    // Обходим ВСЕ папки типов в src/ (не только OBJECT_FOLDERS): meta_type берём
-    // из корневого тега `.mdo` (parse_mdo_header) — как index_object_synonyms для
-    // формата Конфигуратора. Так в metadata_objects попадают и объекты без
-    // структуры реквизитов (CommonModule/Constant/Report/Role/CommonPicture/...) —
-    // с синонимом. Структуру/связи парсим для всех; пустые — отбрасываем.
-    let type_dirs = match std::fs::read_dir(src_root) {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::warn!("edt: read_dir({}): {}", src_root.display(), e);
-            conn.execute("COMMIT", [])?;
-            return Ok(());
-        }
-    };
-    for td in type_dirs.filter_map(|e| e.ok()) {
-        let type_dir = td.path();
-        if !type_dir.is_dir() {
-            continue;
-        }
-        // Configuration — сама конфигурация, не папка объектов; пропускаем.
-        if type_dir.file_name().and_then(|s| s.to_str()) == Some("Configuration") {
-            continue;
-        }
-        let objs = match std::fs::read_dir(&type_dir) {
+
+    for (owner, src_root) in roots {
+        let type_dirs = match std::fs::read_dir(src_root) {
             Ok(r) => r,
-            Err(_) => continue,
+            Err(e) => {
+                tracing::warn!("edt: read_dir({}): {}", src_root.display(), e);
+                continue;
+            }
         };
-        for entry in objs.filter_map(|e| e.ok()) {
-            let obj_dir = entry.path();
-            if !obj_dir.is_dir() {
+        for td in type_dirs.filter_map(|e| e.ok()) {
+            let type_dir = td.path();
+            if !type_dir.is_dir()
+                || type_dir.file_name().and_then(|s| s.to_str()) == Some("Configuration")
+            {
                 continue;
             }
-            let obj_name = match obj_dir.file_name().and_then(|s| s.to_str()) {
-                Some(s) => s.to_string(),
-                None => continue,
+            let objs = match std::fs::read_dir(&type_dir) {
+                Ok(r) => r,
+                Err(_) => continue,
             };
-            let mdo = obj_dir.join(format!("{}.mdo", obj_name));
-            if !mdo.is_file() {
-                continue;
-            }
-            let content = match std::fs::read_to_string(&mdo) {
-                Ok(c) => c,
-                Err(e) => {
-                    tracing::warn!("edt: read {}: {}", mdo.display(), e);
+            for entry in objs.filter_map(|e| e.ok()) {
+                let obj_dir = entry.path();
+                if !obj_dir.is_dir() {
                     continue;
                 }
-            };
-            // meta_type из корневого тега `mdclass:<Тип>`; синоним из шапки.
-            let (meta_type, synonym) = match edt_mdo::parse_mdo_header(&content) {
-                Some((mt, _name, syn)) => (mt, syn),
-                None => continue,
-            };
-            let full_name = format!("{}.{}", meta_type, obj_name);
-            let attributes_json = match edt_mdo::parse_mdo_structure_xml(&content) {
-                Ok(s) if !s.is_empty() => Some(s.to_json().to_string()),
-                Ok(_) => None,
-                Err(e) => {
-                    tracing::warn!("edt structure {}: {}", mdo.display(), e);
-                    None
+                let obj_name = match obj_dir.file_name().and_then(|s| s.to_str()) {
+                    Some(s) => s.to_string(),
+                    None => continue,
+                };
+                let mdo = obj_dir.join(format!("{}.mdo", obj_name));
+                if !mdo.is_file() {
+                    continue;
                 }
-            };
-            ins_obj.execute(params![
-                REPO_DEFAULT,
-                &full_name,
-                &meta_type,
-                &obj_name,
-                synonym,
-                attributes_json,
-            ])?;
-            objects += 1;
-
-            // Подписка на событие: помимо строки в metadata_objects пишем в
-            // event_subscriptions (источник get_event_subscriptions).
-            if meta_type == "EventSubscription" {
-                if let Some((nm, ev, module, proc_, sources)) =
-                    edt_mdo::parse_mdo_event_subscription(&content)
-                {
-                    // EDT: один проект = база (owner=""). DefinedType-члены
-                    // EDT здесь НЕ индексируются — разрешение через
-                    // DefinedType для EDT не доказано, тул честно даст
-                    // warning/complete=false на таких источниках.
-                    let sources_json = serde_json::to_string(
-                        &sources
-                            .iter()
-                            .map(|s| serde_json::json!({"type": s, "via_type_set": false}))
-                            .collect::<Vec<_>>(),
-                    )?;
-                    ins_sub.execute(params![
-                        REPO_DEFAULT,
-                        "",
-                        &nm,
-                        &ev,
-                        &module,
-                        &proc_,
-                        &sources_json,
-                    ])?;
-                    subs += 1;
-                }
-            }
-
-            match edt_mdo::parse_mdo_datalinks_xml(&content) {
-                Ok(edges) => {
-                    for edge in edges {
-                        ins_link.execute(params![
-                            REPO_DEFAULT,
-                            &full_name,
-                            &edge.from_path,
-                            &edge.to_object,
-                            edge.link_kind,
-                            edge.is_composite as i64,
-                            edge.is_universal as i64,
-                        ])?;
-                        links += 1;
+                let content = match std::fs::read_to_string(&mdo) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        tracing::warn!("edt: read {}: {}", mdo.display(), e);
+                        continue;
                     }
+                };
+                let (meta_type, synonym) = match edt_mdo::parse_mdo_header(&content) {
+                    Some((mt, _name, syn)) => (mt, syn),
+                    None => continue,
+                };
+                let full_name = format!("{}.{}", meta_type, obj_name);
+                let structure = match edt_mdo::parse_mdo_structure_xml(&content) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        tracing::warn!("edt structure {}: {}", mdo.display(), e);
+                        ObjectStructure::default()
+                    }
+                };
+                let is_native_ext = !owner.is_empty()
+                    && owner != "base"
+                    && structure.object_belonging.as_deref() == Some("Native");
+                let e = acc.entry(full_name.clone()).or_insert_with(|| AccObj {
+                    meta_type: meta_type.clone(),
+                    name: obj_name.clone(),
+                    synonym: None,
+                    structure: ObjectStructure::default(),
+                    sub_config: String::new(),
+                });
+                if e.synonym.is_none() {
+                    e.synonym = synonym;
                 }
-                Err(e) => tracing::warn!("edt data_links {}: {}", mdo.display(), e),
-            }
+                if is_native_ext && e.sub_config.is_empty() {
+                    e.sub_config = owner.clone();
+                }
+                e.structure.merge_from_owner(&structure, Some(owner));
 
-            // Формы объекта: <obj>/Forms/<ФормаИмя>/Form.form. owner_full_name —
-            // в формате папки выгрузки '<PluralFolder>.<Имя>' (Documents.X), как у
-            // metadata_forms формата Конфигуратора.
-            let forms_dir = obj_dir.join("Forms");
-            if forms_dir.is_dir() {
-                let type_folder = type_dir
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or_default();
-                let owner = format!("{}.{}", type_folder, obj_name);
-                if let Ok(fread) = std::fs::read_dir(&forms_dir) {
-                    for fe in fread.filter_map(|e| e.ok()) {
-                        let fdir = fe.path();
-                        if !fdir.is_dir() {
-                            continue;
-                        }
-                        let form_name = match fdir.file_name().and_then(|s| s.to_str()) {
-                            Some(s) => s.to_string(),
-                            None => continue,
-                        };
-                        let form_file = fdir.join("Form.form");
-                        if !form_file.is_file() {
-                            continue;
-                        }
-                        let fcontent = match std::fs::read_to_string(&form_file) {
-                            Ok(c) => c,
-                            Err(_) => continue,
-                        };
-                        let handlers = edt_mdo::parse_mdo_form_handlers(&fcontent);
-                        let handlers_json = serde_json::to_string(
-                            &handlers
+                if meta_type == "EventSubscription" {
+                    if let Some((nm, ev, module, proc_, sources)) =
+                        edt_mdo::parse_mdo_event_subscription(&content)
+                    {
+                        let sources_json = serde_json::to_string(
+                            &sources
                                 .iter()
-                                .map(|(ev, h)| serde_json::json!({"event": ev, "handler": h}))
+                                .map(|s| serde_json::json!({"type": s, "via_type_set": false}))
                                 .collect::<Vec<_>>(),
                         )?;
-                        ins_form.execute(params![
+                        ins_sub.execute(params![
                             REPO_DEFAULT,
-                            &owner,
-                            &form_name,
-                            &handlers_json,
+                            owner,
+                            &nm,
+                            &ev,
+                            &module,
+                            &proc_,
+                            &sources_json,
                         ])?;
-                        forms += 1;
+                        subs += 1;
+                    }
+                }
+
+                match edt_mdo::parse_mdo_datalinks_xml(&content) {
+                    Ok(edges) => {
+                        for edge in edges {
+                            ins_link.execute(params![
+                                REPO_DEFAULT,
+                                &full_name,
+                                &edge.from_path,
+                                &edge.to_object,
+                                edge.link_kind,
+                                edge.is_composite as i64,
+                                edge.is_universal as i64,
+                            ])?;
+                            links += 1;
+                        }
+                    }
+                    Err(e) => tracing::warn!("edt data_links {}: {}", mdo.display(), e),
+                }
+
+                // Формы: владелец — EDT-проект; одноимённые формы разных
+                // расширений — разные строки, обработчики не смешиваются.
+                let forms_dir = obj_dir.join("Forms");
+                if forms_dir.is_dir() {
+                    let type_folder = type_dir
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or_default();
+                    let owner_full = format!("{}.{}", type_folder, obj_name);
+                    if let Ok(fread) = std::fs::read_dir(&forms_dir) {
+                        for fe in fread.filter_map(|e| e.ok()) {
+                            let fdir = fe.path();
+                            if !fdir.is_dir() {
+                                continue;
+                            }
+                            let form_name = match fdir.file_name().and_then(|s| s.to_str()) {
+                                Some(s) => s.to_string(),
+                                None => continue,
+                            };
+                            let form_file = fdir.join("Form.form");
+                            if !form_file.is_file() {
+                                continue;
+                            }
+                            let fcontent = match std::fs::read_to_string(&form_file) {
+                                Ok(c) => c,
+                                Err(_) => continue,
+                            };
+                            let decls = edt_mdo::parse_mdo_form_handler_decls(&fcontent);
+                            let handlers_json = form_handlers_json(
+                                repo_root,
+                                owner,
+                                &form_file,
+                                &fdir.join("Module.bsl"),
+                                &decls,
+                            );
+                            ins_form.execute(params![
+                                REPO_DEFAULT,
+                                owner,
+                                &owner_full,
+                                &form_name,
+                                &handlers_json,
+                            ])?;
+                            forms += 1;
+                        }
                     }
                 }
             }
         }
     }
-    drop(ins_obj);
     drop(ins_link);
     drop(ins_form);
     drop(ins_sub);
+
+    let objects = acc.len();
+    {
+        let mut ins_obj = conn.prepare(
+            "INSERT OR IGNORE INTO metadata_objects \
+             (repo, full_name, meta_type, name, synonym, attributes_json, sub_config) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )?;
+        for (full_name, o) in &acc {
+            let attributes_json = if o.structure.is_empty() {
+                None
+            } else {
+                Some(o.structure.to_json().to_string())
+            };
+            ins_obj.execute(params![
+                REPO_DEFAULT,
+                full_name,
+                &o.meta_type,
+                &o.name,
+                &o.synonym,
+                attributes_json,
+                &o.sub_config,
+            ])?;
+        }
+    }
     backfill_data_link_keys(conn)?;
     conn.execute("COMMIT", [])?;
 
     tracing::info!(
-        "edt metadata: {} объектов, {} рёбер data_links, {} форм, {} подписок (src={})",
+        "edt metadata: {} объектов, {} рёбер data_links, {} форм, {} подписок (проектов: {})",
         objects,
         links,
         forms,
         subs,
-        src_root.display()
+        roots.len()
     );
     Ok(())
+}
+
+/// handlers_json формы EDT: декларация (event/handler/call_type/владелец/
+/// исходный путь/диапазон декларации) + статус тела обработчика в модуле
+/// формы. Тело различаем честно: `found` (диапазон процедуры), `absent`
+/// (модуль полностью прочитан, процедуры нет), `unknown` (модуля нет или
+/// не читается — покрытие неполное). Порядок выполнения НЕ утверждаем:
+/// `execution_order_known=false`, порядок массива — порядок деклараций.
+fn form_handlers_json(
+    repo_root: &Path,
+    owner: &str,
+    form_file: &Path,
+    module_file: &Path,
+    decls: &[crate::xml::edt_mdo::FormHandlerDecl],
+) -> String {
+    let rel = |p: &Path| {
+        p.strip_prefix(repo_root)
+            .unwrap_or(p)
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+    let module_text = std::fs::read_to_string(module_file).ok();
+    let items: Vec<serde_json::Value> = decls
+        .iter()
+        .map(|d| {
+            let (body_status, body_coverage, body_range) = match &module_text {
+                None => ("unknown", "incomplete", serde_json::Value::Null),
+                Some(text) => match find_procedure_range(text, &d.handler) {
+                    Some((s, e)) => (
+                        "found",
+                        "complete",
+                        serde_json::json!({"start_line": s, "end_line": e}),
+                    ),
+                    None => ("absent", "complete", serde_json::Value::Null),
+                },
+            };
+            serde_json::json!({
+                "event": d.event,
+                "handler": d.handler,
+                "call_type": d.call_type,
+                "owner": owner,
+                "source_path": rel(form_file),
+                "declaration_range": {
+                    "start_line": d.declaration_start_line,
+                    "end_line": d.declaration_end_line,
+                },
+                "module_path": if module_text.is_some() {
+                    serde_json::Value::String(rel(module_file))
+                } else {
+                    serde_json::Value::Null
+                },
+                "body_status": body_status,
+                "body_coverage": body_coverage,
+                "body_range": body_range,
+                "execution_order_known": false,
+            })
+        })
+        .collect();
+    serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// Диапазон строк процедуры/функции по имени в тексте модуля (1-based,
+/// включительно). None — декларации с таким именем в тексте нет.
+fn find_procedure_range(text: &str, name: &str) -> Option<(usize, usize)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let name_lc = name.to_lowercase();
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        let low = t.to_lowercase();
+        let rest = low
+            .strip_prefix("процедура ")
+            .or_else(|| low.strip_prefix("функция "))
+            .or_else(|| low.strip_prefix("procedure "))
+            .or_else(|| low.strip_prefix("function "));
+        if let Some(rest) = rest {
+            let proc_name: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if proc_name == name_lc {
+                let mut end = lines.len();
+                for (j, l2) in lines.iter().enumerate().skip(i + 1) {
+                    let l2 = l2.trim().to_lowercase();
+                    if l2.starts_with("конецпроцедуры")
+                        || l2.starts_with("конецфункции")
+                        || l2.starts_with("endprocedure")
+                        || l2.starts_with("endfunction")
+                    {
+                        end = j + 1;
+                        break;
+                    }
+                }
+                return Some((i + 1, end));
+            }
+        }
+    }
+    None
 }
 
 // ───────────────────────── Инкрементальное обновление ─────────────────────
@@ -981,9 +1117,11 @@ fn update_metadata_forms_for_file(
     };
     let _ = conn.execute("ROLLBACK", []);
     conn.execute("BEGIN", [])?;
+    let form_owner = form_owner_from_path(repo_root, form_xml_path);
     conn.execute(
-        "DELETE FROM metadata_forms WHERE repo = ? AND owner_full_name = ? AND form_name = ?",
-        params![REPO_DEFAULT, &owner_full, &form_name],
+        "DELETE FROM metadata_forms \
+         WHERE repo = ? AND owner = ? AND owner_full_name = ? AND form_name = ?",
+        params![REPO_DEFAULT, &form_owner, &owner_full, &form_name],
     )?;
     if form_xml_path.is_file() {
         match parse_form_file(form_xml_path) {
@@ -996,8 +1134,15 @@ fn update_metadata_forms_for_file(
                 )?;
                 conn.execute(
                     "INSERT OR IGNORE INTO metadata_forms \
-                     (repo, owner_full_name, form_name, handlers_json) VALUES (?, ?, ?, ?)",
-                    params![REPO_DEFAULT, &owner_full, &form_name, &handlers_json],
+                     (repo, owner, owner_full_name, form_name, handlers_json) \
+                     VALUES (?, ?, ?, ?, ?)",
+                    params![
+                        REPO_DEFAULT,
+                        &form_owner,
+                        &owner_full,
+                        &form_name,
+                        &handlers_json
+                    ],
                 )?;
             }
             Err(e) => tracing::warn!(
@@ -3479,12 +3624,8 @@ fn index_metadata_forms(repo_root: &Path, conn: &rusqlite::Connection) -> Result
         params![REPO_DEFAULT],
     )?;
     let mut stmt = conn.prepare(
-        // INSERT OR IGNORE — заимствованные формы (одинаковый owner+form_name
-        // в base/ и в extensions/<EF_X>/) дают UNIQUE-конфликт; считаем
-        // что приоритет за первой записью (обычно base, поскольку
-        // multi-config обход начинается от корня и base/ обычно идёт раньше).
-        "INSERT OR IGNORE INTO metadata_forms (repo, owner_full_name, form_name, handlers_json) \
-         VALUES (?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO metadata_forms \
+         (repo, owner, owner_full_name, form_name, handlers_json) VALUES (?, ?, ?, ?, ?)",
     )?;
 
     for entry in WalkDir::new(repo_root)
@@ -3518,8 +3659,10 @@ fn index_metadata_forms(repo_root: &Path, conn: &rusqlite::Connection) -> Result
                 .map(|h| serde_json::json!({"event": h.event, "handler": h.handler}))
                 .collect::<Vec<_>>(),
         )?;
+        let form_owner = form_owner_from_path(repo_root, path);
         stmt.execute(params![
             REPO_DEFAULT,
+            &form_owner,
             &owner_full,
             &form_name,
             &handlers_json,
@@ -4246,6 +4389,131 @@ mod tests {
             .unwrap()
             .write_all(content.as_bytes())
             .unwrap();
+    }
+
+    #[test]
+    fn edt52_handler_body_unknown_without_module() {
+        let tmp = TempDir::new().unwrap();
+        let decls = vec![crate::xml::edt_mdo::FormHandlerDecl {
+            event: "ПриОткрытии".into(),
+            handler: "ПриОткрытии".into(),
+            call_type: Some("After".into()),
+            declaration_start_line: 2,
+            declaration_end_line: 2,
+        }];
+        let j: serde_json::Value = serde_json::from_str(&form_handlers_json(
+            tmp.path(),
+            "extensions/ExtA",
+            &tmp.path().join("Form.form"),
+            &tmp.path().join("Module.bsl"),
+            &decls,
+        ))
+        .unwrap();
+        assert_eq!(j[0]["body_status"], "unknown");
+        assert_eq!(j[0]["body_coverage"], "incomplete");
+        assert_eq!(j[0]["module_path"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn edt52_two_extensions_same_form_keep_owners_and_body_status() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        // База + два расширения, одноимённая форма одного объекта.
+        for (proj, belonging, handler, call, module) in [
+            (
+                "base",
+                None,
+                "ПриОткрытии",
+                None,
+                Some("Процедура ПриОткрытии()\nКонецПроцедуры"),
+            ),
+            (
+                "extensions/ExtA",
+                Some("Adopted"),
+                "ExtA_ПриОткрытииПеред",
+                Some("Before"),
+                Some("Процедура ExtA_ПриОткрытииПеред()\nКонецПроцедуры"),
+            ),
+            (
+                "extensions/ExtB",
+                Some("Adopted"),
+                "ExtB_ПриОткрытииПосле",
+                Some("After"),
+                Some("Процедура ДругоеИмя()\nКонецПроцедуры"),
+            ),
+        ] {
+            let src = repo.join(proj).join("src");
+            write(
+                &src.join("Configuration/Configuration.mdo"),
+                "<mdclass:Configuration><name>Конфигурация</name></mdclass:Configuration>",
+            );
+            let bel = belonging
+                .map(|b| format!("<objectBelonging>{b}</objectBelonging>"))
+                .unwrap_or_default();
+            write(
+                &src.join("Catalogs/Контрагенты/Контрагенты.mdo"),
+                &format!("<mdclass:Catalog><name>Контрагенты</name>{bel}<attributes><name>Сумма</name>{bel}<type><types>Number</types><numberQualifiers><precision>15</precision><scale>2</scale></numberQualifiers></type></attributes></mdclass:Catalog>"),
+            );
+            let call = call
+                .map(|c| format!("<callType>{c}</callType>"))
+                .unwrap_or_default();
+            write(
+                &src.join("Catalogs/Контрагенты/Forms/ФормаЭлемента/Form.form"),
+                &format!("<form:Form>\n<handlers><event>OnOpen</event><name>{handler}</name>{call}</handlers>\n</form:Form>"),
+            );
+            if let Some(m) = module {
+                write(
+                    &src.join("Catalogs/Контрагенты/Forms/ФормаЭлемента/Module.bsl"),
+                    m,
+                );
+            }
+        }
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let conn = storage.conn();
+        let mut stmt = conn
+            .prepare("SELECT owner, handlers_json FROM metadata_forms ORDER BY owner")
+            .unwrap();
+        let rows: Vec<(Option<String>, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows.len(), 3, "владельцы не смешиваются: {rows:?}");
+        let by_owner: std::collections::HashMap<_, _> = rows
+            .iter()
+            .map(|(o, j)| {
+                (
+                    o.clone().unwrap_or_default(),
+                    serde_json::from_str::<serde_json::Value>(j).unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(by_owner["base"][0]["handler"], "ПриОткрытии");
+        assert_eq!(by_owner["base"][0]["body_status"], "found");
+        assert_eq!(by_owner["extensions/ExtA"][0]["call_type"], "Before");
+        assert_eq!(by_owner["extensions/ExtA"][0]["owner"], "extensions/ExtA");
+        assert!(by_owner["extensions/ExtA"][0]["source_path"]
+            .as_str()
+            .unwrap()
+            .contains("ExtA"));
+        assert_eq!(
+            by_owner["extensions/ExtA"][0]["declaration_range"]["start_line"],
+            2
+        );
+        // Модуль полностью прочитан, тела нет — absent, не unknown.
+        assert_eq!(by_owner["extensions/ExtB"][0]["body_status"], "absent");
+        assert_eq!(by_owner["extensions/ExtB"][0]["body_coverage"], "complete");
+        assert_eq!(
+            by_owner["extensions/ExtB"][0]["execution_order_known"],
+            false
+        );
+        // Структура: принадлежность по владельцам + Number.
+        let attrs: String = conn.query_row("SELECT attributes_json FROM metadata_objects WHERE full_name='Catalog.Контрагенты'", [], |r| r.get(0)).unwrap();
+        let j: serde_json::Value = serde_json::from_str(&attrs).unwrap();
+        assert_eq!(j["belonging_by_owner"]["extensions/ExtA"], "Adopted");
+        assert_eq!(j["attributes"][0]["number_precision"], 15);
+        assert_eq!(j["attributes"][0]["number_scale"], 2);
     }
 
     #[test]
@@ -5720,27 +5988,33 @@ mod tests {
         assert_eq!(left, vec![Some(String::new())]);
     }
 
-
     #[test]
     fn p1_incremental_subscription_rename_and_broken_xml_leave_no_ghost() {
         let tmp = TempDir::new().unwrap();
         let repo = tmp.path().join("repo");
         let sub = repo.join("EventSubscriptions").join("СтароеИмя.xml");
-        let xml = |name: &str| format!(
-            r#"<?xml version="1.0"?>
+        let xml = |name: &str| {
+            format!(
+                r#"<?xml version="1.0"?>
 <MetaDataObject><EventSubscription><Properties>
 <Name>{name}</Name>
 <Source><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type></Source>
 <Event>OnWrite</Event><Handler>Модуль.Обработчик</Handler>
 </Properties></EventSubscription></MetaDataObject>"#
-        );
+            )
+        };
         write(&sub, &xml("СтароеИмя"));
         let mut storage = fresh_storage(&tmp);
         run_index_extras(&repo, &mut storage).unwrap();
         let names = |storage: &Storage| -> Vec<String> {
             let conn = storage.conn();
-            let mut stmt = conn.prepare("SELECT name FROM event_subscriptions ORDER BY name").unwrap();
-            stmt.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()
+            let mut stmt = conn
+                .prepare("SELECT name FROM event_subscriptions ORDER BY name")
+                .unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
         };
         assert_eq!(names(&storage), vec!["СтароеИмя".to_string()]);
         // Переименование <Name> внутри того же файла: призрака быть не должно.
@@ -5751,7 +6025,10 @@ mod tests {
         // Имя файла в выгрузке совпадает с именем подписки.
         let renamed = repo.join("EventSubscriptions").join("НовоеИмя.xml");
         std::fs::rename(&sub, &renamed).unwrap();
-        write(&renamed, "<MetaDataObject><EventSubscription><Properties><Name>НовоеИмя");
+        write(
+            &renamed,
+            "<MetaDataObject><EventSubscription><Properties><Name>НовоеИмя",
+        );
         run_incremental_extras(&repo, &mut storage, std::slice::from_ref(&renamed), &[]).unwrap();
         assert!(names(&storage).is_empty(), "{:?}", names(&storage));
     }
@@ -5773,43 +6050,68 @@ mod tests {
         let mut storage = fresh_storage(&tmp);
         run_index_extras(&repo, &mut storage).unwrap();
         let count = |storage: &Storage| -> i64 {
-            storage.conn().query_row("SELECT COUNT(*) FROM defined_types", [], |r| r.get(0)).unwrap()
+            storage
+                .conn()
+                .query_row("SELECT COUNT(*) FROM defined_types", [], |r| r.get(0))
+                .unwrap()
         };
         assert_eq!(count(&storage), 1);
         std::fs::remove_file(repo.join("Configuration.xml")).unwrap();
         index_metadata_refs(&repo, storage.conn()).unwrap();
-        assert_eq!(count(&storage), 0, "устаревшие defined_types должны очищаться без Configuration.xml");
+        assert_eq!(
+            count(&storage),
+            0,
+            "устаревшие defined_types должны очищаться без Configuration.xml"
+        );
     }
-
 
     #[test]
     fn p2_subscription_repeated_rename_broken_xml_and_same_name_extension() {
         let tmp = TempDir::new().unwrap();
         let repo = tmp.path().join("repo");
-        let xml = |name: &str, handler: &str| format!(
-            r#"<?xml version="1.0"?>
+        let xml = |name: &str, handler: &str| {
+            format!(
+                r#"<?xml version="1.0"?>
 <MetaDataObject><EventSubscription><Properties>
 <Name>{name}</Name>
 <Source><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type></Source>
 <Event>OnWrite</Event><Handler>{handler}</Handler>
 </Properties></EventSubscription></MetaDataObject>"#
+            )
+        };
+        write(
+            &repo.join("base").join("Configuration.xml"),
+            r#"<MetaDataObject><Configuration><Properties><Name>Base</Name></Properties></Configuration></MetaDataObject>"#,
         );
-        write(&repo.join("base").join("Configuration.xml"),
-            r#"<MetaDataObject><Configuration><Properties><Name>Base</Name></Properties></Configuration></MetaDataObject>"#);
-        write(&repo.join("extensions").join("EF_A").join("Configuration.xml"),
-            r#"<MetaDataObject><Configuration><Properties><Name>EF_A</Name></Properties></Configuration></MetaDataObject>"#);
-        let base_sub = repo.join("base").join("EventSubscriptions").join("ПервоеИмя.xml");
-        let ext_sub = repo.join("extensions").join("EF_A").join("EventSubscriptions").join("ВтороеИмя.xml");
+        write(
+            &repo
+                .join("extensions")
+                .join("EF_A")
+                .join("Configuration.xml"),
+            r#"<MetaDataObject><Configuration><Properties><Name>EF_A</Name></Properties></Configuration></MetaDataObject>"#,
+        );
+        let base_sub = repo
+            .join("base")
+            .join("EventSubscriptions")
+            .join("ПервоеИмя.xml");
+        let ext_sub = repo
+            .join("extensions")
+            .join("EF_A")
+            .join("EventSubscriptions")
+            .join("ВтороеИмя.xml");
         write(&base_sub, &xml("ПервоеИмя", "МодульБазы.Обработчик"));
         write(&ext_sub, &xml("ВтороеИмя", "МодульРасширения.Обработчик"));
         let mut storage = fresh_storage(&tmp);
         run_index_extras(&repo, &mut storage).unwrap();
         let rows = |storage: &Storage| -> Vec<(Option<String>, String)> {
             let conn = storage.conn();
-            let mut stmt = conn.prepare(
-                "SELECT owner, name FROM event_subscriptions ORDER BY owner, name").unwrap();
-            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
-                .collect::<rusqlite::Result<Vec<_>>>().unwrap()
+            let mut stmt = conn
+                .prepare("SELECT owner, name FROM event_subscriptions ORDER BY owner, name")
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
         };
         // Два переименования <Name> подряд в том же файле базы.
         write(&base_sub, &xml("ВтороеИмя", "МодульБазы.Обработчик"));
@@ -5822,25 +6124,32 @@ mod tests {
         ], "повторное переименование не оставляет призрака и не трогает одноимённую подписку расширения");
         // Повреждённый XML после переименований: базовая строка уходит,
         // подписка расширения с прежним именем остаётся.
-        write(&base_sub, "<MetaDataObject><EventSubscription><Properties><Name>ТретьеИмя");
+        write(
+            &base_sub,
+            "<MetaDataObject><EventSubscription><Properties><Name>ТретьеИмя",
+        );
         run_incremental_extras(&repo, &mut storage, std::slice::from_ref(&base_sub), &[]).unwrap();
-        assert_eq!(rows(&storage), vec![
-            (Some("extensions/EF_A".to_string()), "ВтороеИмя".to_string()),
-        ], "битый XML после переименования не оставляет призрака базы");
+        assert_eq!(
+            rows(&storage),
+            vec![(Some("extensions/EF_A".to_string()), "ВтороеИмя".to_string()),],
+            "битый XML после переименования не оставляет призрака базы"
+        );
     }
 
     #[test]
     fn p2_subscription_owner_unknown_other_dirs_survive_incremental() {
         let tmp = TempDir::new().unwrap();
         let repo = tmp.path().join("repo");
-        let xml = |name: &str| format!(
-            r#"<?xml version="1.0"?>
+        let xml = |name: &str| {
+            format!(
+                r#"<?xml version="1.0"?>
 <MetaDataObject><EventSubscription><Properties>
 <Name>{name}</Name>
 <Source><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type></Source>
 <Event>OnWrite</Event><Handler>Модуль.Обработчик</Handler>
 </Properties></EventSubscription></MetaDataObject>"#
-        );
+            )
+        };
         let a = repo.join("foo").join("EventSubscriptions").join("А.xml");
         let b = repo.join("bar").join("EventSubscriptions").join("Б.xml");
         write(&a, &xml("А"));
@@ -5851,12 +6160,19 @@ mod tests {
         run_incremental_extras(&repo, &mut storage, std::slice::from_ref(&a), &[]).unwrap();
         let names: Vec<String> = {
             let conn = storage.conn();
-            let mut stmt = conn.prepare("SELECT name FROM event_subscriptions ORDER BY name").unwrap();
-            stmt.query_map([], |r| r.get(0)).unwrap()
-                .collect::<rusqlite::Result<Vec<_>>>().unwrap()
+            let mut stmt = conn
+                .prepare("SELECT name FROM event_subscriptions ORDER BY name")
+                .unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
         };
-        assert_eq!(names, vec!["А2".to_string(), "Б".to_string()],
-            "owner=None: инкремент одного каталога не сносит подписки другого");
+        assert_eq!(
+            names,
+            vec!["А2".to_string(), "Б".to_string()],
+            "owner=None: инкремент одного каталога не сносит подписки другого"
+        );
     }
 
     #[test]
@@ -5917,21 +6233,33 @@ mod tests {
     fn p2_defined_type_deletion_incremental_matches_full() {
         let tmp = TempDir::new().unwrap();
         let repo = tmp.path().join("repo");
-        write(&repo.join("Configuration.xml"),
-            r#"<MetaDataObject><Configuration><Properties><Name>C</Name></Properties></Configuration></MetaDataObject>"#);
+        write(
+            &repo.join("Configuration.xml"),
+            r#"<MetaDataObject><Configuration><Properties><Name>C</Name></Properties></Configuration></MetaDataObject>"#,
+        );
         let dt = repo.join("DefinedTypes").join("Тип.xml");
-        write(&dt, r#"<MetaDataObject xmlns:v8="c"><DefinedType><Properties>
+        write(
+            &dt,
+            r#"<MetaDataObject xmlns:v8="c"><DefinedType><Properties>
 <Name>Тип</Name><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type>
-</Properties></DefinedType></MetaDataObject>"#);
+</Properties></DefinedType></MetaDataObject>"#,
+        );
         let mut storage = fresh_storage(&tmp);
         run_index_extras(&repo, &mut storage).unwrap();
         let count = |storage: &Storage| -> i64 {
-            storage.conn().query_row("SELECT COUNT(*) FROM defined_types", [], |r| r.get(0)).unwrap()
+            storage
+                .conn()
+                .query_row("SELECT COUNT(*) FROM defined_types", [], |r| r.get(0))
+                .unwrap()
         };
         assert_eq!(count(&storage), 1);
         std::fs::remove_file(&dt).unwrap();
         run_incremental_extras(&repo, &mut storage, &[], std::slice::from_ref(&dt)).unwrap();
-        assert_eq!(count(&storage), 0, "удаление DefinedType инкрементом = полная индексация");
+        assert_eq!(
+            count(&storage),
+            0,
+            "удаление DefinedType инкрементом = полная индексация"
+        );
     }
 
     #[test]
