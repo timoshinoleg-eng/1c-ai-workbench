@@ -76,7 +76,7 @@ def write_bundle(root: Path, stage: str) -> tuple[Path, Path]:
         name: ("1.0", 'VALUE = "SYNTHETIC_BRIDGE_STUB"\n') for name in BRIDGE_MODULES
     }
     packages["wbupgrade_marker"] = ("1.0", ORIGINAL)  # unchanged across versions
-    changed_version = {"A": "1.0", "B": "2.0", "C": "3.0"}[stage]
+    changed_version = {"A": "1.0", "B": "2.0", "C": "3.0", "D": "4.0"}[stage]
     packages["wbupgrade_changed"] = (changed_version, f'VERSION = "{changed_version}"\n')
     if stage == "A":
         packages["wbupgrade_retired"] = ("1.0", 'VALUE = "RETIRED"\n')
@@ -84,6 +84,13 @@ def write_bundle(root: Path, stage: str) -> tuple[Path, Path]:
         packages["wbupgrade_added"] = ("1.0", 'VALUE = "ADDED"\n')
     if stage == "C":
         packages["httpx"] = ("2.0", INTENTIONAL_FAILURE)
+    if stage == "D":
+        # Only the hosted generation probe sets this exact synthetic fixture
+        # pathname; emulate concurrent selector/root-lock replacement at import.
+        packages["httpx"] = ("3.0", (
+            "import os\nfrom pathlib import Path\n"
+            "Path(os.environ['WB_FIXTURE_MUTATION_PATH']).write_bytes(b'synthetic changed identity')\n"
+        ))
 
     lock = root / "requirements-production.lock"
     requirements: list[str] = []

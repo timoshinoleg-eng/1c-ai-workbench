@@ -23,6 +23,52 @@ function Assert-LauncherRuntimeSettled {
     throw "Unfinished or ambiguous runtime transaction: $pending. Close Workbench clients and inspect the retained runtime paths before explicit recovery. Do not run the runtime or delete the journal blindly."
   }
 }
+# The previous .venv may have been restored after an unsuccessful install of
+# a newer payload. Its retained active record is not approval to use it with
+# the changed application. Setup/recovery choices must remain reachable.
+function Assert-LauncherActiveSelection {
+  $requestPath = Join-Path $WorkbenchRoot "offline-payload-request.json"
+  $activePath = Join-Path $WorkbenchRoot ".setup-runtime-active.json"
+  $requestExists = $null -ne (Get-WorkbenchLocalAttributes $requestPath)
+  $activeExists = $null -ne (Get-WorkbenchLocalAttributes $activePath)
+  if (-not $requestExists -and -not $activeExists) { return } # legacy source checkout
+  $message = "Installed payload and active runtime do not match, or no committed runtime for this request. Run approved setup (item 1 or 12); do not launch clients against a restored/older runtime."
+  $active = $null
+  if ($activeExists) {
+    Assert-WorkbenchLocalFile $activePath -MustExist -Writable
+    $active = Get-Content -LiteralPath $activePath -Raw | ConvertFrom-Json
+  }
+  if (-not $requestExists) {
+    if ($null -ne $active -and -not [string]::IsNullOrEmpty([string]$active.installer_request_sha256)) { throw $message }
+    return # source checkout with its own explicit setup or no installer selector
+  }
+  Assert-WorkbenchLocalFile $requestPath -MustExist -Writable
+  $request = Get-Content -LiteralPath $requestPath -Raw | ConvertFrom-Json
+  $rootLock = Join-Path $WorkbenchRoot "requirements-production.lock"
+  Assert-WorkbenchLocalFile $rootLock -MustExist -Writable
+  $rootSha = (Get-FileHash -LiteralPath $rootLock -Algorithm SHA256).Hash.ToLowerInvariant()
+  $requestSha = (Get-FileHash -LiteralPath $requestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($null -eq $active -or $request.kind -cne "1c-workbench-offline-payload-request" -or
+      $request.schema_version -ne 1 -or $request.production_lock_sha256 -cne $rootSha -or
+      ($null -ne $request.generation -and ($request.generation -isnot [string] -or $request.generation -cnotmatch '^[0-9a-f]{64}\z')) -or
+      $active.kind -cne "1c-workbench-active-runtime" -or $active.schema_version -ne 1 -or
+      $active.installer_request_sha256 -cne $requestSha -or
+      $active.installed_root_lock_sha256 -cne $rootSha -or $active.lock_sha256 -cne $rootSha) {
+    throw $message
+  }
+  if ($active.mode -ceq "offline-versioned") {
+    if ($null -eq $request.generation -or $active.generation -cne $request.generation -or
+        $active.wheelhouse_manifest_sha256 -cne $request.generation) { throw $message }
+  } elseif ($active.mode -cnotin @("online", "offline-explicit") -or $null -ne $active.generation) {
+    throw $message
+  }
+  if ($active.committed_journal -isnot [string] -or
+      $active.committed_journal -cnotmatch '^\.setup-runtime-[0-9a-f]{32}-committed\.json\z') { throw $message }
+  $historyPath = Join-Path $WorkbenchRoot $active.committed_journal
+  Assert-WorkbenchLocalFile $historyPath -MustExist -Writable
+  Assert-WorkbenchLocalFile (Join-Path $WorkbenchRoot ".venv\Scripts\python.exe") -MustExist
+}
+
 Assert-LauncherRuntimeSettled
 Set-Location -LiteralPath $WorkbenchRoot
 
@@ -124,6 +170,7 @@ while ($true) {
   try {
     # Recheck because setup may have started while the menu was idle.
     if ($choice -notin @("0", "q", "Q")) { Assert-LauncherRuntimeSettled }
+    if ($choice -in @("2", "3", "4", "5", "6", "7", "10")) { Assert-LauncherActiveSelection }
     switch ($choice) {
       "1" {
         $approvedSha256 = (Read-Host "Enter the indexer SHA-256 from your verified build manifest").Trim()

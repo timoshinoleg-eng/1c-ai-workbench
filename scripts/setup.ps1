@@ -17,12 +17,16 @@ $venvDir = Join-Path $root ".venv"
 $venvPython = Join-Path $venvDir "Scripts\python.exe"
 $setupLockPath = Join-Path $root ".setup-runtime.lock"
 $setupPendingPath = Join-Path $root ".setup-runtime.pending.json"
+$activeRecordPath = Join-Path $root ".setup-runtime-active.json"
+$offlineRequestPath = Join-Path $root "offline-payload-request.json"
 $releaseDir = Join-Path $root "tools\code-index-mcp\target\release"
 $binaryPath = Join-Path $releaseDir "bsl-indexer.exe"
-$productionLock = Join-Path $root "requirements-production.lock"
-if ([string]::IsNullOrWhiteSpace($Wheelhouse)) {
-  $Wheelhouse = Join-Path $root "offline-wheelhouse"
-}
+$rootProductionLock = Join-Path $root "requirements-production.lock"
+$productionLock = $rootProductionLock
+$defaultWheelhouse = [string]::IsNullOrWhiteSpace($Wheelhouse)
+$payloadGeneration = $null
+$wheelhouseManifestSha = $null
+$payloadMode = "online"
 $expectedIndexerVersion = "code-index 0.45.0"
 
 function Write-Step([string]$Message) { Write-Host "  [INFO] $Message" }
@@ -68,6 +72,78 @@ function Assert-OfflineHostPython([hashtable]$PythonSpec) {
   if ($info.major -ne 3 -or $info.minor -ne 11 -or $info.bits -ne 64 -or $info.platform -ne "win32" -or $info.implementation -ne "cpython") {
     throw "Offline setup requires 64-bit CPython 3.11 on Windows; got Python $($info.major).$($info.minor), $($info.bits)-bit, $($info.platform)."
   }
+}
+
+function Get-InstallerSelectionIdentity {
+  Assert-WorkbenchLocalFile $rootProductionLock -MustExist -Writable
+  $requestSha = $null
+  if ($null -ne (Get-WorkbenchLocalAttributes $offlineRequestPath)) {
+    Assert-WorkbenchLocalFile $offlineRequestPath -MustExist -Writable
+    $requestSha = (Get-FileHash -LiteralPath $offlineRequestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+  }
+  return @{
+    RootLockSha = (Get-FileHash -LiteralPath $rootProductionLock -Algorithm SHA256).Hash.ToLowerInvariant()
+    RequestSha = $requestSha
+  }
+}
+
+function Assert-InstallerSelectionIdentity([hashtable]$Expected) {
+  $current = Get-InstallerSelectionIdentity
+  if ($current.RootLockSha -ne $Expected.RootLockSha -or $current.RequestSha -ne $Expected.RequestSha) {
+    throw "Installed root lock or offline payload request changed during setup. No new runtime activation."
+  }
+}
+
+# The installed selector is a pending request, never proof of activation.
+# Only absence permits the source-checkout legacy path. A malformed request
+# must fail closed; never guess a generation or fall back to old wheels.
+function Select-OfflinePayload {
+  if (-not $defaultWheelhouse) {
+    return @{ Mode = "offline-explicit"; Generation = $null; Wheelhouse = $Wheelhouse; Lock = $productionLock }
+  }
+  if ($null -eq (Get-WorkbenchLocalAttributes $offlineRequestPath)) {
+    return @{ Mode = "offline-legacy"; Generation = $null; Wheelhouse = (Join-Path $root "offline-wheelhouse"); Lock = $productionLock }
+  }
+
+  Assert-WorkbenchLocalFile $offlineRequestPath -MustExist -Writable
+  $request = Get-Content -LiteralPath $offlineRequestPath -Raw | ConvertFrom-Json
+  if ($request.schema_version -isnot [int] -and $request.schema_version -isnot [long]) {
+    throw "Invalid offline payload request schema."
+  }
+  if ($request.schema_version -ne 1 -or $request.kind -cne "1c-workbench-offline-payload-request" -or
+      $request.production_lock_sha256 -isnot [string] -or
+      $request.production_lock_sha256 -cnotmatch '^[0-9a-f]{64}\z') {
+    throw "Invalid offline payload request identity."
+  }
+  if ($null -eq $request.generation) {
+    throw "Installer has no bundled offline payload. Supply an explicitly verified -Wheelhouse matching the production lock."
+  }
+  if ($request.generation -isnot [string] -or $request.generation -cnotmatch '^[0-9a-f]{64}\z') {
+    throw "Invalid offline payload generation."
+  }
+  if ((Get-FileHash -LiteralPath $productionLock -Algorithm SHA256).Hash -ne $request.production_lock_sha256) {
+    throw "Offline payload request does not match the installed production lock."
+  }
+  $generationRoot = Join-Path (Join-Path $root "offline-payloads") $request.generation
+  Assert-WorkbenchLocalDirectory $generationRoot -MustExist
+  $generationLock = Join-Path $generationRoot "requirements-production.lock"
+  $generationWheels = Join-Path $generationRoot "wheelhouse"
+  Assert-WorkbenchLocalFile $generationLock -MustExist -Writable
+  Assert-WorkbenchLocalDirectory $generationWheels -MustExist
+  Assert-WorkbenchLocalTree $generationRoot -Writable
+  $members = @(Get-ChildItem -LiteralPath $generationRoot -Force | ForEach-Object Name)
+  if (@(Compare-Object @("requirements-production.lock", "wheelhouse") $members).Count -ne 0) {
+    throw "Offline payload generation has unlisted root entries."
+  }
+  if ((Get-FileHash -LiteralPath $generationLock -Algorithm SHA256).Hash -ne $request.production_lock_sha256) {
+    throw "Offline payload generation lock mismatch."
+  }
+  $manifest = Join-Path $generationWheels "SHA256SUMS.txt"
+  Assert-WorkbenchLocalFile $manifest -MustExist -Writable
+  if ((Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash -ne $request.generation) {
+    throw "Offline payload generation manifest mismatch."
+  }
+  return @{ Mode = "offline-versioned"; Generation = $request.generation; Wheelhouse = $generationWheels; Lock = $generationLock }
 }
 
 function Assert-Wheelhouse([string]$Path) {
@@ -264,7 +340,45 @@ function Resolve-PendingSetup([string]$Destination) {
   [IO.File]::Move($setupPendingPath, $Destination)
 }
 
-function Invoke-FreshRuntimeTransaction([hashtable]$PythonSpec, [string]$ExpectedLockSha) {
+function Get-ActiveRuntimeDigest {
+  if ($null -eq (Get-WorkbenchLocalAttributes $activeRecordPath)) { return $null }
+  Assert-WorkbenchLocalFile $activeRecordPath -MustExist -Writable
+  $previous = Get-Content -LiteralPath $activeRecordPath -Raw | ConvertFrom-Json
+  if ($previous.kind -cne "1c-workbench-active-runtime" -or $previous.schema_version -ne 1 -or
+      $previous.lock_sha256 -isnot [string] -or $previous.lock_sha256 -notmatch '^[0-9a-fA-F]{64}\z') {
+    throw "Unexpected active runtime record. Preserve it for explicit recovery; no overwrite attempted."
+  }
+  return (Get-FileHash -LiteralPath $activeRecordPath -Algorithm SHA256).Hash
+}
+
+function Publish-ActiveRuntime([string]$NewRecord, [string]$PriorRecord, [string]$PreviousDigest,
+                              [string]$TransactionId, [string]$LockSha, [string]$Journal, [hashtable]$InstallerIdentity) {
+  Assert-SetupPathAbsent $NewRecord
+  Assert-SetupPathAbsent $PriorRecord
+  if ([string](Get-ActiveRuntimeDigest) -ne $PreviousDigest) {
+    throw "Active runtime record changed during setup. No overwrite attempted."
+  }
+  $recordBytes = [Text.UTF8Encoding]::new($false).GetBytes(([ordered]@{
+    schema_version = 1; kind = "1c-workbench-active-runtime"; transaction_id = $TransactionId
+    mode = $payloadMode; generation = $payloadGeneration
+    lock_sha256 = $LockSha.ToLowerInvariant(); wheelhouse_manifest_sha256 = $wheelhouseManifestSha
+    installed_root_lock_sha256 = $InstallerIdentity.RootLockSha; installer_request_sha256 = $InstallerIdentity.RequestSha
+    committed_journal = (Split-Path -Leaf $Journal); verified_utc = [DateTime]::UtcNow.ToString("o")
+  } | ConvertTo-Json))
+  $stream = [IO.File]::Open($NewRecord, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+  try { $stream.Write($recordBytes, 0, $recordBytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
+  Assert-InstallerSelectionIdentity $InstallerIdentity
+  if ([string]::IsNullOrEmpty($PreviousDigest)) {
+    Assert-SetupPathAbsent $activeRecordPath
+    [IO.File]::Move($NewRecord, $activeRecordPath)
+  } else {
+    if ([string](Get-ActiveRuntimeDigest) -ne $PreviousDigest) { throw "Active runtime record changed before commit." }
+    Assert-SetupPathAbsent $PriorRecord
+    [IO.File]::Replace($NewRecord, $activeRecordPath, $PriorRecord)
+  }
+}
+
+function Invoke-FreshRuntimeTransaction([hashtable]$PythonSpec, [string]$ExpectedLockSha, [hashtable]$InstallerIdentity) {
   $previousAttributes = Get-WorkbenchLocalAttributes $venvDir
   $hadPrevious = $null -ne $previousAttributes
   if ($hadPrevious) {
@@ -280,16 +394,24 @@ function Invoke-FreshRuntimeTransaction([hashtable]$PythonSpec, [string]$Expecte
   $failed = Join-Path $root (".venv-failed-" + $id)
   $committed = Join-Path $root (".setup-runtime-" + $id + "-committed.json")
   $rolledBack = Join-Path $root (".setup-runtime-" + $id + "-rolledback.json")
-  foreach ($path in @($backup, $failed, $committed, $rolledBack)) {
+  $newActive = Join-Path $root (".setup-runtime-" + $id + "-new-active.json")
+  $priorActive = Join-Path $root (".setup-runtime-" + $id + "-prior-active.json")
+  $previousActiveDigest = Get-ActiveRuntimeDigest
+  foreach ($path in @($backup, $failed, $committed, $rolledBack, $newActive, $priorActive)) {
     Assert-SetupPathAbsent $path
   }
   $lockSha = (Get-FileHash -LiteralPath $productionLock -Algorithm SHA256).Hash
   if ($lockSha -ne $ExpectedLockSha) { throw "Production lock changed after setup preflight." }
+  Assert-InstallerSelectionIdentity $InstallerIdentity
   Write-PendingSetup @{
     schema_version = 1; transaction_id = $id; started_utc = [DateTime]::UtcNow.ToString("o")
     runtime = $venvDir; had_previous = $hadPrevious; backup = $backup; failed_candidate = $failed
     committed_journal = $committed; rolledback_journal = $rolledBack
     requested_lock_sha256 = $lockSha; offline = [bool]$Offline
+    requested_generation = $payloadGeneration; requested_wheelhouse_manifest_sha256 = $wheelhouseManifestSha
+    installed_root_lock_sha256 = $InstallerIdentity.RootLockSha; installer_request_sha256 = $InstallerIdentity.RequestSha
+    active_record = $activeRecordPath; previous_active_sha256 = $previousActiveDigest
+    new_active_record = $newActive; retained_prior_active_record = $priorActive
   }
 
   $previousMoved = $false
@@ -335,6 +457,13 @@ function Invoke-FreshRuntimeTransaction([hashtable]$PythonSpec, [string]$Expecte
     if ((Get-FileHash -LiteralPath $productionLock -Algorithm SHA256).Hash -ne $lockSha) {
       throw "Production lock changed during runtime verification."
     }
+    if ($Offline) {
+      Assert-Wheelhouse $Wheelhouse
+      if ((Get-FileHash -LiteralPath (Join-Path $Wheelhouse "SHA256SUMS.txt") -Algorithm SHA256).Hash -ne $wheelhouseManifestSha) {
+        throw "Wheelhouse manifest changed during runtime verification."
+      }
+    }
+    Assert-InstallerSelectionIdentity $InstallerIdentity
   } catch {
     $originalError = $_
     # Roll back only known states. Never delete trees, overwrite endpoints or
@@ -374,6 +503,8 @@ function Invoke-FreshRuntimeTransaction([hashtable]$PythonSpec, [string]$Expecte
   # Once the new runtime is verified, a journal-rename failure is ambiguous.
   # Do not start a second implicit rollback; leave pending evidence for recovery.
   try {
+    Assert-InstallerSelectionIdentity $InstallerIdentity
+    Publish-ActiveRuntime -NewRecord $newActive -PriorRecord $priorActive -PreviousDigest $previousActiveDigest -TransactionId $id -LockSha $lockSha -Journal $committed -InstallerIdentity $InstallerIdentity
     Resolve-PendingSetup $committed
   } catch {
     throw "Fresh runtime checks passed but transaction commit could not be confirmed. Do not start Workbench; inspect $setupPendingPath and retained paths. $_"
@@ -390,12 +521,18 @@ try {
   Assert-WorkbenchLocalDirectory $venvDir
   Assert-WorkbenchLocalFile $binaryPath -Writable
   Assert-WorkbenchLocalFile $productionLock -MustExist -Writable
+  $installerIdentity = Get-InstallerSelectionIdentity
   if ($Offline) {
-    $Wheelhouse = Resolve-WorkbenchLocalPath $Wheelhouse
+    $selection = Select-OfflinePayload
+    $Wheelhouse = Resolve-WorkbenchLocalPath $selection.Wheelhouse
+    $productionLock = $selection.Lock
+    $payloadMode = $selection.Mode
+    $payloadGeneration = $selection.Generation
     Assert-WorkbenchDisjoint $venvDir $Wheelhouse
     Assert-WorkbenchLocalDirectory $Wheelhouse -MustExist
     Assert-WorkbenchLocalTree $Wheelhouse -Writable
   }
+  Assert-InstallerSelectionIdentity $installerIdentity
   $preflightLockSha = (Get-FileHash -LiteralPath $productionLock -Algorithm SHA256).Hash
   Ensure-BslIndexer
   $pythonSpec = Find-Python
@@ -403,10 +540,14 @@ try {
   if ($Offline) {
     Assert-OfflineHostPython $pythonSpec
     Assert-Wheelhouse $Wheelhouse
+    $wheelhouseManifestSha = (Get-FileHash -LiteralPath (Join-Path $Wheelhouse "SHA256SUMS.txt") -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($null -ne $payloadGeneration -and $wheelhouseManifestSha -ne $payloadGeneration) {
+      throw "Offline payload generation manifest changed after selection."
+    }
   }
   if ($RecreateVenv) { Write-Step "-RecreateVenv retained for compatibility; setup now always builds fresh without deleting old runtime." }
   Write-Step "Close all Workbench clients before setup. The lock serializes setup operations only."
-  Invoke-FreshRuntimeTransaction -PythonSpec $pythonSpec -ExpectedLockSha $preflightLockSha
+  Invoke-FreshRuntimeTransaction -PythonSpec $pythonSpec -ExpectedLockSha $preflightLockSha -InstallerIdentity $installerIdentity
   Write-Host "=== Setup complete ==="
 } finally {
   $setupLock.Dispose()
