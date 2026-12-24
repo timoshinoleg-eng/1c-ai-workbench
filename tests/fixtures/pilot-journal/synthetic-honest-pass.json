@@ -1,6 +1,8 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "synthetic": true,
+  "run_id": "synthetic-honest-pass",
+  "manifest_sha256": "e8a03a988586f8f1cd0af5592517ec984d0ae00eb482e27ab10a48e3deeff65a",
   "source_format": "configurator",
   "question_ids": [
     "q01",
@@ -28,542 +30,662 @@
     {
       "question_id": "q01",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q01",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q01",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q02",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q02",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q02",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q03",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q03",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q03",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q04",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q04",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q04",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q05",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q05",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q05",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q06",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q06",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q06",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q07",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q07",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q07",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q08",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q08",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q08",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q09",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q09",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q09",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q10",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q10",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q10",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q11",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q11",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q11",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q12",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q12",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q12",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q13",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q13",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q13",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q14",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q14",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q14",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q15",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q15",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q15",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q16",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q16",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q16",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q17",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q17",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q17",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q18",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q18",
       "mode": "workbench",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 20,
       "review_seconds": 5,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q18",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q19",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q19",
       "mode": "workbench",
+      "attempt": 1,
       "correct": false,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 20,
-      "fix_seconds": 30
+      "fix_seconds": 30,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q19",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q20",
       "mode": "rg",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q20",
       "mode": "workbench",
+      "attempt": 1,
       "correct": false,
       "critical": false,
       "search_seconds": 40,
       "review_seconds": 20,
-      "fix_seconds": 30
+      "fix_seconds": 30,
+      "run_id": "synthetic-honest-pass"
     },
     {
       "question_id": "q20",
       "mode": "regsorm",
+      "attempt": 1,
       "correct": true,
       "critical": false,
       "search_seconds": 30,
       "review_seconds": 10,
-      "fix_seconds": 0
+      "fix_seconds": 0,
+      "run_id": "synthetic-honest-pass"
     }
   ]
 }

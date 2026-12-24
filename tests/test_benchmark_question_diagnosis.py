@@ -412,6 +412,110 @@ class BenchmarkQuestionDiagnosisTests(unittest.TestCase):
         self.assertEqual(result["reason"], diagnosis.REASON_UNDETERMINED)
         self.assertIn("карта владельца или ручная сверка", result["missing"])
 
+    def test_wrong_gold_quote_is_not_a_match(self) -> None:
+        bundle = _bundle()
+        bundle["etalon"]["quote"] = "    ПодменённаяЦитата = Ложь;"
+        result = diagnosis.diagnose(bundle)
+        self.assertEqual(result["reason"], "неверная цитата")
+        self.assertFalse(result["indexer_defect"])
+        self.assertNotEqual(result["reason"], diagnosis.REASON_EVIDENCE_KEPT)
+
+    def test_missing_gold_quote_is_undetermined(self) -> None:
+        bundle = _bundle()
+        bundle["etalon"].pop("quote", None)
+        result = diagnosis.diagnose(bundle)
+        self.assertEqual(result["reason"], diagnosis.REASON_UNDETERMINED)
+        self.assertFalse(result["indexer_defect"])
+        self.assertNotEqual(result["reason"], diagnosis.REASON_EVIDENCE_KEPT)
+
+    def test_wrong_returned_quote_is_not_a_match(self) -> None:
+        result = diagnosis.diagnose(_bundle(control=_control({BASE_PATH: ["2:     ПодменённаяЦитата = Ложь;"]})))
+        self.assertEqual(result["reason"], "неверная цитата")
+        self.assertFalse(result["indexer_defect"])
+
+    def test_mismatched_question_id_is_undetermined(self) -> None:
+        bundle = _bundle()
+        bundle["verdict"]["question_id"] = "synth-other-question"
+        result = diagnosis.diagnose(bundle)
+        self.assertEqual(result["reason"], diagnosis.REASON_UNDETERMINED)
+        self.assertTrue(result["missing"])
+        self.assertFalse(result["indexer_defect"])
+
+    def test_owner_conflict_between_response_and_map_is_not_a_match(self) -> None:
+        etalon = _etalon()
+        finding = {"index": 0, "path": BASE_PATH, "lines": {2: GOLD_LINE}, "owner": "база"}
+        module_map = {
+            "modules": [
+                {
+                    "code_path": BASE_PATH,
+                    "extension_name": "Расш_Синтетика",
+                    "owner": "расширение",
+                }
+            ]
+        }
+        result = diagnosis._match_etalon(etalon, [finding], module_map)
+        self.assertFalse(result["matched"])
+        self.assertTrue(result["owner_gap"])
+
+    def test_conflicting_owner_map_does_not_confirm_owner(self) -> None:
+        bundle = _bundle()
+        bundle["module_map"]["modules"][0]["extension_name"] = "Расш_Синтетика"
+        result = diagnosis.diagnose(bundle)
+        self.assertEqual(result["reason"], diagnosis.REASON_UNDETERMINED)
+        self.assertFalse(result["indexer_defect"])
+        self.assertIn("карта владельца или ручная сверка", result["missing"])
+
+    def test_extra_control_argument_is_not_an_index_miss(self) -> None:
+        arguments = dict(NEEDED_ARGS)
+        arguments["limit"] = 0
+        control = _control({BASE_PATH: ["3:     Движение = Движения.ОстаткиПроб.Добавить();"]})
+        control["arguments"] = arguments
+        result = diagnosis.diagnose(_bundle(control=control, verdict=_verdict(correct=False)))
+        self.assertEqual(result["reason"], diagnosis.REASON_ARGUMENTS)
+        self.assertFalse(result["indexer_defect"])
+
+    def test_retry_after_wrong_filter_is_not_counted_as_first_attempt(self) -> None:
+        bundle = _bundle()
+        other_args = dict(NEEDED_ARGS)
+        other_args["path_glob"] = EXT_PATH
+        first = {
+            "id": "step-first-wrong-filter",
+            "tool": "grep_code",
+            "arguments": other_args,
+            "response": _envelope({EXT_PATH: [f"2: {GOLD_LINE}"]}),
+        }
+        bundle["trace"]["steps"].insert(0, first)
+        result = diagnosis.diagnose(bundle)
+        self.assertEqual(result["reason"], "повторная попытка вместо первой")
+        self.assertEqual(result["trace_step"], "step-first-wrong-filter")
+        self.assertFalse(result["indexer_defect"])
+        self.assertNotEqual(result["reason"], diagnosis.REASON_EVIDENCE_KEPT)
+
+    def test_omitted_truncated_flag_is_not_a_complete_index_miss(self) -> None:
+        payload = {
+            "result": {
+                "files": {BASE_PATH: ["3:     Движение = Движения.ОстаткиПроб.Добавить();"]},
+                "limit": 30,
+                "shown": 1,
+            }
+        }
+        response = {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "result": {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}], "isError": False},
+        }
+        result = diagnosis.diagnose(_bundle(control=_control({}, response=response), verdict=_verdict(correct=False)))
+        self.assertEqual(result["reason"], diagnosis.REASON_INCOMPLETE)
+        self.assertFalse(result["indexer_defect"])
+
+    def test_capture_arguments_follow_the_first_schema(self) -> None:
+        etalon = capture.record_etalon(ROOT / "tests" / "fixtures" / "passport-demo-dump")
+        arguments = capture.control_arguments_for_schema(etalon, {"repo": {}, "regex": {}, "language": {}})
+        self.assertNotIn("path_glob", arguments)
+        self.assertEqual(arguments["language"], "bsl")
+        self.assertEqual(arguments["repo"], "onec")
+        self.assertEqual(arguments["regex"], NEEDED_ARGS["regex"])
+
 
 if __name__ == "__main__":
     unittest.main()

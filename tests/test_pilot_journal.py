@@ -10,6 +10,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -34,6 +35,7 @@ def _edt_case(
 ) -> dict:
     return {
         "id": case_id,
+        "attempt": 1,
         "correct": correct,
         "critical": critical,
         "search_seconds": search,
@@ -51,12 +53,15 @@ def _timed_journal(
     critical: bool = False,
 ) -> dict:
     question_ids = [f"q{number:02d}" for number in range(1, 21)]
+    run_id = f"synthetic-timed-{correct_until}"
     answers = []
     for index, question_id in enumerate(question_ids, start=1):
         answers.append(
             {
                 "question_id": question_id,
                 "mode": "rg",
+                "attempt": 1,
+                "run_id": run_id,
                 "correct": True,
                 "critical": False,
                 "search_seconds": rg_search,
@@ -70,6 +75,8 @@ def _timed_journal(
             {
                 "question_id": question_id,
                 "mode": "workbench",
+                "attempt": 1,
+                "run_id": run_id,
                 "correct": passed,
                 "critical": bool(critical and not passed),
                 "search_seconds": search,
@@ -81,6 +88,8 @@ def _timed_journal(
             {
                 "question_id": question_id,
                 "mode": "regsorm",
+                "attempt": 1,
+                "run_id": run_id,
                 "correct": True,
                 "critical": False,
                 "search_seconds": 40,
@@ -89,8 +98,10 @@ def _timed_journal(
             }
         )
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "synthetic": True,
+        "run_id": run_id,
+        "manifest_sha256": journal.load_protocol_manifest()["sha256"],
         "source_format": "configurator",
         "question_ids": question_ids,
         "answers": answers,
@@ -117,7 +128,8 @@ class TestPilotJournal(unittest.TestCase):
         self.assertEqual(report["modes"]["rg"]["full_seconds"], 1000)
         self.assertEqual(report["modes"]["workbench"]["full_seconds"], 630)
         self.assertEqual(report["workbench_vs_rg"]["time_savings_ratio"], 0.37)
-        self.assertTrue(report["counts_as_configurator_threshold"])
+        self.assertFalse(report["counts_as_configurator_threshold"])
+        self.assertEqual(report["threshold_scope"], "numeric_formula_only")
         self.assertFalse(report["counts_as_edt_threshold"])
         self.assertFalse(report["real_1c_run_verified"])
         self.assertIn("не прогон", report["disclaimer"])
@@ -181,6 +193,17 @@ class TestPilotJournal(unittest.TestCase):
         self.assertFalse(report["comparison_complete"])
         self.assertIsNone(report["workbench_vs_rg"]["time_savings_ratio"])
         self.assertIn("recovery_unmeasured", report["gate_reasons"])
+
+    def test_fix_seconds_are_only_for_incorrect_answers(self) -> None:
+        inflated = _copy(self.honest)
+        for answer in inflated["answers"]:
+            if answer["mode"] == "rg":
+                answer["fix_seconds"] = 1000
+        report = journal.score_journal(inflated)
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
+        self.assertFalse(report["data_valid"])
+        self.assertIn("unexpected_fix_time", report["gate_reasons"])
+        self.assertIsNone(report["workbench_vs_rg"]["time_savings_ratio"])
 
     def test_edt_journal_is_not_the_twenty_question_threshold(self) -> None:
         payload = _copy(self.honest)
@@ -322,7 +345,7 @@ class TestPilotJournal(unittest.TestCase):
         payload = _copy(self.honest)
         payload["edt_cases"] = [
             _edt_case("edt-1", correct=False, critical=True, search=1000),
-            _edt_case("edt-2", correct=True, critical=False, search=1, review=1, fix=1),
+            _edt_case("edt-2", correct=True, critical=False, search=1, review=1, fix=0),
             _edt_case("edt-3", correct=False, critical=False, search=5, review=5, fix=5),
         ]
         report = journal.score_journal(payload)
@@ -344,7 +367,17 @@ class TestPilotJournal(unittest.TestCase):
         self.assertEqual(invalid["edt_cases"], [])
         self.assertEqual(invalid["edt_assessment"]["verdict"], "INVALID_INPUT")
         self.assertFalse(invalid["edt_assessment"]["affects_configurator"])
-        self.assertTrue(invalid["counts_as_configurator_threshold"])
+        self.assertFalse(invalid["counts_as_configurator_threshold"])
+        self.assertTrue(invalid["threshold_met"])
+
+        payload["edt_cases"] = [
+            _edt_case("edt-1", correct=False, critical=False, search=10, review=0, fix=0),
+            _edt_case("edt-2", correct=True, critical=False, search=1, review=1, fix=1),
+            _edt_case("edt-3", correct=False, critical=False, search=5, review=5, fix=5),
+        ]
+        invalid_edt_fix = journal.score_journal(payload)
+        self.assertEqual(invalid_edt_fix["edt_assessment"]["verdict"], "INVALID_INPUT")
+        self.assertFalse(invalid_edt_fix["edt_assessment"]["affects_configurator"])
 
     def test_journal_list_cannot_replace_the_fixed_manifest(self) -> None:
         manifest = json.loads(
@@ -407,7 +440,8 @@ class TestPilotJournal(unittest.TestCase):
         self.assertEqual(report["edt_assessment"]["unique_ids"], ["edt-1"])
         self.assertEqual(report["edt_assessment"]["expected_ids"], ["edt-1", "edt-2", "edt-3"])
         self.assertFalse(report["edt_assessment"]["affects_configurator"])
-        self.assertTrue(report["counts_as_configurator_threshold"])
+        self.assertFalse(report["counts_as_configurator_threshold"])
+        self.assertTrue(report["threshold_met"])
         rendered = journal.render_markdown(report)
         self.assertIn("не меняет оценку Конфигуратора", rendered)
         self.assertIn("не засчитан трижды", rendered)
@@ -548,6 +582,105 @@ class TestPilotJournal(unittest.TestCase):
         self.assertIsNone(report["modes"]["workbench"]["full_seconds"])
         self.assertIsNone(report["workbench_vs_rg"]["time_savings_ratio"])
         self.assertIn("missing_time", report["gate_reasons"])
+
+    def test_synthetic_marker_is_required_and_never_counts_as_verified_threshold(self) -> None:
+        missing = _copy(self.honest)
+        missing.pop("synthetic", None)
+        missing_report = journal.score_journal(missing)
+        self.assertEqual(missing_report["verdict"], "INVALID_INPUT")
+        self.assertIn("invalid_format", missing_report["gate_reasons"])
+        self.assertFalse(missing_report["counts_as_configurator_threshold"])
+
+        marked_synthetic = journal.score_journal(self.honest)
+        self.assertTrue(marked_synthetic["threshold_met"])
+        self.assertFalse(marked_synthetic["counts_as_configurator_threshold"])
+        self.assertFalse(marked_synthetic["real_1c_run_verified"])
+        self.assertEqual(marked_synthetic["real_1c_benchmark"], "NOT_RUN")
+
+        copied_without_flag = _copy(self.honest)
+        copied_without_flag["synthetic"] = False
+        copied_report = journal.score_journal(copied_without_flag)
+        self.assertFalse(copied_report["counts_as_configurator_threshold"])
+        self.assertFalse(copied_report["real_1c_run_verified"])
+        self.assertEqual(copied_report["real_1c_benchmark"], "NOT_RUN")
+
+    def test_zero_workbench_total_is_not_a_measured_saving(self) -> None:
+        payload = _copy(self.honest)
+        for answer in payload["answers"]:
+            if answer["mode"] == "workbench":
+                for field in journal.TIME_FIELDS:
+                    answer[field] = 0
+        report = journal.score_journal(payload)
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
+        self.assertIn("workbench_time", report["gate_reasons"])
+        self.assertIsNone(report["workbench_vs_rg"]["time_savings_ratio"])
+        self.assertFalse(report["threshold_met"])
+
+    def test_intake_zero_row_in_each_method_is_invalid(self) -> None:
+        for mode in journal.MODES:
+            with self.subTest(mode=mode):
+                payload = _copy(self.honest)
+                answer = next(row for row in payload["answers"] if row["mode"] == mode)
+                for field in journal.TIME_FIELDS:
+                    answer[field] = 0
+                report = journal.score_journal(payload)
+                self.assertEqual(report["verdict"], "INVALID_INPUT")
+                self.assertIn("zero_row_time", report["gate_reasons"])
+                self.assertFalse(report["threshold_met"])
+
+    def test_out_of_range_time_is_invalid_not_a_crash(self) -> None:
+        payload = _copy(self.honest)
+        payload["answers"][0]["search_seconds"] = 10**400
+        report = journal.score_journal(payload)
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
+        self.assertIn("time_out_of_range", report["gate_reasons"])
+        self.assertFalse(report["data_valid"])
+
+    def test_first_attempt_and_run_identity_are_mandatory(self) -> None:
+        without_attempt = _copy(self.honest)
+        without_attempt["answers"][0].pop("attempt", None)
+        report = journal.score_journal(without_attempt)
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
+        self.assertIn("not_first_attempt", report["gate_reasons"])
+
+        without_run = _copy(self.honest)
+        without_run["answers"][0].pop("run_id", None)
+        report = journal.score_journal(without_run)
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
+        self.assertIn("incomparable_measurements", report["gate_reasons"])
+
+        mixed_run = _copy(self.honest)
+        for answer in mixed_run["answers"]:
+            answer["run_id"] = "run-a"
+        mixed_run["answers"][0]["run_id"] = "run-b"
+        report = journal.score_journal(mixed_run)
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
+        self.assertIn("incomparable_measurements", report["gate_reasons"])
+        self.assertIsNone(report["workbench_vs_rg"]["time_savings_ratio"])
+
+    def test_retry_attempt_cannot_be_counted_as_first(self) -> None:
+        payload = _copy(self.honest)
+        row = next(
+            answer for answer in payload["answers"] if answer["mode"] == "workbench" and answer["question_id"] == "q01"
+        )
+        row["attempt"] = 2
+        row["first_attempt"] = False
+        report = journal.score_journal(payload)
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
+        self.assertIn("not_first_attempt", report["gate_reasons"])
+        self.assertFalse(report["threshold_met"])
+        self.assertIsNone(report["workbench_vs_rg"]["time_savings_ratio"])
+
+    def test_manifest_bytes_are_bound_even_when_the_ids_are_the_same(self) -> None:
+        manifest = json.loads((FIXTURE.parent / "question-manifest.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            changed_bytes = Path(tmp) / "manifest.json"
+            changed_bytes.write_text(json.dumps(manifest, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
+            report = journal.score_journal(self.honest, manifest_path=changed_bytes)
+        self.assertEqual(report["verdict"], "INVALID_INPUT")
+        self.assertIn("manifest_mismatch", report["gate_reasons"])
+        self.assertFalse(report["threshold_met"])
+        self.assertIsNone(report["workbench_vs_rg"]["time_savings_ratio"])
 
 
 if __name__ == "__main__":

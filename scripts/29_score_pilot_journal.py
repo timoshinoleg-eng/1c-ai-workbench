@@ -9,6 +9,7 @@ or turn a synthetic fixture into a real 1C run.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -22,6 +23,8 @@ MODES = ("rg", "workbench", "regsorm")
 SOURCE_FORMATS = ("configurator", "edt")
 TIME_FIELDS = ("search_seconds", "review_seconds", "fix_seconds")
 MANIFEST_PATH = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "pilot-journal" / "question-manifest.json"
+JOURNAL_SCHEMA_VERSION = 2
+REPORT_SCHEMA_VERSION = 2
 
 REASON_TEXT = {
     "invalid_format": "некорректный формат",
@@ -32,12 +35,18 @@ REASON_TEXT = {
     "missing_question": "пропуск вопроса",
     "missing_mode": "нет режима rg, workbench или regsorm",
     "missing_time": "отсутствует время",
+    "unexpected_fix_time": "время исправления указано у верного ответа",
+    "zero_row_time": "полное время отдельной попытки равно нулю",
     "negative_time": "отрицательное время",
     "non_numeric_time": "нечисловое время",
+    "time_out_of_range": "время вне допустимого числового диапазона",
     "recovery_unmeasured": "время восстановления не измерено",
     "undeclared_question": "ответ вне заявленного манифеста",
     "manifest_mismatch": "список журнала не совпал с зафиксированным манифестом",
     "baseline_time": "полное время rg нулевое или неполное",
+    "workbench_time": "полное время Workbench нулевое или неполное",
+    "not_first_attempt": "записана не первая попытка или тип попытки не указан",
+    "incomparable_measurements": "замеры не принадлежат одному объявленному запуску",
     "not_configurator": "это не выгрузка Конфигуратора и не порог 20 вопросов",
     "invalid_edt": "EDT должен быть тремя отдельными кейсами",
     "accuracy": "верных ответов Workbench меньше 18 из 20",
@@ -54,12 +63,18 @@ INVALID_REASONS = {
     "missing_question",
     "missing_mode",
     "missing_time",
+    "unexpected_fix_time",
+    "zero_row_time",
     "negative_time",
     "non_numeric_time",
+    "time_out_of_range",
     "recovery_unmeasured",
     "undeclared_question",
     "manifest_mismatch",
     "baseline_time",
+    "workbench_time",
+    "not_first_attempt",
+    "incomparable_measurements",
     "not_configurator",
 }
 
@@ -76,9 +91,11 @@ ATTRIBUTION_TEXT = {
 def synthetic_honest_journal() -> dict[str, Any]:
     """Synthetic threshold pass. Not a 1C dump and not a real pilot."""
     question_ids = [f"q{number:02d}" for number in range(1, PROTOCOL_QUESTIONS + 1)]
+    run_id = "synthetic-honest-pass"
+    manifest_sha256 = load_protocol_manifest()["sha256"]
     answers: list[dict[str, Any]] = []
     for question_id in question_ids:
-        answers.append(_row(question_id, "rg", correct=True, search=40, review=10, fix=0))
+        answers.append(_row(question_id, "rg", correct=True, search=40, review=10, fix=0, run_id=run_id))
         wrong = question_id in {"q19", "q20"}
         answers.append(
             _row(
@@ -88,12 +105,15 @@ def synthetic_honest_journal() -> dict[str, Any]:
                 search=40 if wrong else 20,
                 review=20 if wrong else 5,
                 fix=30 if wrong else 0,
+                run_id=run_id,
             )
         )
-        answers.append(_row(question_id, "regsorm", correct=True, search=30, review=10, fix=0))
+        answers.append(_row(question_id, "regsorm", correct=True, search=30, review=10, fix=0, run_id=run_id))
     return {
-        "schema_version": 1,
+        "schema_version": JOURNAL_SCHEMA_VERSION,
         "synthetic": True,
+        "run_id": run_id,
+        "manifest_sha256": manifest_sha256,
         "source_format": "configurator",
         "question_ids": question_ids,
         "answers": answers,
@@ -108,16 +128,21 @@ def _row(
     search: int,
     review: int,
     fix: int,
+    run_id: str | None = "synthetic-honest-pass",
 ) -> dict[str, Any]:
-    return {
+    row: dict[str, Any] = {
         "question_id": question_id,
         "mode": mode,
+        "attempt": 1,
         "correct": correct,
         "critical": False,
         "search_seconds": search,
         "review_seconds": review,
         "fix_seconds": fix,
     }
+    if run_id is not None:
+        row["run_id"] = run_id
+    return row
 
 
 def _is_time(value: object) -> bool:
@@ -125,7 +150,17 @@ def _is_time(value: object) -> bool:
 
 
 def _time_problem(value: object) -> str | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "non_numeric_time"
+    if isinstance(value, int):
+        if value < 0:
+            return "negative_time"
+        try:
+            float(value)
+        except OverflowError:
+            return "time_out_of_range"
+        return None
+    if not math.isfinite(value):
         return "non_numeric_time"
     if value < 0:
         return "negative_time"
@@ -138,14 +173,15 @@ def _whole(value: float) -> int | float:
     return value
 
 
-def load_protocol_manifest(path: Path | None = None) -> dict[str, list[str]]:
+def load_protocol_manifest(path: Path | None = None) -> dict[str, Any]:
     """Load question and EDT ids from a manifest file.
 
     The default file is the committed synthetic protocol. A real run must pass
     its own path; this loader does not rewrite those ids to the synthetic set.
     """
     manifest_path = path or MANIFEST_PATH
-    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    raw = manifest_path.read_bytes()
+    payload = json.loads(raw.decode("utf-8"))
     question_ids = payload.get("question_ids")
     edt_ids = payload.get("edt_ids")
     if (
@@ -158,9 +194,14 @@ def load_protocol_manifest(path: Path | None = None) -> dict[str, list[str]]:
         or len(edt_ids) != 3
         or len(set(edt_ids)) != 3
         or not all(isinstance(edt_id, str) and edt_id for edt_id in edt_ids)
+        or bool(set(question_ids) & set(edt_ids))
     ):
         raise ValueError(f"pilot manifest is not the fixed protocol: {manifest_path}")
-    return {"question_ids": list(question_ids), "edt_ids": list(edt_ids)}
+    return {
+        "question_ids": list(question_ids),
+        "edt_ids": list(edt_ids),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
 
 
 def classify_observation(observation: object) -> dict[str, Any]:
@@ -227,9 +268,17 @@ def score_journal(journal: object, manifest_path: Path | None = None) -> dict[st
     if not isinstance(journal, dict):
         return _report(reasons=["invalid_format"], source_format=None, synthetic=False, question_ids=[])
 
-    synthetic = journal.get("synthetic") is True
+    synthetic_value = journal.get("synthetic")
+    synthetic = synthetic_value is True
+    run_id = journal.get("run_id")
     source_format = journal.get("source_format")
-    if journal.get("schema_version") != 1 or source_format not in SOURCE_FORMATS:
+    if (
+        journal.get("schema_version") != JOURNAL_SCHEMA_VERSION
+        or source_format not in SOURCE_FORMATS
+        or not isinstance(synthetic_value, bool)
+        or not isinstance(run_id, str)
+        or not run_id.strip()
+    ):
         reasons.append("invalid_format")
     question_ids = journal.get("question_ids")
     answers = journal.get("answers")
@@ -250,6 +299,8 @@ def score_journal(journal: object, manifest_path: Path | None = None) -> dict[st
         reasons.append("not_configurator")
     manifest = load_protocol_manifest(manifest_path)
     manifest_ids = manifest["question_ids"]
+    if journal.get("manifest_sha256") != manifest["sha256"]:
+        reasons.append("manifest_mismatch")
     manifest_set = set(manifest_ids)
     declared = [question_id for question_id in question_ids if isinstance(question_id, str)]
     declared_set = set(declared)
@@ -263,7 +314,7 @@ def score_journal(journal: object, manifest_path: Path | None = None) -> dict[st
     extra_ids: list[str] = []
 
     for answer in answers:
-        parsed_row = _parse_answer(answer, source_format, manifest_set, reasons, extra_ids)
+        parsed_row = _parse_answer(answer, source_format, manifest_set, run_id, reasons, extra_ids)
         if parsed_row is None:
             continue
         mode = parsed_row["mode"]
@@ -291,11 +342,17 @@ def score_journal(journal: object, manifest_path: Path | None = None) -> dict[st
         "missing_question",
         "missing_mode",
         "missing_time",
+        "unexpected_fix_time",
+        "zero_row_time",
         "negative_time",
         "non_numeric_time",
+        "time_out_of_range",
         "recovery_unmeasured",
         "undeclared_question",
         "manifest_mismatch",
+        "workbench_time",
+        "not_first_attempt",
+        "incomparable_measurements",
         "not_configurator",
     }
     structurally_sound = not any(reason in reasons for reason in structural)
@@ -305,14 +362,22 @@ def score_journal(journal: object, manifest_path: Path | None = None) -> dict[st
     if structurally_sound:
         if not isinstance(rg_seconds, (int, float)) or not isinstance(workbench_seconds, (int, float)) or rg_seconds <= 0:
             reasons.append("baseline_time")
+        elif workbench_seconds <= 0:
+            reasons.append("workbench_time")
         else:
             # Compare the raw ratio. Rounding 0.29996 to 30% must not pass.
-            savings = (rg_seconds - workbench_seconds) / rg_seconds
+            try:
+                savings = (rg_seconds - workbench_seconds) / rg_seconds
+            except OverflowError:
+                reasons.append("time_out_of_range")
+            if savings is not None and not math.isfinite(savings):
+                reasons.append("time_out_of_range")
+                savings = None
             if modes["workbench"]["correct"] < MIN_CORRECT:
                 reasons.append("accuracy")
             if modes["workbench"]["critical"] != 0:
                 reasons.append("critical")
-            if savings < MIN_SAVINGS:
+            if savings is not None and savings < MIN_SAVINGS:
                 reasons.append("time_savings")
 
     unique_reasons = list(dict.fromkeys(reasons))
@@ -332,6 +397,7 @@ def score_journal(journal: object, manifest_path: Path | None = None) -> dict[st
         edt_cases=edt_assessment["cases"],
         edt_assessment=edt_assessment,
         manifest_ids=manifest_ids,
+        manifest_sha256=manifest["sha256"],
         manifest_missing_ids=manifest_missing,
         manifest_extra_ids=manifest_extra,
         comparison_complete=data_valid,
@@ -342,6 +408,7 @@ def _parse_answer(
     answer: object,
     source_format: object,
     declared: set[str],
+    run_id: object,
     reasons: list[str],
     extra_ids: list[str],
 ) -> dict[str, Any] | None:
@@ -356,6 +423,19 @@ def _parse_answer(
     mode = answer.get("mode")
     if not isinstance(question_id, str) or mode not in MODES:
         reasons.append("invalid_format")
+        return None
+    attempt = answer.get("attempt")
+    if (
+        isinstance(attempt, bool)
+        or not isinstance(attempt, int)
+        or attempt != 1
+        or ("first_attempt" in answer and answer["first_attempt"] is not True)
+        or ("retry_of" in answer and answer["retry_of"] is not None)
+    ):
+        reasons.append("not_first_attempt")
+        return None
+    if answer.get("run_id") != run_id or not isinstance(answer.get("run_id"), str):
+        reasons.append("incomparable_measurements")
         return None
     if question_id not in declared:
         reasons.append("undeclared_question")
@@ -379,6 +459,18 @@ def _parse_answer(
             times[field] = None
         else:
             times[field] = answer[field]
+    if correct and times["fix_seconds"] not in (None, 0):
+        reasons.append("unexpected_fix_time")
+        times["fix_seconds"] = None
+    # An individually unmeasured attempt must not be hidden by positive
+    # totals from other questions or methods.
+    if all(times[field] == 0 for field in TIME_FIELDS):
+        reasons.append("zero_row_time")
+        if mode == "rg":
+            reasons.append("baseline_time")
+        elif mode == "workbench":
+            reasons.append("workbench_time")
+        times["search_seconds"] = None
     observation = answer.get("observation")
     if "observation" not in answer:
         observation = None
@@ -446,11 +538,15 @@ def _parse_one_edt_case(case: object) -> dict[str, Any] | None:
     if not isinstance(case, dict):
         return None
     case_id = case.get("id")
+    attempt = case.get("attempt")
     correct = case.get("correct")
     critical = case.get("critical")
     if (
         not isinstance(case_id, str)
         or not case_id
+        or isinstance(attempt, bool)
+        or not isinstance(attempt, int)
+        or attempt != 1
         or not isinstance(correct, bool)
         or not isinstance(critical, bool)
         or (correct and critical)
@@ -462,11 +558,21 @@ def _parse_one_edt_case(case: object) -> dict[str, Any] | None:
         if field not in case or value is None or _time_problem(value):
             return None
         values.append(value)
+    if correct and values[2] != 0:
+        return None
+    if all(value == 0 for value in values):
+        return None
+    try:
+        full_seconds = _whole(sum(values))
+        if _time_problem(full_seconds):
+            return None
+    except OverflowError:
+        return None
     return {
         "id": case_id,
         "correct": correct,
         "critical": critical,
-        "full_seconds": _whole(sum(float(value) for value in values)),
+        "full_seconds": full_seconds,
     }
 
 
@@ -496,7 +602,14 @@ def _mode_stats(
     incorrect_ids = [question_id for question_id, row in rows.items() if not row["correct"]]
     full_seconds: int | float | None = None
     if complete:
-        full_seconds = _whole(sum(float(row["times"][field]) for row in rows.values() for field in TIME_FIELDS))
+        try:
+            full_seconds = _whole(sum(row["times"][field] for row in rows.values() for field in TIME_FIELDS))
+            if _time_problem(full_seconds):
+                raise OverflowError("aggregate time out of range")
+        except OverflowError:
+            reasons.append("time_out_of_range")
+            complete = False
+            full_seconds = None
     return {
         "correct": correct if complete else None,
         "incorrect": len(incorrect_ids) if complete else None,
@@ -528,6 +641,7 @@ def _report(
     edt_cases: list[dict[str, Any]] | None = None,
     edt_assessment: dict[str, Any] | None = None,
     manifest_ids: list[str] | None = None,
+    manifest_sha256: str | None = None,
     manifest_missing_ids: list[str] | None = None,
     manifest_extra_ids: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -545,7 +659,9 @@ def _report(
         "complete": False,
     }
     mode_report = modes or {mode: dict(empty_mode) for mode in MODES}
-    configurator_threshold = bool(threshold_met and source_format == "configurator")
+    # This scorer only performs arithmetic. It never verifies a real 1C run,
+    # so even a numerically valid journal cannot be counted as accepted here.
+    configurator_threshold = False
     if threshold_met:
         verdict = "PASS"
     elif data_valid:
@@ -553,7 +669,7 @@ def _report(
     else:
         verdict = "INVALID_INPUT"
     return {
-        "schema_version": 1,
+        "schema_version": REPORT_SCHEMA_VERSION,
         "report_kind": "pilot-journal-summary",
         "synthetic": synthetic,
         "real_1c_run_verified": False,
@@ -565,6 +681,7 @@ def _report(
         "question_count": len(question_ids),
         "extra_ids": extra_ids or [],
         "manifest_ids": manifest_ids or [],
+        "manifest_sha256": manifest_sha256,
         "manifest_missing_ids": manifest_missing_ids or [],
         "manifest_extra_ids": manifest_extra_ids or [],
         "modes": mode_report,
@@ -591,6 +708,7 @@ def _report(
         },
         "comparison_complete": comparison_complete,
         "threshold_met": threshold_met,
+        "threshold_scope": "numeric_formula_only" if threshold_met else None,
         "counts_as_configurator_threshold": configurator_threshold,
         "counts_as_edt_threshold": False,
         "verdict": verdict,
@@ -641,7 +759,11 @@ def render_markdown(report: dict[str, Any]) -> str:
             (
                 "Порог Конфигуратора: PASS."
                 if report["counts_as_configurator_threshold"]
-                else "Порог Конфигуратора: не зачтён."
+                else (
+                    "Порог Конфигуратора: не зачтён; числовые условия выполнены, но подтверждённого реального прогона нет."
+                    if report["threshold_met"]
+                    else "Порог Конфигуратора: не зачтён."
+                )
             ),
             "EDT не входит в порог 20 вопросов.",
             f"Вердикт журнала: **{report['verdict']}**.",
@@ -748,7 +870,8 @@ def self_check() -> tuple[str, list[tuple[str, bool]]]:
         (
             "honest_pass",
             honest_report["verdict"] == "PASS"
-            and honest_report["counts_as_configurator_threshold"] is True
+            and honest_report["threshold_met"] is True
+            and honest_report["counts_as_configurator_threshold"] is False
             and honest_report["real_1c_run_verified"] is False,
         ),
         ("one_critical", critical_report["verdict"] == "FAIL" and "critical" in critical_report["gate_reasons"]),

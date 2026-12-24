@@ -14,6 +14,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -130,14 +131,11 @@ class WindowsLongPathTests(unittest.TestCase):
     def setUp(self) -> None:
         if os.name != "nt":
             self.skipTest("Windows extended-length path regression")
-        self.temporary = tempfile.TemporaryDirectory(prefix="export-long-path-")
-        self.work = Path(self.temporary.name)
+        self.work = Path(tempfile.mkdtemp(prefix="export-long-path-"))
+        self.addCleanup(shutil.rmtree, _ext(self.work))
         self.declaration = self.work / "declaration.json"
         _write_declaration(self.declaration)
         self._jobs = 0
-
-    def tearDown(self) -> None:
-        self.temporary.cleanup()
 
     def run_worker(self, scenario: str, **values: Any) -> dict[str, Any]:
         self._jobs += 1
@@ -293,14 +291,18 @@ class WindowsLongPathTests(unittest.TestCase):
         _write(outside / "секрет.bsl", b"OUTSIDE_MUST_NOT_BE_READ\r\n")
         junction = root.joinpath(*LONG_PARTS[:3], "СсылкаНаВнешнийКаталог")
         _mkdir(junction.parent)
+        # Create the junction at a short, owned path; CMD mklink may itself
+        # reject a long spelling even though the filesystem supports it.
+        staged = self.work / "junction-stage"
         created = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(junction), str(outside)],
+            ["cmd", "/c", "mklink", "/J", str(staged), str(outside)],
             capture_output=True,
             text=True,
             check=False,
         )
         if created.returncode != 0:
             self.skipTest("junction unavailable")
+        os.rename(_ext(staged), _ext(junction))
         before = _tree_digest(outside)
 
         result = self.run_worker(

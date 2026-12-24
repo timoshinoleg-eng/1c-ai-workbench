@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COLLECT_PATH = ROOT / "scripts" / "30_collect_pilot_journal.py"
 SCORE_PATH = ROOT / "scripts" / "29_score_pilot_journal.py"
 MANIFEST = ROOT / "tests" / "fixtures" / "pilot-journal" / "question-manifest.json"
+RUN_ID = "synthetic-collector-run"
 
 
 def _load(path: Path, name: str):
@@ -59,6 +60,34 @@ def _fill_honest(rows: list[dict[str, str]]) -> list[dict[str, str]]:
 
 
 class TestPilotJournalCollect(unittest.TestCase):
+    def test_intake_zero_row_rejected_before_export(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            csv_path = root / "journal.csv"
+            exported = root / "journal.json"
+            questions = [f"q{number:02d}" for number in range(1, 21)]
+            rows = _fill_honest(collect.template_rows(questions, score.MODES))
+            for field in collect.TIME_FIELDS:
+                rows[0][field] = "0"
+            collect.write_csv(csv_path, collect.COLUMNS, rows)
+            self.assertNotEqual(
+                collect.main(
+                    [
+                        "--manifest",
+                        str(MANIFEST),
+                        "--csv",
+                        str(csv_path),
+                        "--export",
+                        str(exported),
+                        "--run-id",
+                        RUN_ID,
+                        "--synthetic",
+                    ]
+                ),
+                0,
+            )
+            self.assertFalse(exported.exists())
+
     def test_template_has_sixty_rows_and_round_trips(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -70,6 +99,7 @@ class TestPilotJournalCollect(unittest.TestCase):
             self.assertEqual(len(rows), 60)
             self.assertEqual(rows[0]["question_id"], "q01")
             self.assertEqual(rows[0]["mode"], "rg")
+            self.assertEqual(rows[0]["attempt"], "1")
             self.assertEqual(rows[0]["search_seconds"], "")
             self.assertNotIn("question", collect.COLUMNS)
             collect.write_csv(filled_path, collect.COLUMNS, _fill_honest(rows))
@@ -82,12 +112,18 @@ class TestPilotJournalCollect(unittest.TestCase):
                         str(filled_path),
                         "--export",
                         str(exported),
+                        "--run-id",
+                        RUN_ID,
                         "--synthetic",
                     ]
                 ),
                 0,
             )
             payload = json.loads(exported.read_text(encoding="utf-8"))
+            self.assertEqual(payload["schema_version"], 2)
+            self.assertEqual(payload["run_id"], RUN_ID)
+            self.assertEqual({answer["attempt"] for answer in payload["answers"]}, {1})
+            self.assertEqual({answer["run_id"] for answer in payload["answers"]}, {RUN_ID})
             self.assertEqual(payload["question_ids"], [f"q{number:02d}" for number in range(1, 21)])
             self.assertNotIn("edt_cases", payload)
             wrong = [
@@ -124,7 +160,18 @@ class TestPilotJournalCollect(unittest.TestCase):
             rows[2]["search_seconds"] = ""
             collect.write_csv(filled_path, collect.COLUMNS, rows)
             exported.write_text("sentinel", encoding="utf-8")
-            code = collect.main(["--manifest", str(MANIFEST), "--csv", str(filled_path), "--export", str(exported)])
+            code = collect.main(
+                [
+                    "--manifest",
+                    str(MANIFEST),
+                    "--csv",
+                    str(filled_path),
+                    "--export",
+                    str(exported),
+                    "--run-id",
+                    RUN_ID,
+                ]
+            )
             self.assertEqual(code, 1)
             self.assertEqual(exported.read_text(encoding="utf-8"), "sentinel")
             self.assertIsNone(collect.parse_time(""))
@@ -134,7 +181,18 @@ class TestPilotJournalCollect(unittest.TestCase):
             rows.append(dict(rows[0]))
             filled_path.unlink()
             collect.write_csv(filled_path, collect.COLUMNS, rows)
-            duplicate = collect.main(["--manifest", str(MANIFEST), "--csv", str(filled_path), "--export", str(exported)])
+            duplicate = collect.main(
+                [
+                    "--manifest",
+                    str(MANIFEST),
+                    "--csv",
+                    str(filled_path),
+                    "--export",
+                    str(exported),
+                    "--run-id",
+                    RUN_ID,
+                ]
+            )
             self.assertEqual(duplicate, 1)
             self.assertEqual(exported.read_text(encoding="utf-8"), "sentinel")
 
@@ -142,8 +200,47 @@ class TestPilotJournalCollect(unittest.TestCase):
             rows[0]["question_id"] = "q99"
             filled_path.unlink()
             collect.write_csv(filled_path, collect.COLUMNS, rows)
-            unknown = collect.main(["--manifest", str(MANIFEST), "--csv", str(filled_path), "--export", str(exported)])
+            unknown = collect.main(
+                [
+                    "--manifest",
+                    str(MANIFEST),
+                    "--csv",
+                    str(filled_path),
+                    "--export",
+                    str(exported),
+                    "--run-id",
+                    RUN_ID,
+                ]
+            )
             self.assertEqual(unknown, 1)
+
+    def test_fix_seconds_on_correct_answer_is_rejected_before_export(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            template = root / "template.csv"
+            filled_path = root / "filled.csv"
+            exported = root / "journal.json"
+            collect.main(["--manifest", str(MANIFEST), "--template", str(template)])
+            rows = _fill_honest(collect.read_csv(template, collect.COLUMNS))
+            rows[0]["fix_seconds"] = "45"
+            collect.write_csv(filled_path, collect.COLUMNS, rows)
+
+            code = collect.main(["--manifest", str(MANIFEST), "--csv", str(filled_path), "--status"])
+            self.assertEqual(code, 1)
+            code = collect.main(
+                [
+                    "--manifest",
+                    str(MANIFEST),
+                    "--csv",
+                    str(filled_path),
+                    "--export",
+                    str(exported),
+                    "--run-id",
+                    RUN_ID,
+                ]
+            )
+            self.assertEqual(code, 1)
+            self.assertFalse(exported.exists())
 
     def test_real_manifest_is_not_rewritten_to_the_synthetic_one(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -171,7 +268,19 @@ class TestPilotJournalCollect(unittest.TestCase):
             exported = root / "journal.json"
             collect.write_csv(filled, collect.COLUMNS, _fill_honest(rows))
             self.assertEqual(
-                collect.main(["--manifest", str(manifest), "--csv", str(filled), "--export", str(exported), "--synthetic"]),
+                collect.main(
+                    [
+                        "--manifest",
+                        str(manifest),
+                        "--csv",
+                        str(filled),
+                        "--export",
+                        str(exported),
+                        "--run-id",
+                        RUN_ID,
+                        "--synthetic",
+                    ]
+                ),
                 0,
             )
             payload = json.loads(exported.read_text(encoding="utf-8"))
@@ -204,6 +313,7 @@ class TestPilotJournalCollect(unittest.TestCase):
                         "search_seconds": "1",
                         "review_seconds": "0",
                         "fix_seconds": "0",
+                        "attempt": "1",
                     },
                     {
                         "id": "edt-1",
@@ -212,6 +322,7 @@ class TestPilotJournalCollect(unittest.TestCase):
                         "search_seconds": "1",
                         "review_seconds": "0",
                         "fix_seconds": "0",
+                        "attempt": "1",
                     },
                     {
                         "id": "edt-1",
@@ -220,6 +331,7 @@ class TestPilotJournalCollect(unittest.TestCase):
                         "search_seconds": "1",
                         "review_seconds": "0",
                         "fix_seconds": "0",
+                        "attempt": "1",
                     },
                 ],
             )
@@ -233,9 +345,43 @@ class TestPilotJournalCollect(unittest.TestCase):
                     str(edt),
                     "--export",
                     str(exported),
+                    "--run-id",
+                    RUN_ID,
                 ]
             )
             self.assertEqual(code, 1)
+            self.assertFalse(exported.exists())
+
+    def test_retry_attempt_and_missing_run_id_do_not_export(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            template = root / "template.csv"
+            filled = root / "filled.csv"
+            exported = root / "journal.json"
+            collect.main(["--manifest", str(MANIFEST), "--template", str(template)])
+            rows = _fill_honest(collect.read_csv(template, collect.COLUMNS))
+            rows[0]["attempt"] = "2"
+            collect.write_csv(filled, collect.COLUMNS, rows)
+            retry = collect.main(
+                [
+                    "--manifest",
+                    str(MANIFEST),
+                    "--csv",
+                    str(filled),
+                    "--export",
+                    str(exported),
+                    "--run-id",
+                    RUN_ID,
+                ]
+            )
+            self.assertEqual(retry, 1)
+            self.assertFalse(exported.exists())
+
+            rows[0]["attempt"] = "1"
+            filled.unlink()
+            collect.write_csv(filled, collect.COLUMNS, rows)
+            missing_run = collect.main(["--manifest", str(MANIFEST), "--csv", str(filled), "--export", str(exported)])
+            self.assertEqual(missing_run, 2)
             self.assertFalse(exported.exists())
 
 
@@ -258,7 +404,19 @@ class TestCollectorCliDoesNotOverwrite(unittest.TestCase):
             rows = _fill_honest(collect.template_rows(question_ids, ("rg", "workbench", "regsorm")))
             collect.write_csv(filled, collect.COLUMNS, rows)
             before = filled.read_bytes()
-            result = _run_cli(["--manifest", str(MANIFEST), "--csv", str(filled), "--export", str(target), "--synthetic"])
+            result = _run_cli(
+                [
+                    "--manifest",
+                    str(MANIFEST),
+                    "--csv",
+                    str(filled),
+                    "--export",
+                    str(target),
+                    "--run-id",
+                    RUN_ID,
+                    "--synthetic",
+                ]
+            )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(filled.exists(), "export must preserve its input")
             self.assertEqual(filled.read_bytes(), before)
@@ -294,7 +452,19 @@ class TestCollectorCliDoesNotOverwrite(unittest.TestCase):
             self.assertEqual(edt.read_bytes(), edt_bytes)
 
             exported = root / "journal.json"
-            first = _run_cli(["--manifest", str(manifest), "--csv", str(filled), "--export", str(exported), "--synthetic"])
+            first = _run_cli(
+                [
+                    "--manifest",
+                    str(manifest),
+                    "--csv",
+                    str(filled),
+                    "--export",
+                    str(exported),
+                    "--run-id",
+                    RUN_ID,
+                    "--synthetic",
+                ]
+            )
             self.assertEqual(first.returncode, 0, first.stderr)
             exported_bytes = exported.read_bytes()
             payload = json.loads(exported_bytes)
@@ -305,17 +475,51 @@ class TestCollectorCliDoesNotOverwrite(unittest.TestCase):
             )
             self.assertFalse(workbench["correct"])
             self.assertEqual(workbench["fix_seconds"], 45)
-            second = _run_cli(["--manifest", str(manifest), "--csv", str(filled), "--export", str(exported), "--synthetic"])
+            second = _run_cli(
+                [
+                    "--manifest",
+                    str(manifest),
+                    "--csv",
+                    str(filled),
+                    "--export",
+                    str(exported),
+                    "--run-id",
+                    RUN_ID,
+                    "--synthetic",
+                ]
+            )
             self.assertEqual(second.returncode, 2, second.stderr)
             self.assertEqual(exported.read_bytes(), exported_bytes)
 
-            onto_csv = _run_cli(["--manifest", str(manifest), "--csv", str(filled), "--export", str(filled)])
+            onto_csv = _run_cli(
+                [
+                    "--manifest",
+                    str(manifest),
+                    "--csv",
+                    str(filled),
+                    "--export",
+                    str(filled),
+                    "--run-id",
+                    RUN_ID,
+                ]
+            )
             self.assertEqual(onto_csv.returncode, 2, onto_csv.stderr)
             self.assertEqual(filled.read_bytes(), filled_bytes)
             self.assertIn("совпадает", onto_csv.stderr)
 
             manifest_bytes = manifest.read_bytes()
-            onto_manifest = _run_cli(["--manifest", str(manifest), "--csv", str(filled), "--export", str(manifest)])
+            onto_manifest = _run_cli(
+                [
+                    "--manifest",
+                    str(manifest),
+                    "--csv",
+                    str(filled),
+                    "--export",
+                    str(manifest),
+                    "--run-id",
+                    RUN_ID,
+                ]
+            )
             self.assertEqual(onto_manifest.returncode, 2, onto_manifest.stderr)
             self.assertEqual(manifest.read_bytes(), manifest_bytes)
             self.assertIn("совпадает", onto_manifest.stderr)

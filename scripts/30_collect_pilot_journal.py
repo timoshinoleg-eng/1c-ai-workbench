@@ -30,6 +30,7 @@ COLUMNS = (
     "search_seconds",
     "review_seconds",
     "fix_seconds",
+    "attempt",
 )
 EDT_COLUMNS = (
     "id",
@@ -38,9 +39,11 @@ EDT_COLUMNS = (
     "search_seconds",
     "review_seconds",
     "fix_seconds",
+    "attempt",
 )
 TIME_FIELDS = ("search_seconds", "review_seconds", "fix_seconds")
 VERDICT_FIELDS = ("correct", "critical")
+JOURNAL_SCHEMA_VERSION = 2
 
 
 class JournalNotReadyError(Exception):
@@ -74,6 +77,7 @@ def template_rows(question_ids: list[str], modes: tuple[str, ...]) -> list[dict[
             row = dict.fromkeys(COLUMNS, "")
             row["question_id"] = question_id
             row["mode"] = mode
+            row["attempt"] = "1"
             rows.append(row)
     return rows
 
@@ -83,6 +87,7 @@ def edt_template_rows(edt_ids: list[str]) -> list[dict[str, str]]:
     for edt_id in edt_ids:
         row = dict.fromkeys(EDT_COLUMNS, "")
         row["id"] = edt_id
+        row["attempt"] = "1"
         rows.append(row)
     return rows
 
@@ -153,6 +158,12 @@ def _cell_errors(line_number: int, row: dict[str, str]) -> list[str]:
             errors.append(f"строка {line_number}: пустое время {field} не заменяется нулём")
     if parsed.get("correct") is True and parsed.get("critical") is True:
         errors.append(f"строка {line_number}: верный ответ не может быть критическим")
+    if parsed.get("correct") is True and parsed.get("fix_seconds") not in (None, 0):
+        errors.append(f"строка {line_number}: у верного ответа fix_seconds должен быть 0")
+    if all(parsed.get(field) == 0 for field in TIME_FIELDS):
+        errors.append(f"строка {line_number}: полное время отдельной попытки должно быть больше нуля")
+    if row.get("attempt") != "1":
+        errors.append(f"строка {line_number}: засчитывается только первая попытка (attempt=1)")
     return errors
 
 
@@ -207,6 +218,8 @@ def configurator_journal(
     modes: tuple[str, ...],
     *,
     synthetic: bool,
+    run_id: str,
+    manifest_sha256: str,
 ) -> dict[str, Any]:
     by_key = {(row["question_id"], row["mode"]): row for row in rows}
     answers: list[dict[str, Any]] = []
@@ -217,6 +230,8 @@ def configurator_journal(
                 {
                     "question_id": question_id,
                     "mode": mode,
+                    "attempt": 1,
+                    "run_id": run_id,
                     "correct": parse_bool(row["correct"]),
                     "critical": parse_bool(row["critical"]),
                     "search_seconds": parse_time(row["search_seconds"]),
@@ -225,8 +240,10 @@ def configurator_journal(
                 }
             )
     return {
-        "schema_version": 1,
+        "schema_version": JOURNAL_SCHEMA_VERSION,
         "synthetic": synthetic,
+        "run_id": run_id,
+        "manifest_sha256": manifest_sha256,
         "source_format": "configurator",
         "question_ids": list(question_ids),
         "answers": answers,
@@ -241,6 +258,7 @@ def edt_cases(rows: list[dict[str, str]], edt_ids: list[str]) -> list[dict[str, 
         cases.append(
             {
                 "id": edt_id,
+                "attempt": 1,
                 "correct": parse_bool(row["correct"]),
                 "critical": parse_bool(row["critical"]),
                 "search_seconds": parse_time(row["search_seconds"]),
@@ -286,6 +304,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     action.add_argument("--export", type=Path, help="Write a complete journal JSON, or nothing if it is not ready.")
     parser.add_argument("--csv", type=Path, help="Configurator CSV to read.")
     parser.add_argument("--edt-csv", type=Path, help="Separate EDT CSV. Not mixed into the 60 rows.")
+    parser.add_argument("--run-id", help="One non-empty run identifier shared by all 60 rows.")
     parser.add_argument("--synthetic", action="store_true", help="Mark the exported journal as synthetic.")
     return parser.parse_args(argv)
 
@@ -314,6 +333,9 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write("Нужен --csv.\n")
             return 2
         if args.export is not None:
+            if not isinstance(args.run_id, str) or not args.run_id.strip():
+                sys.stderr.write("Для --export нужен непустой --run-id; без него журнал не записан.\n")
+                return 2
             for other, label in ((args.csv, "CSV"), (args.edt_csv, "CSV"), (args.manifest, "манифестом")):
                 if other is not None and _same_path(args.export, other):
                     sys.stderr.write(f"Путь --export совпадает с {label} и не записан: {args.export}\n")
@@ -334,7 +356,14 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write("Журнал не готов, файл не записан.\n")
             sys.stderr.write("\n".join(errors) + "\n")
             return 1
-        payload = configurator_journal(rows, manifest["question_ids"], modes, synthetic=args.synthetic)
+        payload = configurator_journal(
+            rows,
+            manifest["question_ids"],
+            modes,
+            synthetic=args.synthetic,
+            run_id=args.run_id,
+            manifest_sha256=manifest["sha256"],
+        )
         if edt_rows is not None:
             payload["edt_cases"] = edt_cases(edt_rows, manifest["edt_ids"])
         if (blocked := _refuse_existing(args.export, "JSON")) is not None:

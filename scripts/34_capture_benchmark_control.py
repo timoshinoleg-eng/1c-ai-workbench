@@ -78,13 +78,25 @@ def record_etalon(fixture: Path) -> dict[str, Any]:
     }
 
 
+def control_arguments_for_schema(etalon: dict[str, Any], properties: object) -> dict[str, Any]:
+    """Use the exact arguments sent by the captured control call."""
+
+    if not isinstance(properties, dict):
+        raise CaptureError("Схема grep_code не содержит объекта свойств.")
+    arguments = dict(etalon["needed_arguments"])
+    if "path_glob" not in properties:
+        arguments.pop("path_glob", None)
+        if "language" in properties:
+            arguments["language"] = "bsl"
+    return arguments
+
+
 def capture_control(binary: Path, fixture: Path, output: Path, origin: str) -> dict[str, Any]:
     if output.exists():
         raise CaptureError(f"Каталог уже существует и не перезаписывается: {output}")
     etalon = record_etalon(fixture)
     # Evidence may contain source excerpts; on Windows use a private destination ACL.
     output.mkdir(parents=True, mode=0o700)
-    _write_new(output / "etalon.json", etalon)
 
     binary = binary.resolve(strict=True)
     fixture = fixture.resolve(strict=True)
@@ -232,6 +244,11 @@ def capture_control(binary: Path, fixture: Path, output: Path, origin: str) -> d
                 properties = grep_tool.get("inputSchema", {}).get("properties", {})
                 if not isinstance(properties, dict) or "regex" not in properties or "repo" not in properties:
                     raise CaptureError("Схема grep_code не содержит ожидаемых полей repo и regex.")
+                control_args = control_arguments_for_schema(etalon, properties)
+                etalon["needed_arguments"] = dict(control_args)
+                _write_new(output / "etalon.json", etalon)
+                if "path_glob" not in properties:
+                    log.append("grep_code не поддерживает path_glob; контроль вызван по фактической схеме")
                 if "get_object_profile" in names:
                     profile = rpc(
                         "tools/call",
@@ -255,12 +272,6 @@ def capture_control(binary: Path, fixture: Path, output: Path, origin: str) -> d
                 if both is None:
                     raise CaptureError("grep_code по двум владельцам не вернул ответ.")
                 responses["grep_code.both-owners.stdio.json"] = both
-                control_args = dict(etalon["needed_arguments"])
-                if "path_glob" not in properties:
-                    control_args.pop("path_glob", None)
-                    if "language" in properties:
-                        control_args["language"] = "bsl"
-                    log.append("grep_code не поддерживает path_glob; контроль вызван по фактической схеме")
                 control = rpc("tools/call", {"name": "grep_code", "arguments": control_args}, 5)
                 if control is None:
                     raise CaptureError("Контрольный grep_code не вернул ответ.")

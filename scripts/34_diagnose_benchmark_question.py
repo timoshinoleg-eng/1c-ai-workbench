@@ -7,9 +7,11 @@
 Команда читает эталон, контрольный вызов, трассу агента или её отсутствие,
 исходный вердикт оператора и отметку о fallback. Журнал, correct, времена и
 вердикт агрегатора не меняет. Живой MCP, модель и сеть не вызывает.
-Совпадение пути, диапазона и владельца проверяется внутри одной находки.
-Если MCP не вернул владельца, он не угадывается: нужна карта или ручная сверка.
-Совпадение цитаты не считается проверкой бизнес-условия.
+Совпадение пути, диапазона, владельца и точного текста цитаты проверяется
+внутри одной находки. Противоречивый владелец не угадывается: нужна карта
+или ручная сверка. Повтор после первого вызова с другими аргументами не
+засчитывается как первая попытка. Совпадение цитаты не считается проверкой
+бизнес-условия.
 """
 
 from __future__ import annotations
@@ -37,9 +39,11 @@ REASON_INCOMPLETE = "неполный ответ"
 REASON_INDEX_MISS = "полный адресный ответ без эталона"
 REASON_AGENT_SKIPPED = "агент не вызвал нужный инструмент"
 REASON_AGENT_FILTER = "агент вызвал с другим путём или фильтром"
+REASON_RETRY = "повторная попытка вместо первой"
 REASON_ANSWER_WRONG = "инструмент вернул доказательство, но исходный ответ неверный"
 REASON_RG_SAVED = "rg спас ответ после промаха"
 REASON_FALSE_MATCH = "ложное совпадение"
+REASON_QUOTE = "неверная цитата"
 REASON_UNDETERMINED = "причина не установлена"
 REASON_EVIDENCE_KEPT = "доказательство дошло до ответа"
 
@@ -56,9 +60,11 @@ NEXT_ACTION = {
     REASON_INDEX_MISS: "Проверить индекс на эталонном пути и диапазоне; полный адресный ответ эталон не вернул.",
     REASON_AGENT_SKIPPED: "В трассе вызвать тот же инструмент, что нашёл эталон на контроле.",
     REASON_AGENT_FILTER: "Повторить вызов агента с эталонным путём и фильтром.",
+    REASON_RETRY: "Засчитывать только первую попытку; повторный успех не отменяет первую ошибку.",
     REASON_ANSWER_WRONG: "Разобрать исходный ответ оператора: доказательство в выдаче было, correct не менять.",
     REASON_RG_SAVED: "Оставить исходный correct как есть; отдельно зафиксировать, что rg закрыл промах.",
     REASON_FALSE_MATCH: "Сверять путь, диапазон и владельца в одной находке, а не поиском строк по всему JSON.",
+    REASON_QUOTE: "Сверить точный текст цитаты и диапазон строк в одной находке; путь, диапазон и владелец без цитаты не засчитываются.",
     REASON_UNDETERMINED: "Дописать недостающие поля из списка missing и повторить диагностику.",
     REASON_EVIDENCE_KEPT: "Исходный вердикт оставить без изменений; доказательство в сохранённых данных есть.",
 }
@@ -153,8 +159,18 @@ def diagnose(bundle: object) -> dict[str, Any]:
             question_id,
             REASON_UNDETERMINED,
             "control",
-            "Путь и диапазон эталона есть в одной находке, но MCP не вернул владельца. Владелец не угадывается.",
+            "Путь и диапазон эталона есть в одной находке, но владелец не подтверждён: данных нет или источники противоречат друг другу.",
             ["карта владельца или ручная сверка"],
+            preserved,
+            False,
+        )
+    if control_match["quote_mismatch"]:
+        return _result(
+            question_id,
+            REASON_QUOTE,
+            "control",
+            "В ответе есть запись с эталонными путём, диапазоном и владельцем, но текст цитаты не совпал.",
+            [],
             preserved,
             False,
         )
@@ -249,9 +265,19 @@ def diagnose(bundle: object) -> dict[str, Any]:
             False,
         )
 
-    matching_steps = [step for step in needed_steps if _arguments_match(step.get("arguments"), expected_arguments)]
-    if not matching_steps:
-        step_ref = _step_ref(needed_steps[0])
+    first_needed = needed_steps[0]
+    if not _arguments_match(first_needed.get("arguments"), expected_arguments):
+        step_ref = _step_ref(first_needed)
+        if len(needed_steps) > 1:
+            return _result(
+                question_id,
+                REASON_RETRY,
+                step_ref,
+                "Первый вызов нужного инструмента был с другими аргументами; последующий вызов не засчитывается как первая попытка.",
+                [],
+                preserved,
+                False,
+            )
         return _result(
             question_id,
             REASON_AGENT_FILTER,
@@ -262,7 +288,7 @@ def diagnose(bundle: object) -> dict[str, Any]:
             False,
         )
 
-    agent_step = matching_steps[0]
+    agent_step = first_needed
     step_ref = _step_ref(agent_step)
     agent_issue = _call_issue(agent_step, step_ref)
     if agent_issue is not None:
@@ -287,8 +313,18 @@ def diagnose(bundle: object) -> dict[str, Any]:
             question_id,
             REASON_UNDETERMINED,
             step_ref,
-            "Ответ агента содержит путь и диапазон, но владелец не возвращён и не сверен.",
+            "Ответ агента содержит путь и диапазон, но владелец не подтверждён: данных нет или источники противоречат друг другу.",
             ["карта владельца или ручная сверка"],
+            preserved,
+            False,
+        )
+    if agent_match["quote_mismatch"]:
+        return _result(
+            question_id,
+            REASON_QUOTE,
+            step_ref,
+            "В ответе агента есть запись с эталонными путём, диапазоном и владельцем, но текст цитаты не совпал.",
+            [],
             preserved,
             False,
         )
@@ -379,11 +415,22 @@ def _missing_inputs(etalon: object, verdict: object, fallback: object) -> list[s
         missing.append("отметка оператора о fallback")
     elif not isinstance(fallback.get("used"), bool) or not isinstance(fallback.get("rg_hit"), bool):
         missing.append("used и rg_hit в отметке fallback")
+    if isinstance(etalon, dict) and isinstance(verdict, dict):
+        etalon_id = etalon.get("question_id")
+        verdict_id = verdict.get("question_id")
+        if (
+            not isinstance(etalon_id, str)
+            or not etalon_id
+            or not isinstance(verdict_id, str)
+            or not verdict_id
+            or etalon_id != verdict_id
+        ):
+            missing.append("согласованный question_id эталона и вердикта")
     return missing
 
 
 def _etalon_problem(etalon: dict[str, Any]) -> str | None:
-    required = ("question_id", "owner", "path", "line_start", "line_end", "needed_tool")
+    required = ("question_id", "owner", "path", "line_start", "line_end", "quote", "needed_tool", "needed_arguments")
     for key in required:
         if key not in etalon:
             return f"в эталоне нет поля {key}"
@@ -398,9 +445,14 @@ def _etalon_problem(etalon: dict[str, Any]) -> str | None:
         return "диапазон строк эталона должен быть целым"
     if start < 1 or end < start:
         return "диапазон строк эталона недопустим"
+    quote = etalon.get("quote")
+    if not isinstance(quote, str) or not quote.strip():
+        return "цитата эталона пуста"
+    if len(quote.splitlines()) != end - start + 1:
+        return "число строк цитаты эталона не совпадает с диапазоном"
     if not isinstance(etalon.get("needed_tool"), str) or not etalon["needed_tool"]:
         return "в эталоне не указан нужный инструмент"
-    if "needed_arguments" in etalon and not isinstance(etalon.get("needed_arguments"), dict):
+    if not isinstance(etalon.get("needed_arguments"), dict):
         return "needed_arguments эталона должны быть объектом"
     return None
 
@@ -450,6 +502,14 @@ def _parse_tool_payload(call: dict[str, Any]) -> dict[str, Any]:
             "reason": REASON_TRUNCATED,
             "explanation": "Ответ инструмента обрезан. Обрезка не записывается в дефект индексатора.",
             "missing": [],
+            "findings": [],
+        }
+    if "files" in payload and payload.get("truncated") is not False:
+        return {
+            "status": "bad",
+            "reason": REASON_INCOMPLETE,
+            "explanation": "Полнота ответа инструмента не подтверждена: нет явного truncated=false.",
+            "missing": ["явный признак полноты truncated=false"],
             "findings": [],
         }
     findings = _extract_findings(payload, call.get("tool"))
@@ -533,8 +593,11 @@ def _match_etalon(etalon: dict[str, Any], findings: list[dict[str, Any]], module
     start = int(etalon["line_start"])
     end = int(etalon["line_end"])
     needed_lines = set(range(start, end + 1))
+    quote_lines = etalon["quote"].splitlines()
+    quote_by_line = dict(zip(range(start, end + 1), quote_lines, strict=True))
     owner_gap = False
     matched = False
+    quote_hits: list[dict[str, Any]] = []
     path_hits: list[dict[str, Any]] = []
     line_hits: list[dict[str, Any]] = []
     other_owner_hits: list[dict[str, Any]] = []
@@ -544,15 +607,22 @@ def _match_etalon(etalon: dict[str, Any], findings: list[dict[str, Any]], module
         has_range = needed_lines <= finding_lines
         same_path = finding["path"] == gold_path
         owner, owner_source = _resolve_owner(finding, module_map)
+        quote_ok = has_range and all(
+            _line_text(finding["lines"].get(line_number)) == _line_text(text) for line_number, text in quote_by_line.items()
+        )
         if same_path:
             path_hits.append(finding)
         if has_range:
             line_hits.append(finding)
         if same_path and has_range:
+            if not quote_ok:
+                quote_hits.append(finding)
             if owner is None:
-                owner_gap = True
+                if quote_ok:
+                    owner_gap = True
             elif owner == gold_owner:
-                matched = True
+                if quote_ok:
+                    matched = True
             else:
                 other_owner_hits.append(finding)
         elif has_range and ((owner is not None and owner != gold_owner) or finding["path"] != gold_path):
@@ -562,7 +632,8 @@ def _match_etalon(etalon: dict[str, Any], findings: list[dict[str, Any]], module
 
     false_match = False
     explanation = ""
-    if not matched and not owner_gap:
+    quote_mismatch = not matched and not owner_gap and bool(quote_hits)
+    if not matched and not owner_gap and not quote_mismatch:
         split = (
             bool(path_hits)
             and any(needed_lines <= set(item["lines"]) for item in line_hits)
@@ -587,6 +658,7 @@ def _match_etalon(etalon: dict[str, Any], findings: list[dict[str, Any]], module
     return {
         "matched": matched,
         "owner_gap": owner_gap and not matched,
+        "quote_mismatch": quote_mismatch,
         "false_match": false_match,
         "false_explanation": explanation,
     }
@@ -594,35 +666,56 @@ def _match_etalon(etalon: dict[str, Any], findings: list[dict[str, Any]], module
 
 def _resolve_owner(finding: dict[str, Any], module_map: object) -> tuple[str | None, str]:
     explicit = finding.get("owner")
-    if isinstance(explicit, str) and explicit in {"база", "расширение"}:
+    explicit_ok = isinstance(explicit, str) and explicit in {"база", "расширение"}
+    mapped, map_source = _map_owner_result(finding["path"], module_map)
+    if map_source == "ambiguous":
+        return None, "conflict"
+    if explicit_ok and mapped is not None and explicit != mapped:
+        return None, "conflict"
+    if explicit_ok:
         return explicit, "mcp"
-    mapped = _map_owner(finding["path"], module_map)
     if mapped is not None:
-        return mapped, "map"
+        return mapped, map_source
     return None, "unknown"
 
 
-def _map_owner(path: str, module_map: object) -> str | None:
+def _map_owner_result(path: str, module_map: object) -> tuple[str | None, str]:
     rows = _module_rows(module_map)
     owners: list[str] = []
+    conflict = False
     for row in rows:
         code_path = row.get("code_path") or row.get("path")
         if not isinstance(code_path, str) or _slash(code_path) != path:
             continue
-        owner = row.get("owner")
-        if owner in {"база", "расширение"}:
-            owners.append(str(owner))
-            continue
+        candidates: set[str] = set()
+        if "owner" in row:
+            owner = row.get("owner")
+            if isinstance(owner, str) and owner in {"база", "расширение"}:
+                candidates.add(owner)
+            elif owner is not None:
+                conflict = True
         if "extension_name" in row:
             extension = row.get("extension_name")
             if extension in {"", None}:
-                owners.append("база")
+                candidates.add("база")
             elif isinstance(extension, str) and extension:
-                owners.append("расширение")
+                candidates.add("расширение")
+            else:
+                conflict = True
+        if len(candidates) > 1:
+            conflict = True
+        elif len(candidates) == 1:
+            owners.append(next(iter(candidates)))
     unique = list(dict.fromkeys(owners))
+    if conflict or len(unique) > 1:
+        return None, "ambiguous"
     if len(unique) == 1:
-        return unique[0]
-    return None
+        return unique[0], "map"
+    return None, "missing"
+
+
+def _map_owner(path: str, module_map: object) -> str | None:
+    return _map_owner_result(path, module_map)[0]
 
 
 def _module_rows(module_map: object) -> list[dict[str, Any]]:
@@ -636,11 +729,9 @@ def _module_rows(module_map: object) -> list[dict[str, Any]]:
 
 
 def _arguments_match(actual: object, expected: object) -> bool:
-    if expected is None:
-        return True
     if not isinstance(actual, dict) or not isinstance(expected, dict):
         return False
-    return all(actual.get(key) == value for key, value in expected.items())
+    return actual == expected
 
 
 def _preserve_verdict(verdict: object) -> dict[str, Any] | None:
@@ -678,6 +769,12 @@ def _step_ref(step: dict[str, Any]) -> str:
 
 def _slash(path: str) -> str:
     return path.replace("\\", "/")
+
+
+def _line_text(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return value.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _undetermined(
