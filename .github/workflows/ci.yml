@@ -100,6 +100,11 @@ jobs:
           tests/test_passport_mcp_stdio.py
           tests/test_safe_passport_collection.py
           tests/test_export_preflight.py
+          tests/test_export_long_paths.py
+          tests/test_export_powershell_long_paths.py
+          tests/test_register_declaration_evidence.py
+          tests/test_collector_live_deadlines.py
+          tests/test_collector_temporary_cleanup.py
           tests/test_benchmark_question_diagnosis.py
           tests/test_provider_contract.py
           tests/test_pilot_ci_contract.py

@@ -24,6 +24,11 @@ def test_passport_regressions_run_on_both_os_without_providers() -> None:
         "tests/test_export_preflight.py",
         "tests/test_safe_passport_collection.py",
         "tests/test_passport_review_materials.py",
+        "tests/test_export_long_paths.py",
+        "tests/test_export_powershell_long_paths.py",
+        "tests/test_register_declaration_evidence.py",
+        "tests/test_collector_live_deadlines.py",
+        "tests/test_collector_temporary_cleanup.py",
         "tests/test_provider_contract.py",
         "tests/test_document_passport.py",
     ):

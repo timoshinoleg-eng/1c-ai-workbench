@@ -723,19 +723,34 @@ impl IndexTool for GetEventSubscriptionsTool {
                                         defs_available,
                                     )
                                 });
+                                let owner_unknown = owner.is_none();
                                 let m = m.map(|mut m| {
+                                    if owner_unknown {
+                                        m.complete = false;
+                                        m.warnings
+                                            .push(format!("owner_unknown_subscription:{}", name));
+                                    }
                                     if !sources_valid {
                                         m.complete = false;
                                         m.warnings
                                             .push(format!("invalid_sources_json:{}", name));
-                                        m.warnings.sort();
-                                        m.warnings.dedup();
                                     }
+                                    m.warnings.sort();
+                                    m.warnings.dedup();
                                     m
                                 });
-                                if !sources_valid && requested.is_none() {
-                                    all_complete = false;
-                                    all_warnings.push(format!("invalid_sources_json:{}", name));
+                                let mut row_warnings = Vec::new();
+                                if requested.is_none() {
+                                    if !sources_valid {
+                                        row_warnings.push(format!("invalid_sources_json:{}", name));
+                                    }
+                                    if owner_unknown {
+                                        row_warnings.push(format!("owner_unknown_subscription:{}", name));
+                                    }
+                                    if !row_warnings.is_empty() {
+                                        all_complete = false;
+                                        all_warnings.extend(row_warnings.iter().cloned());
+                                    }
                                 }
                                 if let Some(ref m) = m {
                                     all_warnings.extend(m.warnings.iter().cloned());
@@ -757,8 +772,8 @@ impl IndexTool for GetEventSubscriptionsTool {
                                     "matched_source": m.as_ref().and_then(|m| m.matched_source.clone()),
                                     "matched_via": m.as_ref().and_then(|m| m.matched_via),
                                     "defined_type": m.as_ref().and_then(|m| m.defined_type.clone()),
-                                    "complete": m.as_ref().map(|m| m.complete).unwrap_or(sources_valid),
-                                    "warnings": m.as_ref().map(|m| m.warnings.clone()).unwrap_or_else(|| if sources_valid { Vec::new() } else { vec![format!("invalid_sources_json:{}", name)] }),
+                                    "complete": m.as_ref().map(|m| m.complete).unwrap_or(sources_valid && !owner_unknown),
+                                    "warnings": m.as_ref().map(|m| m.warnings.clone()).unwrap_or(row_warnings),
                                 });
                                 if source.is_some() {
                                     // Полный список источников не печатаем (контекст);

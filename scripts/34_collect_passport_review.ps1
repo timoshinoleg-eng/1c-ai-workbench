@@ -72,9 +72,18 @@ function Test-SameOrInside([string]$Child, [string]$Parent) {
   return $childFull.StartsWith($parentFull + "\", [System.StringComparison]::OrdinalIgnoreCase)
 }
 
+function ConvertTo-Win32ExtendedPath([string]$Path) {
+  if (-not $Path) { return $Path }
+  if ($Path.StartsWith('\\?\')) { return $Path }
+  if ($Path.StartsWith('\\')) { return '\\?\UNC\' + $Path.Substring(2) }
+  if ($Path -match '^[A-Za-z]:\\') { return '\\?\' + $Path }
+  throw "Ожидается абсолютный локальный путь."
+}
+
 function Get-SafePathAttributes([string]$Path) {
   # GetAttributes не следует за ссылкой последнего компонента; обходим также
   # каждый предок. При неоднозначной/недоступной записи отказываем.
+  $ioPath = ConvertTo-Win32ExtendedPath $Path
   $parent = [IO.Path]::GetDirectoryName($Path)
   if ($parent) {
     $parentAttributes = Get-SafePathAttributes $parent
@@ -83,13 +92,13 @@ function Get-SafePathAttributes([string]$Path) {
     }
   }
   try {
-    $attributes = [IO.File]::GetAttributes($Path)
+    $attributes = [IO.File]::GetAttributes($ioPath)
   } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
     # У висячей ссылки Test-Path может вернуть false. Проверяем запись
     # напрямую в существующей папке, не обходя её содержимое рекурсивно.
     if ($parent -and $null -ne $parentAttributes) {
       $leaf = [IO.Path]::GetFileName($Path)
-      foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($parent)) {
+      foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries((ConvertTo-Win32ExtendedPath $parent))) {
         if ([IO.Path]::GetFileName($entry).Equals($leaf, [StringComparison]::OrdinalIgnoreCase)) {
           throw "Нельзя безопасно проверить существующую запись пути."
         }
@@ -124,13 +133,18 @@ function Save-ExitCode([int]$Code, [string]$Sidecar, [string]$ExportFull) {
     throw "Файл кода уже существует и не изменён."
   }
   $parent = [IO.Path]::GetDirectoryName($Sidecar)
-  [void][IO.Directory]::CreateDirectory($parent)
+  [void][IO.Directory]::CreateDirectory((ConvertTo-Win32ExtendedPath $parent))
   # Повторная проверка после создания предков и CreateNew (не перезапись).
   if ($null -ne (Get-SafePathAttributes $Sidecar)) {
     throw "Файл кода уже существует и не изменён."
   }
   $bytes = [Text.Encoding]::UTF8.GetBytes([string]$Code + [Environment]::NewLine)
-  $stream = [IO.File]::Open($Sidecar, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+  $stream = [IO.File]::Open(
+    (ConvertTo-Win32ExtendedPath $Sidecar),
+    [IO.FileMode]::CreateNew,
+    [IO.FileAccess]::Write,
+    [IO.FileShare]::None
+  )
   try {
     $stream.Write($bytes, 0, $bytes.Length)
   } finally {
@@ -228,7 +242,7 @@ try {
   $sidecar = $outputFull + ".exit-code.txt"
   $binaryFull = Resolve-OperatorPath $Binary
   $reviewPath = Join-Path $outputFull "review.md"
-  [void](Get-SafePathAttributes $exportFull)
+  $exportAttributes = Get-SafePathAttributes $exportFull
   [void](Get-SafePathAttributes $binaryFull)
   Assert-NewResultPaths $outputFull $sidecar $exportFull
   $inputs = @($binaryFull)
@@ -247,7 +261,7 @@ try {
   Write-Result 1 $null
 }
 
-if (-not (Test-Path -LiteralPath $exportFull -PathType Container)) {
+if ($null -eq $exportAttributes -or -not ($exportAttributes -band [IO.FileAttributes]::Directory)) {
   [Console]::Error.WriteLine("Отказ: путь выгрузки должен быть существующей папкой.")
   Complete-Run 1 $null
 }
@@ -291,7 +305,13 @@ try {
 }
 if ($null -eq $code) { $code = 1 }
 
-$hasReview = Test-Path -LiteralPath $reviewPath -PathType Leaf
+$reviewAttributes = $null
+try {
+  $reviewAttributes = Get-SafePathAttributes $reviewPath
+} catch {
+  [Console]::Error.WriteLine("Отчёт недоступен: " + $_.Exception.Message)
+}
+$hasReview = ($null -ne $reviewAttributes) -and (-not ($reviewAttributes -band [IO.FileAttributes]::Directory))
 if ($hasReview) {
   Complete-Run $code $reviewPath
 }

@@ -14,7 +14,7 @@
 // поэтому используется константа REPO_DEFAULT. Когда мы перейдём на
 // демон-режим (этап 4d/8), repo будет приходить из конфига.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use code_index_core::storage::Storage;
@@ -141,6 +141,35 @@ fn owner_from_path(repo_root: &Path, path: &Path) -> Option<String> {
     }
 }
 
+/// Владелец формы выгрузки Конфигуратора по пути: `extensions/<Имя>` для
+/// расширения, '' для базы (корень или base/). Одноимённые формы разных
+/// владельцев — разные строки metadata_forms.
+fn form_owner_from_path(repo_root: &Path, path: &Path) -> String {
+    let rel = path.strip_prefix(repo_root).unwrap_or(path);
+    let comps: Vec<String> = rel
+        .components()
+        .filter_map(|c| c.as_os_str().to_str().map(|s| s.to_string()))
+        .collect();
+    if let Some(i) = comps.iter().position(|c| c == "extensions") {
+        if let Some(name) = comps.get(i + 1) {
+            return format!("extensions/{}", name);
+        }
+    }
+    // Владелец — префикс пути до папки типа объекта: пустой или base/ —
+    // база; ExtA/ (расширение-сосед без extensions/) — отдельный владелец,
+    // а не база, иначе одноимённые формы схлопнутся.
+    if let Some(forms_idx) = comps.iter().position(|c| c == "Forms") {
+        if forms_idx >= 2 {
+            let prefix = &comps[..forms_idx - 2];
+            if prefix.is_empty() || prefix == ["base"] {
+                return String::new();
+            }
+            return prefix.join("/");
+        }
+    }
+    String::new()
+}
+
 /// sources_json подписки: полные типы с признаком TypeSet.
 /// Формат: `[{"type":"cfg:…","via_type_set":bool}]`.
 fn subscription_sources_json(
@@ -224,8 +253,9 @@ pub fn run_index_extras(repo_root: &Path, storage: &mut Storage) -> Result<()> {
 fn run_index_extras_metadata_layer(repo_root: &Path, conn: &rusqlite::Connection) -> Result<()> {
     // Формат 1C:EDT (`.mdo`) — отдельный путь разбора. Заполняет ТЕ ЖЕ таблицы
     // (metadata_objects / data_links), поэтому downstream-инструменты не меняются.
-    if let Some(src_root) = crate::xml::edt_mdo::detect_edt_src(repo_root) {
-        if let Err(e) = run_edt_metadata_layer(&src_root, conn) {
+    let edt_roots = crate::xml::edt_mdo::detect_edt_srcs(repo_root);
+    if !edt_roots.is_empty() {
+        if let Err(e) = run_edt_metadata_layer(repo_root, &edt_roots, conn) {
             tracing::warn!("edt metadata layer: {}", e);
         }
         return Ok(());
@@ -290,45 +320,36 @@ fn run_index_extras_metadata_layer(repo_root: &Path, conn: &rusqlite::Connection
 /// объектам вместо серии раздельных (в формате EDT весь объект — в одном
 /// `.mdo`, читать файл повторно незачем). Идемпотентно: DELETE+INSERT всего
 /// репо. Формы/подписки/права/модули EDT — отдельными проходами (этап 2).
-fn run_edt_metadata_layer(src_root: &Path, conn: &rusqlite::Connection) -> Result<()> {
+fn run_edt_metadata_layer(
+    repo_root: &Path,
+    roots: &[(String, PathBuf)],
+    conn: &rusqlite::Connection,
+) -> Result<()> {
     use crate::xml::edt_mdo;
 
     let _ = conn.execute("ROLLBACK", []);
     conn.execute("BEGIN", [])?;
-    conn.execute(
-        "DELETE FROM metadata_objects WHERE repo = ?",
-        params![REPO_DEFAULT],
-    )?;
-    conn.execute(
-        "DELETE FROM data_links WHERE repo = ?",
-        params![REPO_DEFAULT],
-    )?;
-    conn.execute(
-        "DELETE FROM metadata_forms WHERE repo = ?",
-        params![REPO_DEFAULT],
-    )?;
-    conn.execute(
-        "DELETE FROM event_subscriptions WHERE repo = ?",
-        params![REPO_DEFAULT],
-    )?;
-    conn.execute(
-        "DELETE FROM defined_types WHERE repo = ?",
-        params![REPO_DEFAULT],
-    )?;
+    for table in [
+        "metadata_objects",
+        "data_links",
+        "metadata_forms",
+        "event_subscriptions",
+        "defined_types",
+    ] {
+        conn.execute(
+            &format!("DELETE FROM {} WHERE repo = ?", table),
+            params![REPO_DEFAULT],
+        )?;
+    }
 
-    let mut ins_obj = conn.prepare(
-        "INSERT OR IGNORE INTO metadata_objects \
-         (repo, full_name, meta_type, name, synonym, attributes_json) \
-         VALUES (?, ?, ?, ?, ?, ?)",
-    )?;
     let mut ins_link = conn.prepare(
         "INSERT OR IGNORE INTO data_links \
          (repo, from_object, from_path, to_object, link_kind, is_composite, is_universal) \
          VALUES (?, ?, ?, ?, ?, ?, ?)",
     )?;
     let mut ins_form = conn.prepare(
-        "INSERT OR IGNORE INTO metadata_forms (repo, owner_full_name, form_name, handlers_json) \
-         VALUES (?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO metadata_forms \
+         (repo, owner, owner_full_name, form_name, handlers_json) VALUES (?, ?, ?, ?, ?)",
     )?;
     let mut ins_sub = conn.prepare(
         "INSERT OR IGNORE INTO event_subscriptions \
@@ -336,190 +357,438 @@ fn run_edt_metadata_layer(src_root: &Path, conn: &rusqlite::Connection) -> Resul
          VALUES (?, ?, ?, ?, ?, ?, ?)",
     )?;
 
-    let mut objects = 0usize;
+    // Структуры объектов накапливаем и сливаем по владельцам: заимствованный
+    // объект расширения и базовый — одна строка metadata_objects, но
+    // принадлежность по владельцам сохраняется в attributes_json.
+    struct AccObj {
+        meta_type: String,
+        name: String,
+        synonym: Option<String>,
+        structure: ObjectStructure,
+        sub_config: String,
+    }
+    let mut acc: std::collections::HashMap<String, AccObj> = std::collections::HashMap::new();
     let mut links = 0usize;
     let mut forms = 0usize;
     let mut subs = 0usize;
-    // Обходим ВСЕ папки типов в src/ (не только OBJECT_FOLDERS): meta_type берём
-    // из корневого тега `.mdo` (parse_mdo_header) — как index_object_synonyms для
-    // формата Конфигуратора. Так в metadata_objects попадают и объекты без
-    // структуры реквизитов (CommonModule/Constant/Report/Role/CommonPicture/...) —
-    // с синонимом. Структуру/связи парсим для всех; пустые — отбрасываем.
-    let type_dirs = match std::fs::read_dir(src_root) {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::warn!("edt: read_dir({}): {}", src_root.display(), e);
-            conn.execute("COMMIT", [])?;
-            return Ok(());
-        }
-    };
-    for td in type_dirs.filter_map(|e| e.ok()) {
-        let type_dir = td.path();
-        if !type_dir.is_dir() {
-            continue;
-        }
-        // Configuration — сама конфигурация, не папка объектов; пропускаем.
-        if type_dir.file_name().and_then(|s| s.to_str()) == Some("Configuration") {
-            continue;
-        }
-        let objs = match std::fs::read_dir(&type_dir) {
+
+    for (owner, src_root) in roots {
+        let type_dirs = match std::fs::read_dir(src_root) {
             Ok(r) => r,
-            Err(_) => continue,
+            Err(e) => {
+                tracing::warn!("edt: read_dir({}): {}", src_root.display(), e);
+                continue;
+            }
         };
-        for entry in objs.filter_map(|e| e.ok()) {
-            let obj_dir = entry.path();
-            if !obj_dir.is_dir() {
+        for td in type_dirs.filter_map(|e| e.ok()) {
+            let type_dir = td.path();
+            if !type_dir.is_dir()
+                || type_dir.file_name().and_then(|s| s.to_str()) == Some("Configuration")
+            {
                 continue;
             }
-            let obj_name = match obj_dir.file_name().and_then(|s| s.to_str()) {
-                Some(s) => s.to_string(),
-                None => continue,
+            let objs = match std::fs::read_dir(&type_dir) {
+                Ok(r) => r,
+                Err(_) => continue,
             };
-            let mdo = obj_dir.join(format!("{}.mdo", obj_name));
-            if !mdo.is_file() {
-                continue;
-            }
-            let content = match std::fs::read_to_string(&mdo) {
-                Ok(c) => c,
-                Err(e) => {
-                    tracing::warn!("edt: read {}: {}", mdo.display(), e);
+            for entry in objs.filter_map(|e| e.ok()) {
+                let obj_dir = entry.path();
+                if !obj_dir.is_dir() {
                     continue;
                 }
-            };
-            // meta_type из корневого тега `mdclass:<Тип>`; синоним из шапки.
-            let (meta_type, synonym) = match edt_mdo::parse_mdo_header(&content) {
-                Some((mt, _name, syn)) => (mt, syn),
-                None => continue,
-            };
-            let full_name = format!("{}.{}", meta_type, obj_name);
-            let attributes_json = match edt_mdo::parse_mdo_structure_xml(&content) {
-                Ok(s) if !s.is_empty() => Some(s.to_json().to_string()),
-                Ok(_) => None,
-                Err(e) => {
-                    tracing::warn!("edt structure {}: {}", mdo.display(), e);
-                    None
+                let obj_name = match obj_dir.file_name().and_then(|s| s.to_str()) {
+                    Some(s) => s.to_string(),
+                    None => continue,
+                };
+                let mdo = obj_dir.join(format!("{}.mdo", obj_name));
+                if !mdo.is_file() {
+                    continue;
                 }
-            };
-            ins_obj.execute(params![
-                REPO_DEFAULT,
-                &full_name,
-                &meta_type,
-                &obj_name,
-                synonym,
-                attributes_json,
-            ])?;
-            objects += 1;
-
-            // Подписка на событие: помимо строки в metadata_objects пишем в
-            // event_subscriptions (источник get_event_subscriptions).
-            if meta_type == "EventSubscription" {
-                if let Some((nm, ev, module, proc_, sources)) =
-                    edt_mdo::parse_mdo_event_subscription(&content)
-                {
-                    // EDT: один проект = база (owner=""). DefinedType-члены
-                    // EDT здесь НЕ индексируются — разрешение через
-                    // DefinedType для EDT не доказано, тул честно даст
-                    // warning/complete=false на таких источниках.
-                    let sources_json = serde_json::to_string(
-                        &sources
-                            .iter()
-                            .map(|s| serde_json::json!({"type": s, "via_type_set": false}))
-                            .collect::<Vec<_>>(),
-                    )?;
-                    ins_sub.execute(params![
-                        REPO_DEFAULT,
-                        "",
-                        &nm,
-                        &ev,
-                        &module,
-                        &proc_,
-                        &sources_json,
-                    ])?;
-                    subs += 1;
-                }
-            }
-
-            match edt_mdo::parse_mdo_datalinks_xml(&content) {
-                Ok(edges) => {
-                    for edge in edges {
-                        ins_link.execute(params![
-                            REPO_DEFAULT,
-                            &full_name,
-                            &edge.from_path,
-                            &edge.to_object,
-                            edge.link_kind,
-                            edge.is_composite as i64,
-                            edge.is_universal as i64,
-                        ])?;
-                        links += 1;
+                let content = match std::fs::read_to_string(&mdo) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        tracing::warn!("edt: read {}: {}", mdo.display(), e);
+                        continue;
                     }
+                };
+                let (meta_type, synonym) = match edt_mdo::parse_mdo_header(&content) {
+                    Some((mt, _name, syn)) => (mt, syn),
+                    None => continue,
+                };
+                let full_name = format!("{}.{}", meta_type, obj_name);
+                let structure = match edt_mdo::parse_mdo_structure_xml(&content) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        tracing::warn!("edt structure {}: {}", mdo.display(), e);
+                        ObjectStructure::default()
+                    }
+                };
+                let is_native_ext = !owner.is_empty()
+                    && owner != "base"
+                    && structure.object_belonging.as_deref() == Some("Native");
+                let e = acc.entry(full_name.clone()).or_insert_with(|| AccObj {
+                    meta_type: meta_type.clone(),
+                    name: obj_name.clone(),
+                    synonym: None,
+                    structure: ObjectStructure::default(),
+                    sub_config: String::new(),
+                });
+                if e.synonym.is_none() {
+                    e.synonym = synonym;
                 }
-                Err(e) => tracing::warn!("edt data_links {}: {}", mdo.display(), e),
-            }
+                if is_native_ext && e.sub_config.is_empty() {
+                    e.sub_config = owner.clone();
+                }
+                e.structure.merge_from_owner(&structure, Some(owner));
 
-            // Формы объекта: <obj>/Forms/<ФормаИмя>/Form.form. owner_full_name —
-            // в формате папки выгрузки '<PluralFolder>.<Имя>' (Documents.X), как у
-            // metadata_forms формата Конфигуратора.
-            let forms_dir = obj_dir.join("Forms");
-            if forms_dir.is_dir() {
-                let type_folder = type_dir
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or_default();
-                let owner = format!("{}.{}", type_folder, obj_name);
-                if let Ok(fread) = std::fs::read_dir(&forms_dir) {
-                    for fe in fread.filter_map(|e| e.ok()) {
-                        let fdir = fe.path();
-                        if !fdir.is_dir() {
-                            continue;
-                        }
-                        let form_name = match fdir.file_name().and_then(|s| s.to_str()) {
-                            Some(s) => s.to_string(),
-                            None => continue,
-                        };
-                        let form_file = fdir.join("Form.form");
-                        if !form_file.is_file() {
-                            continue;
-                        }
-                        let fcontent = match std::fs::read_to_string(&form_file) {
-                            Ok(c) => c,
-                            Err(_) => continue,
-                        };
-                        let handlers = edt_mdo::parse_mdo_form_handlers(&fcontent);
-                        let handlers_json = serde_json::to_string(
-                            &handlers
+                if meta_type == "EventSubscription" {
+                    if let Some((nm, ev, module, proc_, sources)) =
+                        edt_mdo::parse_mdo_event_subscription(&content)
+                    {
+                        let sources_json = serde_json::to_string(
+                            &sources
                                 .iter()
-                                .map(|(ev, h)| serde_json::json!({"event": ev, "handler": h}))
+                                .map(|s| serde_json::json!({"type": s, "via_type_set": false}))
                                 .collect::<Vec<_>>(),
                         )?;
-                        ins_form.execute(params![
+                        ins_sub.execute(params![
                             REPO_DEFAULT,
-                            &owner,
-                            &form_name,
-                            &handlers_json,
+                            owner,
+                            &nm,
+                            &ev,
+                            &module,
+                            &proc_,
+                            &sources_json,
                         ])?;
-                        forms += 1;
+                        subs += 1;
+                    }
+                }
+
+                match edt_mdo::parse_mdo_datalinks_xml(&content) {
+                    Ok(edges) => {
+                        for edge in edges {
+                            ins_link.execute(params![
+                                REPO_DEFAULT,
+                                &full_name,
+                                &edge.from_path,
+                                &edge.to_object,
+                                edge.link_kind,
+                                edge.is_composite as i64,
+                                edge.is_universal as i64,
+                            ])?;
+                            links += 1;
+                        }
+                    }
+                    Err(e) => tracing::warn!("edt data_links {}: {}", mdo.display(), e),
+                }
+
+                // Формы: владелец — EDT-проект; одноимённые формы разных
+                // расширений — разные строки, обработчики не смешиваются.
+                let forms_dir = obj_dir.join("Forms");
+                if forms_dir.is_dir() {
+                    let type_folder = type_dir
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or_default();
+                    let owner_full = format!("{}.{}", type_folder, obj_name);
+                    if let Ok(fread) = std::fs::read_dir(&forms_dir) {
+                        for fe in fread.filter_map(|e| e.ok()) {
+                            let fdir = fe.path();
+                            if !fdir.is_dir() {
+                                continue;
+                            }
+                            let form_name = match fdir.file_name().and_then(|s| s.to_str()) {
+                                Some(s) => s.to_string(),
+                                None => continue,
+                            };
+                            let form_file = fdir.join("Form.form");
+                            if !form_file.is_file() {
+                                continue;
+                            }
+                            let fcontent = match std::fs::read_to_string(&form_file) {
+                                Ok(c) => c,
+                                Err(_) => continue,
+                            };
+                            let (decls, decls_complete) =
+                                edt_mdo::parse_mdo_form_handler_decls_checked(&fcontent);
+                            // Повреждённый Form.form: обрезанный список не
+                            // доказательство полноты — NULL даёт complete=false.
+                            let handlers_json = if decls_complete {
+                                Some(form_handlers_json(
+                                    repo_root,
+                                    owner,
+                                    &form_file,
+                                    &fdir.join("Module.bsl"),
+                                    &decls,
+                                ))
+                            } else {
+                                None
+                            };
+                            ins_form.execute(params![
+                                REPO_DEFAULT,
+                                owner,
+                                &owner_full,
+                                &form_name,
+                                &handlers_json,
+                            ])?;
+                            forms += 1;
+                        }
                     }
                 }
             }
         }
     }
-    drop(ins_obj);
     drop(ins_link);
     drop(ins_form);
     drop(ins_sub);
+
+    let objects = acc.len();
+    {
+        let mut ins_obj = conn.prepare(
+            "INSERT OR IGNORE INTO metadata_objects \
+             (repo, full_name, meta_type, name, synonym, attributes_json, sub_config) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )?;
+        for (full_name, o) in &acc {
+            let attributes_json = if o.structure.is_empty() {
+                None
+            } else {
+                Some(o.structure.to_json().to_string())
+            };
+            ins_obj.execute(params![
+                REPO_DEFAULT,
+                full_name,
+                &o.meta_type,
+                &o.name,
+                &o.synonym,
+                attributes_json,
+                &o.sub_config,
+            ])?;
+        }
+    }
     backfill_data_link_keys(conn)?;
     conn.execute("COMMIT", [])?;
 
     tracing::info!(
-        "edt metadata: {} объектов, {} рёбер data_links, {} форм, {} подписок (src={})",
+        "edt metadata: {} объектов, {} рёбер data_links, {} форм, {} подписок (проектов: {})",
         objects,
         links,
         forms,
         subs,
-        src_root.display()
+        roots.len()
     );
     Ok(())
+}
+
+/// handlers_json формы EDT: декларация (event/handler/call_type/владелец/
+/// исходный путь/диапазон декларации) + статус тела обработчика в модуле
+/// формы. Тело различаем честно: `found` (диапазон процедуры), `absent`
+/// (модуль полностью прочитан, процедуры нет), `unknown` (модуля нет или
+/// не читается — покрытие неполное). Порядок выполнения НЕ утверждаем:
+/// `execution_order_known=false`, порядок массива — порядок деклараций.
+fn form_handlers_json(
+    repo_root: &Path,
+    owner: &str,
+    form_file: &Path,
+    module_file: &Path,
+    decls: &[crate::xml::edt_mdo::FormHandlerDecl],
+) -> String {
+    let rel = |p: &Path| {
+        p.strip_prefix(repo_root)
+            .unwrap_or(p)
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+    let module_text = std::fs::read_to_string(module_file).ok();
+    let items: Vec<serde_json::Value> = decls
+        .iter()
+        .map(|d| {
+            let (body_status, body_coverage, body_range) = match &module_text {
+                None => ("unknown", "incomplete", serde_json::Value::Null),
+                Some(text) => match find_procedure_range(text, &d.handler) {
+                    BodyLookup::Found(s, e) => (
+                        "found",
+                        "complete",
+                        serde_json::json!({"start_line": s, "end_line": e}),
+                    ),
+                    BodyLookup::Absent => ("absent", "complete", serde_json::Value::Null),
+                    BodyLookup::Unknown => ("unknown", "incomplete", serde_json::Value::Null),
+                },
+            };
+            serde_json::json!({
+                "event": d.event,
+                "handler": d.handler,
+                "call_type": d.call_type,
+                "owner": owner,
+                "source_path": rel(form_file),
+                "declaration_range": {
+                    "start_line": d.declaration_start_line,
+                    "end_line": d.declaration_end_line,
+                },
+                "module_path": if module_text.is_some() {
+                    serde_json::Value::String(rel(module_file))
+                } else {
+                    serde_json::Value::Null
+                },
+                "body_status": body_status,
+                "body_coverage": body_coverage,
+                "body_range": body_range,
+                "execution_order_known": false,
+                "definition_proven": body_status == "found",
+                // Статический анализ не доказывает исполнение.
+                "execution_proven": false,
+            })
+        })
+        .collect();
+    serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// handlers_json формы Конфигуратора (Form.xml): та же честная схема, что
+/// EDT — владелец, декларация с диапазоном, статус тела по модулю формы.
+/// Модуль: `Ext/Form/Module.bsl` рядом с `Ext/Form.xml`, либо `Module.bsl`
+/// рядом с Form.xml. Модуля нет → unknown/incomplete, не found.
+fn configurator_form_handlers_json(
+    repo_root: &Path,
+    owner: &str,
+    form_xml: &Path,
+    handlers: &[crate::xml::forms::FormHandler],
+) -> String {
+    let dir = form_xml.parent().unwrap_or(form_xml);
+    let candidates = [
+        dir.join("Form").join("Module.bsl"),
+        dir.join("Module.bsl"),
+        dir.parent()
+            .map(|d| d.join("Module.bsl"))
+            .unwrap_or_default(),
+    ];
+    let module_file = candidates.iter().find(|c| c.is_file());
+    let decls: Vec<crate::xml::edt_mdo::FormHandlerDecl> = handlers
+        .iter()
+        .map(|h| crate::xml::edt_mdo::FormHandlerDecl {
+            event: h.event.clone(),
+            handler: h.handler.clone(),
+            call_type: None,
+            declaration_start_line: h.declaration_start_line,
+            declaration_end_line: h.declaration_end_line,
+        })
+        .collect();
+    form_handlers_json(
+        repo_root,
+        owner,
+        form_xml,
+        module_file.map(|c| c.as_path()).unwrap_or(&candidates[0]),
+        &decls,
+    )
+}
+
+/// Статус тела: Found(диапазон) / Absent (модуль прочитан, декларации нет) /
+/// Unknown (декларация есть, но метод незакрыт/повреждён — тело не доказано).
+enum BodyLookup {
+    Found(usize, usize),
+    Absent,
+    Unknown,
+}
+
+fn find_procedure_range(text: &str, name: &str) -> BodyLookup {
+    // Существующий tree-sitter BslParser в строгом audit-режиме: синтаксическая
+    // ошибка (незакрытый/повреждённый метод) — Unknown, а не найденное тело.
+    let parser = code_index_core::parser::bsl::BslParser::new();
+    let parsed = match parser.parse_for_audit(text) {
+        Ok(r) => r,
+        Err(_) => {
+            // Грамматика может споткнуться на валидном BSL (например, имя
+            // переменной «И» в цикле Для). Толерантный разбор того же
+            // BslParser + проверка явного закрытия и отсутствия вложенной
+            // декларации: незакрытый метод так не пройдёт.
+            use code_index_core::parser::LanguageParser;
+            let Ok(r) = parser.parse(text, "Module.bsl") else {
+                return BodyLookup::Unknown;
+            };
+            let name_lc = name.to_lowercase();
+            let lines: Vec<&str> = text.lines().collect();
+            for f in &r.functions {
+                if f.name.to_lowercase() != name_lc {
+                    continue;
+                }
+                let seg = &lines[(f.line_start - 1).min(lines.len())..f.line_end.min(lines.len())];
+                let closes = seg.last().is_some_and(|l| {
+                    let w = l.trim().to_lowercase();
+                    w.starts_with("конецпроцедуры")
+                        || w.starts_with("конецфункции")
+                        || w.starts_with("endprocedure")
+                        || w.starts_with("endfunction")
+                });
+                let nested = seg.iter().skip(1).any(|l| {
+                    let w = l.trim().to_lowercase();
+                    [
+                        "процедура ",
+                        "процедура\t",
+                        "функция ",
+                        "функция\t",
+                        "procedure ",
+                        "function ",
+                    ]
+                    .iter()
+                    .any(|k| w.starts_with(k))
+                });
+                // Сигнатура: скобки параметров закрываются до первого
+                // оператора (';' вне строк) — повреждённая сигнатура не пройдёт.
+                let mut depth = 0i32;
+                let mut sig_ok = false;
+                'sig: for l in seg.iter() {
+                    let mut in_str = false;
+                    for c in l.chars() {
+                        match c {
+                            '"' => in_str = !in_str,
+                            '(' if !in_str => depth += 1,
+                            ')' if !in_str => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    sig_ok = true;
+                                    break 'sig;
+                                }
+                            }
+                            ';' if !in_str && depth > 0 => break 'sig,
+                            _ => {}
+                        }
+                    }
+                }
+                let mut blocks = 0i32;
+                for l in seg.iter().skip(1) {
+                    let w = l.trim().to_lowercase();
+                    let first: String = w
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                    match first.as_str() {
+                        "если" | "для" | "пока" | "попытка" | "if" | "for" | "while" | "try" => {
+                            blocks += 1
+                        }
+                        "конецесли"
+                        | "конеццикла"
+                        | "конецпопытки"
+                        | "endif"
+                        | "enddo"
+                        | "endtry" => blocks -= 1,
+                        _ => {}
+                    }
+                }
+                return if closes && !nested && sig_ok && blocks == 0 {
+                    BodyLookup::Found(f.line_start, f.line_end)
+                } else {
+                    BodyLookup::Unknown
+                };
+            }
+            return BodyLookup::Unknown;
+        }
+    };
+    let name_lc = name.to_lowercase();
+    for f in &parsed.functions {
+        if f.name.to_lowercase() == name_lc {
+            return BodyLookup::Found(f.line_start, f.line_end);
+        }
+    }
+    BodyLookup::Absent
 }
 
 // ───────────────────────── Инкрементальное обновление ─────────────────────
@@ -673,24 +942,51 @@ fn rebuild_call_graph_subscription(conn: &rusqlite::Connection) -> Result<()> {
 
 /// Пересобрать слой `form_event` графа вызовов из таблицы `metadata_forms`.
 /// Идентично form_event-части `build_call_graph`.
+
+/// Ребро form_event: владелец расширения в ключе (одинаковые формы не
+/// сливаются); только found — form_event, absent/unknown — отдельная
+/// XML-декларация form_event_declared, не исполняемая связь.
+fn form_event_edge(
+    owner: Option<&str>,
+    owner_full_name: &str,
+    form_name: &str,
+    h: &serde_json::Value,
+) -> Option<(String, String, &'static str)> {
+    let event = h.get("event").and_then(|v| v.as_str()).unwrap_or("");
+    let handler = h.get("handler").and_then(|v| v.as_str()).unwrap_or("");
+    if event.is_empty() || handler.is_empty() {
+        return None;
+    }
+    let owner_key = owner.unwrap_or("owner-unknown");
+    let caller = format!("form::{owner_key}::{owner_full_name}::{form_name}::{event}");
+    let callee = format!("{owner_key}::{owner_full_name}::{form_name}::{handler}");
+    let call_type = if crate::form_evidence::definition_proven(owner, h) {
+        "form_event"
+    } else {
+        "form_event_declared"
+    };
+    Some((caller, callee, call_type))
+}
+
 fn rebuild_call_graph_form_event(conn: &rusqlite::Connection) -> Result<()> {
     let _ = conn.execute("ROLLBACK", []);
     conn.execute("BEGIN", [])?;
     conn.execute(
-        "DELETE FROM proc_call_graph WHERE repo = ? AND call_type = 'form_event'",
+        "DELETE FROM proc_call_graph WHERE repo = ? AND call_type IN ('form_event', 'form_event_declared')",
         params![REPO_DEFAULT],
     )?;
-    let rows: Vec<(String, String, String)> = {
+    let rows: Vec<(Option<String>, String, String, Option<String>)> = {
         let mut stmt = conn.prepare(
-            "SELECT owner_full_name, form_name, handlers_json \
+            "SELECT owner, owner_full_name, form_name, handlers_json \
              FROM metadata_forms WHERE repo = ?",
         )?;
         let mapped = stmt
             .query_map(params![REPO_DEFAULT], |r| {
                 Ok((
-                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -701,21 +997,30 @@ fn rebuild_call_graph_form_event(conn: &rusqlite::Connection) -> Result<()> {
         let mut insert = conn.prepare(
             "INSERT OR IGNORE INTO proc_call_graph \
              (repo, caller_proc_key, callee_proc_name, call_type) \
-             VALUES (?, ?, ?, 'form_event')",
+             VALUES (?, ?, ?, ?)",
         )?;
-        for (owner, form_name, handlers_json) in rows {
-            let parsed: Vec<serde_json::Value> =
-                serde_json::from_str(&handlers_json).unwrap_or_default();
-            for h in parsed {
-                let event = h.get("event").and_then(|v| v.as_str()).unwrap_or("");
-                let handler = h.get("handler").and_then(|v| v.as_str()).unwrap_or("");
-                if event.is_empty() || handler.is_empty() {
+        for (owner, owner_full_name, form_name, handlers_json) in rows {
+            // Повреждённый/NULL/не-массив handlers_json — не доказательство:
+            // ребра не выдумываем, форму пропускаем с предупреждением.
+            let parsed: Vec<serde_json::Value> = match handlers_json
+                .as_deref()
+                .and_then(|j| serde_json::from_str::<serde_json::Value>(j).ok())
+            {
+                Some(serde_json::Value::Array(a)) => a,
+                _ => {
+                    tracing::warn!(
+                        "form_event: handlers_json повреждён/NULL/не массив: {owner_full_name}/{form_name}"
+                    );
                     continue;
                 }
-                let caller_key = format!("form::{}::{}::{}", owner, form_name, event);
-                let callee_name = format!("{}::{}::{}", owner, form_name, handler);
-                insert.execute(params![REPO_DEFAULT, caller_key, callee_name])?;
-                form_count += 1;
+            };
+            for h in &parsed {
+                if let Some((caller, callee, call_type)) =
+                    form_event_edge(owner.as_deref(), &owner_full_name, &form_name, h)
+                {
+                    insert.execute(params![REPO_DEFAULT, caller, callee, call_type])?;
+                    form_count += 1;
+                }
             }
         }
     }
@@ -981,23 +1286,34 @@ fn update_metadata_forms_for_file(
     };
     let _ = conn.execute("ROLLBACK", []);
     conn.execute("BEGIN", [])?;
+    let form_owner = form_owner_from_path(repo_root, form_xml_path);
+    // Legacy-строка с owner=NULL — тот же объект до миграции: известный
+    // владелец её заменяет, иначе форма дублируется призраком.
     conn.execute(
-        "DELETE FROM metadata_forms WHERE repo = ? AND owner_full_name = ? AND form_name = ?",
-        params![REPO_DEFAULT, &owner_full, &form_name],
+        "DELETE FROM metadata_forms \
+         WHERE repo = ? AND (owner = ? OR owner IS NULL) AND owner_full_name = ? AND form_name = ?",
+        params![REPO_DEFAULT, &form_owner, &owner_full, &form_name],
     )?;
     if form_xml_path.is_file() {
         match parse_form_file(form_xml_path) {
             Ok(handlers) => {
-                let handlers_json = serde_json::to_string(
-                    &handlers
-                        .iter()
-                        .map(|h| serde_json::json!({"event": h.event, "handler": h.handler}))
-                        .collect::<Vec<_>>(),
-                )?;
+                let handlers_json = configurator_form_handlers_json(
+                    repo_root,
+                    &form_owner,
+                    form_xml_path,
+                    &handlers,
+                );
                 conn.execute(
                     "INSERT OR IGNORE INTO metadata_forms \
-                     (repo, owner_full_name, form_name, handlers_json) VALUES (?, ?, ?, ?)",
-                    params![REPO_DEFAULT, &owner_full, &form_name, &handlers_json],
+                     (repo, owner, owner_full_name, form_name, handlers_json) \
+                     VALUES (?, ?, ?, ?, ?)",
+                    params![
+                        REPO_DEFAULT,
+                        &form_owner,
+                        &owner_full,
+                        &form_name,
+                        &handlers_json
+                    ],
                 )?;
             }
             Err(e) => tracing::warn!(
@@ -1032,6 +1348,15 @@ fn update_event_subscription_for_file(
     // (призрак прежнего имени). Вместо этого пересобираем подписки этого
     // владельца с диска — как полная индексация, но только его каталоги.
     let owner = owner_from_path(repo_root, xml_path);
+    // NULL can mean migrated legacy data OR a real noncanonical source.
+    // A same-name known owner cannot establish which it is. Reconcile every
+    // subscription against disk in one transaction instead of guessing.
+    let rebuild_all = owner.is_some()
+        && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM event_subscriptions WHERE repo = ? AND owner IS NULL)",
+            params![REPO_DEFAULT],
+            |row| row.get::<_, bool>(0),
+        )?;
     // Каталоги владельца собираем тем же обходом, что полная индексация
     // (WalkDir depth <= 4 + owner_from_path): неканонические вложенные
     // каталоги и owner=None не теряют строки чужих каталогов.
@@ -1050,7 +1375,7 @@ fn update_event_subscription_for_file(
         {
             continue;
         }
-        if owner_from_path(repo_root, path) == owner {
+        if rebuild_all || owner_from_path(repo_root, path) == owner {
             paths.push(path.to_path_buf());
         }
     }
@@ -1073,7 +1398,7 @@ fn update_event_subscription_for_file(
             }
         };
         match parse_event_subscription_xml(content) {
-            Ok(Some(sub)) => subs.push(sub),
+            Ok(Some(sub)) => subs.push((owner_from_path(repo_root, path), sub)),
             // Preserve full-index semantics for readable malformed/non-subscription XML.
             Ok(None) => {}
             Err(e) => tracing::warn!("parse_event_subscription_xml({}): {}", path.display(), e),
@@ -1082,21 +1407,28 @@ fn update_event_subscription_for_file(
     // RAII rollback if delete/insert/commit fails. Do not roll back any
     // caller transaction; if one exists, beginning this replacement fails.
     let transaction = conn.unchecked_transaction()?;
-    transaction.execute(
-        "DELETE FROM event_subscriptions WHERE repo = ? AND owner IS ?",
-        params![REPO_DEFAULT, &owner],
-    )?;
+    if rebuild_all {
+        transaction.execute(
+            "DELETE FROM event_subscriptions WHERE repo = ?",
+            params![REPO_DEFAULT],
+        )?;
+    } else {
+        transaction.execute(
+            "DELETE FROM event_subscriptions WHERE repo = ? AND owner IS ?",
+            params![REPO_DEFAULT, &owner],
+        )?;
+    }
     {
         let mut stmt = transaction.prepare(
             "INSERT OR IGNORE INTO event_subscriptions \
              (repo, owner, name, event, handler_module, handler_proc, sources_json) \
              VALUES (?, ?, ?, ?, ?, ?, ?)",
         )?;
-        for sub in &subs {
+        for (sub_owner, sub) in &subs {
             let sources_json = subscription_sources_json(sub)?;
             stmt.execute(params![
                 REPO_DEFAULT,
-                &owner,
+                sub_owner,
                 &sub.name,
                 &sub.event,
                 &sub.handler_module,
@@ -1142,7 +1474,7 @@ pub fn run_incremental_extras(
     // Корневые объектные XML ВСЕХ типов верхнего уровня (надмножество object_xmls)
     // для точечного upsert перечня/синонима/владельца. Только changed (см. ниже).
     let mut all_object_xmls: Vec<&std::path::PathBuf> = Vec::new();
-    let mut form_xmls: Vec<&std::path::PathBuf> = Vec::new();
+    let mut form_xmls: Vec<std::path::PathBuf> = Vec::new();
     let mut sub_xmls: Vec<&std::path::PathBuf> = Vec::new();
     // Источники data_links конфиг-уровня / role_rights изменились в этом батче.
     // Они лежат вне OBJECT_FOLDERS и не привязаны к одному объекту → при
@@ -1168,6 +1500,29 @@ pub fn run_incremental_extras(
         }
         if ext.eq_ignore_ascii_case("bsl") {
             bsl_paths.push(p);
+            if fname == "Module.bsl" {
+                // Form evidence depends on both XML and module bytes. Refresh
+                // on module edits/deletes even when Form.xml itself is unchanged.
+                for dir in p.ancestors().skip(1).take(3) {
+                    for xml in [dir.join("Form.xml"), dir.join("Ext/Form.xml")] {
+                        if !xml.is_file() || decode_form_path(repo_root, &xml).is_none() {
+                            continue;
+                        }
+                        let parent = xml.parent().unwrap_or(&xml);
+                        let module_paths = [
+                            parent.join("Form/Module.bsl"),
+                            parent.join("Module.bsl"),
+                            parent
+                                .parent()
+                                .map(|d| d.join("Module.bsl"))
+                                .unwrap_or_default(),
+                        ];
+                        if module_paths.iter().any(|m| m == p) && !form_xmls.contains(&xml) {
+                            form_xmls.push(xml);
+                        }
+                    }
+                }
+            }
         } else if fname == "ConfigDumpInfo.xml" {
             // Опись выгрузки области — триггер сверки реестра config_manifest
             // (Фаза 3). Область = каталог описи (рядом с Configuration.xml).
@@ -1180,7 +1535,9 @@ pub fn run_incremental_extras(
                 }
             }
         } else if fname == "Form.xml" {
-            form_xmls.push(p);
+            if !form_xmls.contains(p) {
+                form_xmls.push(p.clone());
+            }
         } else if p
             .parent()
             .and_then(|d| d.file_name())
@@ -1429,17 +1786,18 @@ fn build_call_graph(conn: &rusqlite::Connection) -> Result<()> {
     // SQLite до 3.45 не имеет чистого parsed-JSON для array-iteration,
     // поэтому обрабатываем построчно через rusqlite.
     let mut form_count = 0usize;
-    let rows: Vec<(String, String, String)> = {
+    let rows: Vec<(Option<String>, String, String, Option<String>)> = {
         let mut stmt = conn.prepare(
-            "SELECT owner_full_name, form_name, handlers_json \
+            "SELECT owner, owner_full_name, form_name, handlers_json \
              FROM metadata_forms WHERE repo = ?",
         )?;
         let mapped = stmt
             .query_map(params![REPO_DEFAULT], |r| {
                 Ok((
-                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1450,21 +1808,30 @@ fn build_call_graph(conn: &rusqlite::Connection) -> Result<()> {
         let mut insert = conn.prepare(
             "INSERT OR IGNORE INTO proc_call_graph \
              (repo, caller_proc_key, callee_proc_name, call_type) \
-             VALUES (?, ?, ?, 'form_event')",
+             VALUES (?, ?, ?, ?)",
         )?;
-        for (owner, form_name, handlers_json) in rows {
-            let parsed: Vec<serde_json::Value> =
-                serde_json::from_str(&handlers_json).unwrap_or_default();
-            for h in parsed {
-                let event = h.get("event").and_then(|v| v.as_str()).unwrap_or("");
-                let handler = h.get("handler").and_then(|v| v.as_str()).unwrap_or("");
-                if event.is_empty() || handler.is_empty() {
+        for (owner, owner_full_name, form_name, handlers_json) in rows {
+            // Повреждённый/NULL/не-массив handlers_json — не доказательство:
+            // ребра не выдумываем, форму пропускаем с предупреждением.
+            let parsed: Vec<serde_json::Value> = match handlers_json
+                .as_deref()
+                .and_then(|j| serde_json::from_str::<serde_json::Value>(j).ok())
+            {
+                Some(serde_json::Value::Array(a)) => a,
+                _ => {
+                    tracing::warn!(
+                        "form_event: handlers_json повреждён/NULL/не массив: {owner_full_name}/{form_name}"
+                    );
                     continue;
                 }
-                let caller_key = format!("form::{}::{}::{}", owner, form_name, event);
-                let callee_name = format!("{}::{}::{}", owner, form_name, handler);
-                insert.execute(params![REPO_DEFAULT, caller_key, callee_name])?;
-                form_count += 1;
+            };
+            for h in &parsed {
+                if let Some((caller, callee, call_type)) =
+                    form_event_edge(owner.as_deref(), &owner_full_name, &form_name, h)
+                {
+                    insert.execute(params![REPO_DEFAULT, caller, callee, call_type])?;
+                    form_count += 1;
+                }
             }
         }
     }
@@ -3479,12 +3846,8 @@ fn index_metadata_forms(repo_root: &Path, conn: &rusqlite::Connection) -> Result
         params![REPO_DEFAULT],
     )?;
     let mut stmt = conn.prepare(
-        // INSERT OR IGNORE — заимствованные формы (одинаковый owner+form_name
-        // в base/ и в extensions/<EF_X>/) дают UNIQUE-конфликт; считаем
-        // что приоритет за первой записью (обычно base, поскольку
-        // multi-config обход начинается от корня и base/ обычно идёт раньше).
-        "INSERT OR IGNORE INTO metadata_forms (repo, owner_full_name, form_name, handlers_json) \
-         VALUES (?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO metadata_forms \
+         (repo, owner, owner_full_name, form_name, handlers_json) VALUES (?, ?, ?, ?, ?)",
     )?;
 
     for entry in WalkDir::new(repo_root)
@@ -3512,14 +3875,12 @@ fn index_metadata_forms(repo_root: &Path, conn: &rusqlite::Connection) -> Result
                 continue;
             }
         };
-        let handlers_json = serde_json::to_string(
-            &handlers
-                .iter()
-                .map(|h| serde_json::json!({"event": h.event, "handler": h.handler}))
-                .collect::<Vec<_>>(),
-        )?;
+        let form_owner = form_owner_from_path(repo_root, path);
+        let handlers_json =
+            configurator_form_handlers_json(repo_root, &form_owner, path, &handlers);
         stmt.execute(params![
             REPO_DEFAULT,
+            &form_owner,
             &owner_full,
             &form_name,
             &handlers_json,
@@ -4246,6 +4607,689 @@ mod tests {
             .unwrap()
             .write_all(content.as_bytes())
             .unwrap();
+    }
+
+    #[test]
+    fn edt52_handler_body_unknown_without_module() {
+        let tmp = TempDir::new().unwrap();
+        let decls = vec![crate::xml::edt_mdo::FormHandlerDecl {
+            event: "ПриОткрытии".into(),
+            handler: "ПриОткрытии".into(),
+            call_type: Some("After".into()),
+            declaration_start_line: 2,
+            declaration_end_line: 2,
+        }];
+        let j: serde_json::Value = serde_json::from_str(&form_handlers_json(
+            tmp.path(),
+            "extensions/ExtA",
+            &tmp.path().join("Form.form"),
+            &tmp.path().join("Module.bsl"),
+            &decls,
+        ))
+        .unwrap();
+        assert_eq!(j[0]["body_status"], "unknown");
+        assert_eq!(j[0]["body_coverage"], "incomplete");
+        assert_eq!(j[0]["module_path"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn edt52_two_extensions_same_form_keep_owners_and_body_status() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        // База + два расширения, одноимённая форма одного объекта.
+        for (proj, belonging, handler, call, module) in [
+            (
+                "base",
+                None,
+                "ПриОткрытии",
+                None,
+                Some("Процедура ПриОткрытии()\nКонецПроцедуры"),
+            ),
+            (
+                "extensions/ExtA",
+                Some("Adopted"),
+                "ExtA_ПриОткрытииПеред",
+                Some("Before"),
+                Some("Процедура ExtA_ПриОткрытииПеред()\nКонецПроцедуры"),
+            ),
+            (
+                "extensions/ExtB",
+                Some("Adopted"),
+                "ExtB_ПриОткрытииПосле",
+                Some("After"),
+                Some("Процедура ДругоеИмя()\nКонецПроцедуры"),
+            ),
+        ] {
+            let src = repo.join(proj).join("src");
+            write(
+                &src.join("Configuration/Configuration.mdo"),
+                "<mdclass:Configuration><name>Конфигурация</name></mdclass:Configuration>",
+            );
+            let bel = belonging
+                .map(|b| format!("<objectBelonging>{b}</objectBelonging>"))
+                .unwrap_or_default();
+            write(
+                &src.join("Catalogs/Контрагенты/Контрагенты.mdo"),
+                &format!("<mdclass:Catalog><name>Контрагенты</name>{bel}<attributes><name>Сумма</name>{bel}<type><types>Number</types><numberQualifiers><precision>15</precision><scale>2</scale></numberQualifiers></type></attributes></mdclass:Catalog>"),
+            );
+            let call = call
+                .map(|c| format!("<callType>{c}</callType>"))
+                .unwrap_or_default();
+            write(
+                &src.join("Catalogs/Контрагенты/Forms/ФормаЭлемента/Form.form"),
+                &format!("<form:Form>\n<handlers><event>OnOpen</event><name>{handler}</name>{call}</handlers>\n</form:Form>"),
+            );
+            if let Some(m) = module {
+                write(
+                    &src.join("Catalogs/Контрагенты/Forms/ФормаЭлемента/Module.bsl"),
+                    m,
+                );
+            }
+        }
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let conn = storage.conn();
+        let mut stmt = conn
+            .prepare("SELECT owner, handlers_json FROM metadata_forms ORDER BY owner")
+            .unwrap();
+        let rows: Vec<(Option<String>, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows.len(), 3, "владельцы не смешиваются: {rows:?}");
+        let by_owner: std::collections::HashMap<_, _> = rows
+            .iter()
+            .map(|(o, j)| {
+                (
+                    o.clone().unwrap_or_default(),
+                    serde_json::from_str::<serde_json::Value>(j).unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(by_owner["base"][0]["handler"], "ПриОткрытии");
+        assert_eq!(by_owner["base"][0]["body_status"], "found");
+        assert_eq!(by_owner["extensions/ExtA"][0]["call_type"], "Before");
+        assert_eq!(by_owner["extensions/ExtA"][0]["owner"], "extensions/ExtA");
+        assert!(by_owner["extensions/ExtA"][0]["source_path"]
+            .as_str()
+            .unwrap()
+            .contains("ExtA"));
+        assert_eq!(
+            by_owner["extensions/ExtA"][0]["declaration_range"]["start_line"],
+            2
+        );
+        // Модуль полностью прочитан, тела нет — absent, не unknown.
+        assert_eq!(by_owner["extensions/ExtB"][0]["body_status"], "absent");
+        assert_eq!(by_owner["extensions/ExtB"][0]["body_coverage"], "complete");
+        assert_eq!(
+            by_owner["extensions/ExtB"][0]["execution_order_known"],
+            false
+        );
+        // Структура: принадлежность по владельцам + Number.
+        let attrs: String = conn.query_row("SELECT attributes_json FROM metadata_objects WHERE full_name='Catalog.Контрагенты'", [], |r| r.get(0)).unwrap();
+        let j: serde_json::Value = serde_json::from_str(&attrs).unwrap();
+        assert_eq!(j["belonging_by_owner"]["extensions/ExtA"], "Adopted");
+        assert_eq!(j["attributes"][0]["number_precision"], 15);
+        assert_eq!(j["attributes"][0]["number_scale"], 2);
+    }
+
+    fn edt52_decl(handler: &str) -> Vec<crate::xml::edt_mdo::FormHandlerDecl> {
+        vec![crate::xml::edt_mdo::FormHandlerDecl {
+            event: "OnOpen".into(),
+            handler: handler.into(),
+            call_type: Some("After".into()),
+            declaration_start_line: 2,
+            declaration_end_line: 2,
+        }]
+    }
+
+    #[test]
+    fn edt52r_tab_and_spaces_bsl_body_found() {
+        let tmp = TempDir::new().unwrap();
+        let module = tmp.path().join("Module.bsl");
+        write(
+            &module,
+            "&НаКлиенте\nПроцедура\tПриОткрытии  (Отказ)\n\tСообщить(1);\nКонецПроцедуры\n",
+        );
+        let j: serde_json::Value = serde_json::from_str(&form_handlers_json(
+            tmp.path(),
+            "ExtA",
+            &tmp.path().join("Form.form"),
+            &module,
+            &edt52_decl("ПриОткрытии"),
+        ))
+        .unwrap();
+        assert_eq!(j[0]["body_status"], "found", "{j}");
+        assert_eq!(j[0]["body_range"]["start_line"], 2);
+        assert_eq!(j[0]["body_range"]["end_line"], 4);
+        // Декларация без доказанного тела не становится исполняемым вызовом.
+        assert_eq!(j[0]["definition_proven"], true);
+        assert_eq!(j[0]["execution_proven"], false);
+    }
+
+    #[test]
+    fn edt52r_unclosed_or_damaged_method_is_unknown_not_found() {
+        let tmp = TempDir::new().unwrap();
+        for (name, text) in [
+            ("unclosed", "Процедура ПриОткрытии()\nСообщить(1);\n"),
+            (
+                "damaged",
+                "Процедура ПриОткрытии(\nСообщить(1);\nКонецПроцедуры\n",
+            ),
+            (
+                "nested_unclosed",
+                "Процедура ПриОткрытии()\nЕсли Истина Тогда\nКонецПроцедуры\n",
+            ),
+        ] {
+            let module = tmp.path().join(format!("{name}.bsl"));
+            write(&module, text);
+            let j: serde_json::Value = serde_json::from_str(&form_handlers_json(
+                tmp.path(),
+                "ExtA",
+                &tmp.path().join("Form.form"),
+                &module,
+                &edt52_decl("ПриОткрытии"),
+            ))
+            .unwrap();
+            assert_eq!(j[0]["body_status"], "unknown", "{name}: {j}");
+            assert_eq!(j[0]["body_coverage"], "incomplete", "{name}");
+            assert_eq!(j[0]["execution_proven"], false, "{name}");
+        }
+    }
+
+    #[test]
+    fn edt52r_declaration_without_body_not_proven_execution() {
+        let tmp = TempDir::new().unwrap();
+        let module = tmp.path().join("Module.bsl");
+        write(&module, "Процедура ДругоеИмя()\nКонецПроцедуры\n");
+        let j: serde_json::Value = serde_json::from_str(&form_handlers_json(
+            tmp.path(),
+            "ExtA",
+            &tmp.path().join("Form.form"),
+            &module,
+            &edt52_decl("ПриОткрытии"),
+        ))
+        .unwrap();
+        assert_eq!(j[0]["body_status"], "absent");
+        assert_eq!(j[0]["execution_proven"], false);
+        assert_eq!(j[0]["execution_order_known"], false);
+    }
+
+    #[test]
+    fn edt52f_loop_body_found_and_unclosed_before_next_unknown() {
+        let tmp = TempDir::new().unwrap();
+        let m1 = tmp.path().join("Loop.bsl");
+        write(&m1, "Процедура Обработчик()\nДля И = 1 По 2 Цикл\nСообщить(И);\nКонецЦикла;\nКонецПроцедуры\n");
+        let j: serde_json::Value = serde_json::from_str(&form_handlers_json(
+            tmp.path(),
+            "ExtA",
+            &tmp.path().join("Form.form"),
+            &m1,
+            &edt52_decl("Обработчик"),
+        ))
+        .unwrap();
+        assert_eq!(j[0]["body_status"], "found", "{j}");
+        assert_eq!(j[0]["body_range"]["start_line"], 1);
+        assert_eq!(j[0]["body_range"]["end_line"], 5);
+        assert_eq!(j[0]["definition_proven"], true);
+        assert_eq!(
+            j[0]["execution_proven"], false,
+            "статика не доказывает исполнение"
+        );
+        let m2 = tmp.path().join("Unclosed.bsl");
+        write(
+            &m2,
+            "Процедура Обработчик()\nСообщить(1);\nПроцедура Другая()\nКонецПроцедуры\n",
+        );
+        let j: serde_json::Value = serde_json::from_str(&form_handlers_json(
+            tmp.path(),
+            "ExtA",
+            &tmp.path().join("Form.form"),
+            &m2,
+            &edt52_decl("Обработчик"),
+        ))
+        .unwrap();
+        assert_eq!(j[0]["body_status"], "unknown", "{j}");
+        assert_eq!(j[0]["body_coverage"], "incomplete");
+        assert_eq!(j[0]["definition_proven"], false);
+        assert_eq!(j[0]["execution_proven"], false);
+    }
+
+    #[test]
+    fn edt52f_multiline_signature_and_parens_in_string() {
+        let tmp = TempDir::new().unwrap();
+        let m = tmp.path().join("Module.bsl");
+        write(&m, "Процедура Обработчик(\n    Параметр = \"(не скобка)\")\nСообщить(\")((\");\nКонецПроцедуры\n");
+        let j: serde_json::Value = serde_json::from_str(&form_handlers_json(
+            tmp.path(),
+            "ExtA",
+            &tmp.path().join("Form.form"),
+            &m,
+            &edt52_decl("Обработчик"),
+        ))
+        .unwrap();
+        assert_eq!(j[0]["body_status"], "found", "{j}");
+        assert_eq!(j[0]["body_range"]["start_line"], 1);
+        assert_eq!(j[0]["body_range"]["end_line"], 4);
+    }
+
+    #[test]
+    fn edt52f_form_event_graph_owner_and_declared_edges() {
+        let tmp = TempDir::new().unwrap();
+        let mut storage = fresh_storage(&tmp);
+        let conn = storage.conn();
+        for (owner, status) in [
+            ("extensions/ExtA", "found"),
+            ("extensions/ExtB", "absent"),
+            ("extensions/ExtC", "unknown"),
+        ] {
+            let hj = serde_json::json!([{
+                "event":"OnOpen", "handler":"ПриОткрытии", "owner":owner,
+                "source_path":format!("{owner}/Catalogs/X/Forms/F/Form.form"),
+                "declaration_range":{"start_line":1,"end_line":2},
+                "module_path":format!("{owner}/Catalogs/X/Forms/F/Module.bsl"),
+                "body_status":status,
+                "body_coverage":if status == "unknown" { "incomplete" } else { "complete" },
+                "body_range":if status == "found" { serde_json::json!({"start_line":1,"end_line":4}) } else { serde_json::Value::Null },
+                "definition_proven":status == "found"
+            }]).to_string();
+            conn.execute("INSERT INTO metadata_forms (repo, owner, owner_full_name, form_name, handlers_json) VALUES ('default', ?1, 'Catalog.Товары', 'ФормаЭлемента', ?2)", params![owner, hj]).unwrap();
+        }
+        rebuild_call_graph_form_event(conn).unwrap();
+        let rows: Vec<(String, String, String)> = {
+            let mut st = conn.prepare("SELECT caller_proc_key, callee_proc_name, call_type FROM proc_call_graph ORDER BY caller_proc_key").unwrap();
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(rows.len(), 3, "одинаковые формы не сливаются: {rows:?}");
+        assert!(
+            rows.iter().all(|(c, _, _)| c.contains("extensions/Ext")),
+            "{rows:?}"
+        );
+        let found = rows.iter().find(|(c, _, _)| c.contains("ExtA")).unwrap();
+        assert_eq!(found.2, "form_event");
+        for ext in ["ExtB", "ExtC"] {
+            let r = rows.iter().find(|(c, _, _)| c.contains(ext)).unwrap();
+            assert_eq!(
+                r.2, "form_event_declared",
+                "absent/unknown не исполняемая связь: {r:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn edt56_configurator_form_full_incremental_honest_schema() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        // База: тело есть. Расширение: та же форма, тела нет в модуле.
+        for (prefix, module) in [
+            ("", "Процедура ПриОткрытии()\nКонецПроцедуры\n"),
+            ("extensions/ExtA/", "Процедура Другая()\nКонецПроцедуры\n"),
+        ] {
+            write(&repo.join(format!("{prefix}Catalogs/Товары/Forms/ФормаЭлемента/Ext/Form.xml")),
+                "<Form>\n<Events>\n<Event name=\"ПриОткрытии\">ПриОткрытии</Event>\n</Events>\n</Form>");
+            write(
+                &repo.join(format!(
+                    "{prefix}Catalogs/Товары/Forms/ФормаЭлемента/Ext/Form/Module.bsl"
+                )),
+                module,
+            );
+        }
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let read = |st: &Storage| -> Vec<(String, serde_json::Value)> {
+            let conn = st.conn();
+            let mut q = conn
+                .prepare("SELECT owner, handlers_json FROM metadata_forms ORDER BY owner")
+                .unwrap();
+            q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .unwrap()
+                .map(|r| {
+                    let (o, j) = r.unwrap();
+                    (o, serde_json::from_str(&j).unwrap())
+                })
+                .collect()
+        };
+        let rows = read(&storage);
+        assert_eq!(rows.len(), 2, "владельцы не смешаны: {rows:?}");
+        assert_eq!(rows[0].1[0]["owner"], "");
+        assert_eq!(rows[0].1[0]["body_status"], "found", "{rows:?}");
+        assert_eq!(rows[0].1[0]["definition_proven"], true);
+        assert_eq!(rows[0].1[0]["execution_proven"], false);
+        assert!(rows[0].1[0]["call_type"].is_null());
+        assert!(
+            rows[0].1[0]["declaration_range"]["start_line"]
+                .as_u64()
+                .unwrap()
+                >= 1
+        );
+        assert_eq!(rows[1].0, "extensions/ExtA");
+        assert_eq!(rows[1].1[0]["owner"], "extensions/ExtA");
+        assert_eq!(
+            rows[1].1[0]["body_status"], "absent",
+            "отсутствие не found: {rows:?}"
+        );
+        assert_eq!(rows[1].1[0]["definition_proven"], false);
+        // Граф full: found — form_event, absent — declared, владельцы в ключах.
+        let edges: Vec<(String, String)> = {
+            let conn = storage.conn();
+            let mut q = conn.prepare("SELECT caller_proc_key, call_type FROM proc_call_graph WHERE call_type LIKE 'form_event%' ORDER BY caller_proc_key").unwrap();
+            q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        assert!(
+            edges
+                .iter()
+                .any(|(c, t)| t == "form_event" && !c.contains("ExtA")),
+            "{edges:?}"
+        );
+        assert!(
+            edges
+                .iter()
+                .any(|(c, t)| t == "form_event_declared" && c.contains("ExtA")),
+            "{edges:?}"
+        );
+        // Инкремент: тот же Form.xml расширения → та же честная схема.
+        let form_xml =
+            repo.join("extensions/ExtA/Catalogs/Товары/Forms/ФормаЭлемента/Ext/Form.xml");
+        run_incremental_extras(&repo, &mut storage, &[form_xml], &[]).unwrap();
+        let rows2 = read(&storage);
+        assert_eq!(rows2, rows, "incremental == full");
+    }
+
+    #[test]
+    fn independent_form_graph_requires_evidence_not_status_marker() {
+        let h = serde_json::json!({
+            "event":"OnOpen", "handler":"H", "owner":"extensions/ExtA",
+            "body_status":"found"
+        });
+        let e = form_event_edge(Some("extensions/ExtA"), "Documents.X", "F", &h).unwrap();
+        assert_eq!(e.2, "form_event_declared", "{e:?}");
+        let full = serde_json::json!({
+            "event":"OnOpen","handler":"H","owner":"extensions/ExtA","body_status":"found",
+            "source_path":"extensions/ExtA/Documents/X/Forms/F/Form.form",
+            "module_path":"extensions/ExtA/Documents/X/Forms/F/Module.bsl",
+            "declaration_range":{"start_line":1,"end_line":3},
+            "body_range":{"start_line":1,"end_line":9},
+            "body_coverage":"complete","definition_proven":true,"execution_proven":false
+        });
+        for owner in [None, Some("extensions/ExtB")] {
+            let e = form_event_edge(owner, "Documents.X", "F", &full).unwrap();
+            assert_eq!(e.2, "form_event_declared", "{e:?}");
+        }
+        let e = form_event_edge(Some("extensions/ExtA"), "Documents.X", "F", &full).unwrap();
+        assert_eq!(e.2, "form_event", "{e:?}");
+    }
+
+    #[test]
+    fn edt56_graph_corrupt_handlers_no_edge() {
+        let tmp = TempDir::new().unwrap();
+        let storage = fresh_storage(&tmp);
+        let conn = storage.conn();
+        for (owner, hj) in [("", "{broken"), ("extensions/ExtA", "{\"x\":1}")] {
+            conn.execute("INSERT INTO metadata_forms (repo, owner, owner_full_name, form_name, handlers_json) VALUES ('default', ?1, 'Catalog.Товары', 'ФормаЭлемента', ?2)", params![owner, hj]).unwrap();
+        }
+        // NULL handlers_json: граф не падает и не выдумывает ребро.
+        conn.execute("INSERT INTO metadata_forms (repo, owner, owner_full_name, form_name, handlers_json) VALUES ('default', 'extensions/ExtB', 'Catalog.Товары', 'ФормаЭлемента', NULL)", []).unwrap();
+        rebuild_call_graph_form_event(conn).unwrap();
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM proc_call_graph WHERE call_type LIKE 'form_event%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn independent_muse_unknown_subscription_collision_survives() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        let base = repo.join("EventSubscriptions/Same.xml");
+        let unknown = repo.join("noncanonical/EventSubscriptions/Same.xml");
+        let xml = |handler: &str| {
+            format!(
+                r#"<MetaDataObject><EventSubscription><Properties><Name>Same</Name>
+<Source><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type></Source>
+<Event>OnWrite</Event><Handler>Mod.{handler}</Handler>
+</Properties></EventSubscription></MetaDataObject>"#
+            )
+        };
+        write(&base, &xml("Base"));
+        write(&unknown, &xml("Unknown"));
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let count = |storage: &Storage| -> i64 {
+            storage
+                .conn()
+                .query_row(
+                    "SELECT COUNT(*) FROM event_subscriptions WHERE name='Same'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(count(&storage), 2);
+        write(&base, &xml("BaseChanged"));
+        run_incremental_extras(&repo, &mut storage, &[base], &[]).unwrap();
+        assert_eq!(
+            count(&storage),
+            2,
+            "known owner's update must preserve real unknown-owner subscription"
+        );
+    }
+
+    #[test]
+    fn independent_muse_deleted_form_module_no_stale_proof() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        let form = repo.join("Catalogs/X/Forms/F/Ext/Form.xml");
+        let module = repo.join("Catalogs/X/Forms/F/Ext/Form/Module.bsl");
+        write(
+            &form,
+            "<Form><Events><Event name=\"ПриОткрытии\">ПриОткрытии</Event></Events></Form>",
+        );
+        write(&module, "Процедура ПриОткрытии()\nКонецПроцедуры\n");
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let status = |storage: &Storage| -> String {
+            let raw: String = storage
+                .conn()
+                .query_row("SELECT handlers_json FROM metadata_forms", [], |r| r.get(0))
+                .unwrap();
+            let handlers: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            handlers[0]["body_status"].as_str().unwrap().to_string()
+        };
+        assert_eq!(status(&storage), "found");
+        std::fs::remove_file(&module).unwrap();
+        run_incremental_extras(&repo, &mut storage, &[], &[module]).unwrap();
+        assert_eq!(
+            status(&storage),
+            "unknown",
+            "removed module cannot retain found proof"
+        );
+    }
+
+    #[test]
+    fn integration_legacy_null_owner_ghost_removed_by_incremental() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        write(
+            &repo.join("Catalogs/Товары/Forms/ФормаЭлемента/Ext/Form.xml"),
+            "<Form>\n<Events>\n<Event name=\"ПриОткрытии\">ПриОткрытии</Event>\n</Events>\n</Form>",
+        );
+        write(
+            &repo.join("Catalogs/Товары/Forms/ФормаЭлемента/Ext/Form/Module.bsl"),
+            "Процедура ПриОткрытии()\nКонецПроцедуры\n",
+        );
+        let mut storage = fresh_storage(&tmp);
+        // Legacy-строка старого индекса: владелец неизвестен.
+        storage.conn().execute(
+            "INSERT INTO metadata_forms (repo, owner, owner_full_name, form_name, handlers_json) VALUES ('default', NULL, 'Catalogs.Товары', 'ФормаЭлемента', '[{\"event\":\"ПриОткрытии\",\"handler\":\"ПриОткрытии\"}]')",
+            []).unwrap();
+        let form_xml = repo.join("Catalogs/Товары/Forms/ФормаЭлемента/Ext/Form.xml");
+        run_incremental_extras(&repo, &mut storage, &[form_xml], &[]).unwrap();
+        let owners: Vec<Option<String>> = {
+            let conn = storage.conn();
+            let mut q = conn
+                .prepare("SELECT owner FROM metadata_forms ORDER BY owner")
+                .unwrap();
+            q.query_map([], |r| r.get(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        assert_eq!(
+            owners,
+            vec![Some(String::new())],
+            "NULL-призрак не дублирует форму: {owners:?}"
+        );
+    }
+
+    #[test]
+    fn integration_sibling_extension_forms_not_base() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        for ext in ["ExtA", "ExtB"] {
+            write(&repo.join(format!("{ext}/Catalogs/Товары/Forms/ФормаЭлемента/Ext/Form.xml")),
+                "<Form>\n<Events>\n<Event name=\"ПриОткрытии\">ПриОткрытии</Event>\n</Events>\n</Form>");
+            write(
+                &repo.join(format!(
+                    "{ext}/Catalogs/Товары/Forms/ФормаЭлемента/Ext/Form/Module.bsl"
+                )),
+                "Процедура ПриОткрытии()\nКонецПроцедуры\n",
+            );
+        }
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let owners: Vec<Option<String>> = {
+            let conn = storage.conn();
+            let mut q = conn
+                .prepare("SELECT owner FROM metadata_forms ORDER BY owner")
+                .unwrap();
+            q.query_map([], |r| r.get(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        assert_eq!(
+            owners.len(),
+            2,
+            "одноимённые формы соседей не теряются: {owners:?}"
+        );
+        assert!(
+            owners.iter().all(|o| o.as_deref() != Some("")),
+            "неизвестный владелец не база: {owners:?}"
+        );
+    }
+
+    #[test]
+    fn integration_edt_corrupt_form_not_complete() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("DemoConfDT");
+        let src = repo.join("src");
+        write(
+            &src.join("Configuration/Configuration.mdo"),
+            "<mdclass:Configuration><name>База</name></mdclass:Configuration>",
+        );
+        write(
+            &src.join("Catalogs/Товары/Товары.mdo"),
+            "<mdclass:Catalog><name>Товары</name></mdclass:Catalog>",
+        );
+        // Первый обработчик валиден, дальше XML повреждён.
+        write(&src.join("Catalogs/Товары/Forms/ФормаЭлемента/Form.form"),
+            "<form:Form>\n<handlers><event>OnOpen</event><name>ПриОткрытии</name></handlers>\n<handlers><event>OnClose</event><name>ПриЗакрытии</name></handlers\n</form:Form>");
+        write(
+            &src.join("Catalogs/Товары/Forms/ФормаЭлемента/Module.bsl"),
+            "Процедура ПриОткрытии()\nКонецПроцедуры\n",
+        );
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let hj: Option<String> = storage
+            .conn()
+            .query_row("SELECT handlers_json FROM metadata_forms", [], |r| r.get(0))
+            .unwrap();
+        let evidence = crate::form_evidence::normalize_handlers(Some(""), hj.as_deref());
+        assert!(
+            !evidence.complete,
+            "повреждённый Form.form не complete: {hj:?}"
+        );
+    }
+
+    #[test]
+    fn edt52r_separate_extension_root_not_base_owner() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("DemoConfDT.ВесТоваров");
+        let src = repo.join("src");
+        write(&src.join("Configuration/Configuration.mdo"),
+            "<mdclass:Configuration xmlns:mdclassExtension=\"x\"><name>ВесТоваров</name><objectBelonging>Adopted</objectBelonging><extension xsi:type=\"mdclassExtension:ConfigurationExtension\"/></mdclass:Configuration>");
+        write(&src.join("Catalogs/Товары/Товары.mdo"),
+            "<mdclass:Catalog><name>Товары</name><objectBelonging>Adopted</objectBelonging><attributes><name>ВТ_Вес</name><objectBelonging>Native</objectBelonging><type><types>Number</types><numberQualifiers><precision>15</precision><scale>3</scale></numberQualifiers></type></attributes></mdclass:Catalog>");
+        write(&src.join("Catalogs/Товары/Forms/ФормаЭлемента/Form.form"),
+            "<form:Form>\n<handlers><event>OnOpen</event><name>ВТ_ПриОткрытии</name><callType>After</callType></handlers>\n</form:Form>");
+        write(
+            &src.join("Catalogs/Товары/Forms/ФормаЭлемента/Module.bsl"),
+            "Процедура ВТ_ПриОткрытии()\nКонецПроцедуры\n",
+        );
+        let roots = crate::xml::edt_mdo::detect_edt_srcs(&repo);
+        assert_eq!(roots.len(), 1);
+        assert_ne!(roots[0].0, "", "отдельное расширение не base: {roots:?}");
+        assert_ne!(roots[0].0, "base");
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let owner: Option<String> = storage
+            .conn()
+            .query_row("SELECT owner FROM metadata_forms", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(owner.as_deref(), Some(roots[0].0.as_str()));
+        let attrs: String = storage
+            .conn()
+            .query_row(
+                "SELECT attributes_json FROM metadata_objects WHERE full_name='Catalog.Товары'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let j: serde_json::Value = serde_json::from_str(&attrs).unwrap();
+        assert_eq!(j["belonging_by_owner"][&roots[0].0], "Adopted", "{j}");
+        assert_eq!(j["attributes"][0]["number_precision"], 15);
+        assert_eq!(j["attributes"][0]["number_scale"], 3);
+    }
+
+    #[test]
+    fn edt52r_incomplete_xml_no_false_structure() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        let src = repo.join("src");
+        write(
+            &src.join("Configuration/Configuration.mdo"),
+            "<mdclass:Configuration><name>База</name></mdclass:Configuration>",
+        );
+        // Обрубленный XML: имя есть, структура не завершена.
+        write(&src.join("Catalogs/Товары/Товары.mdo"),
+            "<mdclass:Catalog><name>Товары</name><attributes><name>Вес</name><type><types>Number</types>");
+        let mut storage = fresh_storage(&tmp);
+        run_index_extras(&repo, &mut storage).unwrap();
+        let attrs: Option<String> = storage
+            .conn()
+            .query_row(
+                "SELECT attributes_json FROM metadata_objects WHERE full_name='Catalog.Товары'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(a) = attrs {
+            let j: serde_json::Value = serde_json::from_str(&a).unwrap_or_default();
+            // Неполный XML не должен давать доказанную точность Number.
+            assert!(j["attributes"][0]["number_precision"].is_null(), "{j}");
+        }
     }
 
     #[test]
@@ -5720,27 +6764,33 @@ mod tests {
         assert_eq!(left, vec![Some(String::new())]);
     }
 
-
     #[test]
     fn p1_incremental_subscription_rename_and_broken_xml_leave_no_ghost() {
         let tmp = TempDir::new().unwrap();
         let repo = tmp.path().join("repo");
         let sub = repo.join("EventSubscriptions").join("СтароеИмя.xml");
-        let xml = |name: &str| format!(
-            r#"<?xml version="1.0"?>
+        let xml = |name: &str| {
+            format!(
+                r#"<?xml version="1.0"?>
 <MetaDataObject><EventSubscription><Properties>
 <Name>{name}</Name>
 <Source><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type></Source>
 <Event>OnWrite</Event><Handler>Модуль.Обработчик</Handler>
 </Properties></EventSubscription></MetaDataObject>"#
-        );
+            )
+        };
         write(&sub, &xml("СтароеИмя"));
         let mut storage = fresh_storage(&tmp);
         run_index_extras(&repo, &mut storage).unwrap();
         let names = |storage: &Storage| -> Vec<String> {
             let conn = storage.conn();
-            let mut stmt = conn.prepare("SELECT name FROM event_subscriptions ORDER BY name").unwrap();
-            stmt.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()
+            let mut stmt = conn
+                .prepare("SELECT name FROM event_subscriptions ORDER BY name")
+                .unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
         };
         assert_eq!(names(&storage), vec!["СтароеИмя".to_string()]);
         // Переименование <Name> внутри того же файла: призрака быть не должно.
@@ -5751,7 +6801,10 @@ mod tests {
         // Имя файла в выгрузке совпадает с именем подписки.
         let renamed = repo.join("EventSubscriptions").join("НовоеИмя.xml");
         std::fs::rename(&sub, &renamed).unwrap();
-        write(&renamed, "<MetaDataObject><EventSubscription><Properties><Name>НовоеИмя");
+        write(
+            &renamed,
+            "<MetaDataObject><EventSubscription><Properties><Name>НовоеИмя",
+        );
         run_incremental_extras(&repo, &mut storage, std::slice::from_ref(&renamed), &[]).unwrap();
         assert!(names(&storage).is_empty(), "{:?}", names(&storage));
     }
@@ -5773,43 +6826,68 @@ mod tests {
         let mut storage = fresh_storage(&tmp);
         run_index_extras(&repo, &mut storage).unwrap();
         let count = |storage: &Storage| -> i64 {
-            storage.conn().query_row("SELECT COUNT(*) FROM defined_types", [], |r| r.get(0)).unwrap()
+            storage
+                .conn()
+                .query_row("SELECT COUNT(*) FROM defined_types", [], |r| r.get(0))
+                .unwrap()
         };
         assert_eq!(count(&storage), 1);
         std::fs::remove_file(repo.join("Configuration.xml")).unwrap();
         index_metadata_refs(&repo, storage.conn()).unwrap();
-        assert_eq!(count(&storage), 0, "устаревшие defined_types должны очищаться без Configuration.xml");
+        assert_eq!(
+            count(&storage),
+            0,
+            "устаревшие defined_types должны очищаться без Configuration.xml"
+        );
     }
-
 
     #[test]
     fn p2_subscription_repeated_rename_broken_xml_and_same_name_extension() {
         let tmp = TempDir::new().unwrap();
         let repo = tmp.path().join("repo");
-        let xml = |name: &str, handler: &str| format!(
-            r#"<?xml version="1.0"?>
+        let xml = |name: &str, handler: &str| {
+            format!(
+                r#"<?xml version="1.0"?>
 <MetaDataObject><EventSubscription><Properties>
 <Name>{name}</Name>
 <Source><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type></Source>
 <Event>OnWrite</Event><Handler>{handler}</Handler>
 </Properties></EventSubscription></MetaDataObject>"#
+            )
+        };
+        write(
+            &repo.join("base").join("Configuration.xml"),
+            r#"<MetaDataObject><Configuration><Properties><Name>Base</Name></Properties></Configuration></MetaDataObject>"#,
         );
-        write(&repo.join("base").join("Configuration.xml"),
-            r#"<MetaDataObject><Configuration><Properties><Name>Base</Name></Properties></Configuration></MetaDataObject>"#);
-        write(&repo.join("extensions").join("EF_A").join("Configuration.xml"),
-            r#"<MetaDataObject><Configuration><Properties><Name>EF_A</Name></Properties></Configuration></MetaDataObject>"#);
-        let base_sub = repo.join("base").join("EventSubscriptions").join("ПервоеИмя.xml");
-        let ext_sub = repo.join("extensions").join("EF_A").join("EventSubscriptions").join("ВтороеИмя.xml");
+        write(
+            &repo
+                .join("extensions")
+                .join("EF_A")
+                .join("Configuration.xml"),
+            r#"<MetaDataObject><Configuration><Properties><Name>EF_A</Name></Properties></Configuration></MetaDataObject>"#,
+        );
+        let base_sub = repo
+            .join("base")
+            .join("EventSubscriptions")
+            .join("ПервоеИмя.xml");
+        let ext_sub = repo
+            .join("extensions")
+            .join("EF_A")
+            .join("EventSubscriptions")
+            .join("ВтороеИмя.xml");
         write(&base_sub, &xml("ПервоеИмя", "МодульБазы.Обработчик"));
         write(&ext_sub, &xml("ВтороеИмя", "МодульРасширения.Обработчик"));
         let mut storage = fresh_storage(&tmp);
         run_index_extras(&repo, &mut storage).unwrap();
         let rows = |storage: &Storage| -> Vec<(Option<String>, String)> {
             let conn = storage.conn();
-            let mut stmt = conn.prepare(
-                "SELECT owner, name FROM event_subscriptions ORDER BY owner, name").unwrap();
-            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
-                .collect::<rusqlite::Result<Vec<_>>>().unwrap()
+            let mut stmt = conn
+                .prepare("SELECT owner, name FROM event_subscriptions ORDER BY owner, name")
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
         };
         // Два переименования <Name> подряд в том же файле базы.
         write(&base_sub, &xml("ВтороеИмя", "МодульБазы.Обработчик"));
@@ -5822,25 +6900,32 @@ mod tests {
         ], "повторное переименование не оставляет призрака и не трогает одноимённую подписку расширения");
         // Повреждённый XML после переименований: базовая строка уходит,
         // подписка расширения с прежним именем остаётся.
-        write(&base_sub, "<MetaDataObject><EventSubscription><Properties><Name>ТретьеИмя");
+        write(
+            &base_sub,
+            "<MetaDataObject><EventSubscription><Properties><Name>ТретьеИмя",
+        );
         run_incremental_extras(&repo, &mut storage, std::slice::from_ref(&base_sub), &[]).unwrap();
-        assert_eq!(rows(&storage), vec![
-            (Some("extensions/EF_A".to_string()), "ВтороеИмя".to_string()),
-        ], "битый XML после переименования не оставляет призрака базы");
+        assert_eq!(
+            rows(&storage),
+            vec![(Some("extensions/EF_A".to_string()), "ВтороеИмя".to_string()),],
+            "битый XML после переименования не оставляет призрака базы"
+        );
     }
 
     #[test]
     fn p2_subscription_owner_unknown_other_dirs_survive_incremental() {
         let tmp = TempDir::new().unwrap();
         let repo = tmp.path().join("repo");
-        let xml = |name: &str| format!(
-            r#"<?xml version="1.0"?>
+        let xml = |name: &str| {
+            format!(
+                r#"<?xml version="1.0"?>
 <MetaDataObject><EventSubscription><Properties>
 <Name>{name}</Name>
 <Source><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type></Source>
 <Event>OnWrite</Event><Handler>Модуль.Обработчик</Handler>
 </Properties></EventSubscription></MetaDataObject>"#
-        );
+            )
+        };
         let a = repo.join("foo").join("EventSubscriptions").join("А.xml");
         let b = repo.join("bar").join("EventSubscriptions").join("Б.xml");
         write(&a, &xml("А"));
@@ -5851,12 +6936,19 @@ mod tests {
         run_incremental_extras(&repo, &mut storage, std::slice::from_ref(&a), &[]).unwrap();
         let names: Vec<String> = {
             let conn = storage.conn();
-            let mut stmt = conn.prepare("SELECT name FROM event_subscriptions ORDER BY name").unwrap();
-            stmt.query_map([], |r| r.get(0)).unwrap()
-                .collect::<rusqlite::Result<Vec<_>>>().unwrap()
+            let mut stmt = conn
+                .prepare("SELECT name FROM event_subscriptions ORDER BY name")
+                .unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
         };
-        assert_eq!(names, vec!["А2".to_string(), "Б".to_string()],
-            "owner=None: инкремент одного каталога не сносит подписки другого");
+        assert_eq!(
+            names,
+            vec!["А2".to_string(), "Б".to_string()],
+            "owner=None: инкремент одного каталога не сносит подписки другого"
+        );
     }
 
     #[test]
@@ -5917,21 +7009,33 @@ mod tests {
     fn p2_defined_type_deletion_incremental_matches_full() {
         let tmp = TempDir::new().unwrap();
         let repo = tmp.path().join("repo");
-        write(&repo.join("Configuration.xml"),
-            r#"<MetaDataObject><Configuration><Properties><Name>C</Name></Properties></Configuration></MetaDataObject>"#);
+        write(
+            &repo.join("Configuration.xml"),
+            r#"<MetaDataObject><Configuration><Properties><Name>C</Name></Properties></Configuration></MetaDataObject>"#,
+        );
         let dt = repo.join("DefinedTypes").join("Тип.xml");
-        write(&dt, r#"<MetaDataObject xmlns:v8="c"><DefinedType><Properties>
+        write(
+            &dt,
+            r#"<MetaDataObject xmlns:v8="c"><DefinedType><Properties>
 <Name>Тип</Name><Type><v8:Type>cfg:DocumentRef.X</v8:Type></Type>
-</Properties></DefinedType></MetaDataObject>"#);
+</Properties></DefinedType></MetaDataObject>"#,
+        );
         let mut storage = fresh_storage(&tmp);
         run_index_extras(&repo, &mut storage).unwrap();
         let count = |storage: &Storage| -> i64 {
-            storage.conn().query_row("SELECT COUNT(*) FROM defined_types", [], |r| r.get(0)).unwrap()
+            storage
+                .conn()
+                .query_row("SELECT COUNT(*) FROM defined_types", [], |r| r.get(0))
+                .unwrap()
         };
         assert_eq!(count(&storage), 1);
         std::fs::remove_file(&dt).unwrap();
         run_incremental_extras(&repo, &mut storage, &[], std::slice::from_ref(&dt)).unwrap();
-        assert_eq!(count(&storage), 0, "удаление DefinedType инкрементом = полная индексация");
+        assert_eq!(
+            count(&storage),
+            0,
+            "удаление DefinedType инкрементом = полная индексация"
+        );
     }
 
     #[test]
@@ -6043,9 +7147,9 @@ mod tests {
         let map: std::collections::HashMap<String, i64> = by_type.into_iter().collect();
         assert_eq!(map.get("subscription").copied(), Some(1), "одна подписка");
         assert_eq!(
-            map.get("form_event").copied(),
+            map.get("form_event_declared").copied(),
             Some(1),
-            "один обработчик формы"
+            "декларация без доказанного тела — не form_event"
         );
         // direct рёбер не должно быть — `calls` core пуст (нет .bsl-кода).
         assert!(map.get("direct").copied().unwrap_or(0) == 0);
