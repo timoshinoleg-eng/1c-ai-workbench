@@ -49,6 +49,10 @@ SUBSCRIPTIONS_NAME = "get_event_subscriptions.stdio.json"
 REQUESTS_NAME = "mcp-requests.json"
 REQUESTS_SCHEMA = "1c-passport-mcp-requests"
 EXIT_INDEX_UNAVAILABLE = 2
+DEFAULT_DAEMON_TIMEOUT_SECONDS = 60
+DEFAULT_RPC_TIMEOUT_SECONDS = 20
+MAX_DAEMON_TIMEOUT_SECONDS = 3600
+MAX_RPC_TIMEOUT_SECONDS = 600
 _DYNAMIC = re.compile(r"\b(?:Выполнить|Вычислить)\s*\(", re.IGNORECASE)
 _DIRECT_WRITE = re.compile(r"\bДвижения\.([^\W\d]\w*)\.(?:Добавить|ДобавитьПриход|ДобавитьРасход)\s*\(", re.IGNORECASE)
 
@@ -859,10 +863,37 @@ def _binary_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _validate_live_timeouts(daemon_timeout_seconds: int, rpc_timeout_seconds: int) -> None:
+    for name, value, maximum in (
+        ("daemon-timeout-seconds", daemon_timeout_seconds, MAX_DAEMON_TIMEOUT_SECONDS),
+        ("rpc-timeout-seconds", rpc_timeout_seconds, MAX_RPC_TIMEOUT_SECONDS),
+    ):
+        if type(value) is not int or not 1 <= value <= maximum:
+            raise ReviewCollectionError(f"--{name}: требуется целое число секунд от 1 до {maximum}.")
+
+
+def _progress(stage: str, log: list[str], started: float | None = None) -> float:
+    """Record live stage timings, without copying paths or request contents."""
+    now = time.monotonic()
+    message = f"{stage}: started" if started is None else f"{stage}: completed in {now - started:.3f}s"
+    log.append(message)
+    print(f"live-stdio {message}", file=sys.stderr, flush=True)
+    return now
+
+
 def run_live_stdio(
-    binary: Path, export_root: Path, document: str, pattern: str, *, manifest_files: list[dict[str, Any]] | None = None
+    binary: Path,
+    export_root: Path,
+    document: str,
+    pattern: str,
+    *,
+    manifest_files: list[dict[str, Any]] | None = None,
+    daemon_timeout_seconds: int = DEFAULT_DAEMON_TIMEOUT_SECONDS,
+    rpc_timeout_seconds: int = DEFAULT_RPC_TIMEOUT_SECONDS,
+    progress_log: list[str] | None = None,
 ) -> dict[str, Any]:
     """Запустить существующий индексатор в изолированном stdio и сохранить ответы."""
+    _validate_live_timeouts(daemon_timeout_seconds, rpc_timeout_seconds)
     binary = binary.resolve(strict=False)
     if not binary.is_file():
         raise ReviewCollectionError(f"индекс недоступен: локальный бинарник не найден: {binary}")
@@ -870,26 +901,35 @@ def run_live_stdio(
     raw_responses: dict[str, bytes] = {}
     request_records: dict[str, dict[str, Any]] = {}
     warnings: list[str] = []
-    log: list[str] = []
+    log = progress_log if progress_log is not None else []
     with tempfile.TemporaryDirectory(prefix="passport-review-") as temporary:
         home = Path(temporary)
         mirror = home / "mirror"
         try:
             if manifest_files is None:
+                scan_started = _progress("snapshot-before-copy", log)
                 manifest_files, issues = preflight.scan_snapshot(export_root)
+                _progress("snapshot-before-copy", log, scan_started)
                 if issues:
                     raise ReviewCollectionError(
                         "Выгрузка содержит недоступные или небезопасные файлы; индекс не запускался."
                     )
+            mirror_started = _progress("mirror-copy", log)
             copy_verified_snapshot(export_root, mirror, manifest_files)
+            _progress("mirror-copy", log, mirror_started)
+            scan_started = _progress("snapshot-after-copy", log)
             current, issues = preflight.scan_snapshot(export_root)
+            _progress("snapshot-after-copy", log, scan_started)
             if issues or current != manifest_files:
                 raise ReviewCollectionError("Выгрузка изменилась при копировании; индекс не запускался.")
         except UnsafeExportPath as exc:
             raise ReviewCollectionError("Безопасное зеркало выгрузки создать не удалось; индекс не запускался.") from exc
-        version = subprocess.run(
-            [str(binary), "--version"], check=False, capture_output=True, text=True, encoding="utf-8", timeout=15
-        )
+        try:
+            version = subprocess.run(
+                [str(binary), "--version"], check=False, capture_output=True, text=True, encoding="utf-8", timeout=15
+            )
+        except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
+            raise ReviewCollectionError("индекс недоступен: проверка версии бинарника не выполнена.") from exc
         env = dict(os.environ, CODE_INDEX_HOME=str(home), CODE_INDEX_DAEMON_DETACHED="1", NO_COLOR="1")
         config = home / "daemon.toml"
         config.write_text(
@@ -913,27 +953,44 @@ def run_live_stdio(
                     stderr=error_output,
                     env=env,
                 )
-                deadline = time.monotonic() + 60
+                daemon_started = _progress("daemon-ready", log)
+                deadline = daemon_started + daemon_timeout_seconds
                 while time.monotonic() < deadline and daemon.poll() is None:
                     try:
                         runtime = json.loads((home / "daemon.json").read_text(encoding="utf-8"))
                         if runtime["pid"] != daemon.pid or runtime["http_host"] != "127.0.0.1":
                             raise ReviewCollectionError("Изолированный демон сообщил чужой pid или адрес.")
-                        with opener.open(f"http://127.0.0.1:{runtime['http_port']}/health", timeout=0.5) as health:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        with opener.open(
+                            f"http://127.0.0.1:{runtime['http_port']}/health", timeout=min(0.5, remaining)
+                        ) as health:
                             paths = json.load(health)["paths"]
                         ready = (
-                            len(paths) == 1 and os.path.samefile(paths[0]["path"], mirror) and paths[0]["status"] == "ready"
+                            len(paths) == 1
+                            and os.path.samefile(paths[0]["path"], mirror)
+                            and paths[0]["status"] == "ready"
+                            and time.monotonic() < deadline
                         )
                         if ready:
                             break
+                    except ReviewCollectionError:
+                        raise
                     except (OSError, ValueError, KeyError):
                         # Daemon may still be starting; retry within the bounded health deadline.
                         pass
-                    time.sleep(0.1)
+                    remaining = deadline - time.monotonic()
+                    if remaining > 0:
+                        time.sleep(min(0.1, remaining))
                 if not ready:
                     error_output.flush()
                     tail = error_path.read_text(encoding="utf-8", errors="replace")[-4000:]
-                    raise ReviewCollectionError(f"индекс недоступен: демон не готов, код {daemon.poll()}; {tail}")
+                    raise ReviewCollectionError(
+                        f"индекс недоступен: демон не готов (лимит {daemon_timeout_seconds} секунд), "
+                        f"код {daemon.poll()}; {tail}"
+                    )
+                _progress("daemon-ready", log, daemon_started)
                 log.append("isolated daemon ready")
                 serve = subprocess.Popen(
                     [str(binary), "serve", "--config", str(config), "--transport", "stdio"],
@@ -965,12 +1022,21 @@ def run_live_stdio(
                     serve.stdin.flush()
                     if request_id is None:
                         return None
-                    wait_until = time.monotonic() + 20
+                    rpc_started = _progress(f"rpc-{method}", log)
+                    wait_until = rpc_started + rpc_timeout_seconds
+                    timeout_error = f"stdio не ответил на {method} за {rpc_timeout_seconds} секунд."
                     while True:
+                        remaining = wait_until - time.monotonic()
+                        if remaining <= 0:
+                            raise ReviewCollectionError(timeout_error)
                         try:
-                            line = lines.get(timeout=max(0.1, wait_until - time.monotonic()))
+                            line = lines.get(timeout=remaining)
                         except queue.Empty as exc:
-                            raise ReviewCollectionError(f"stdio не ответил на {method} за 20 секунд.") from exc
+                            raise ReviewCollectionError(timeout_error) from exc
+                        # Unrelated responses/notifications cannot reset the deadline
+                        # or keep a queue non-empty past the budget.
+                        if time.monotonic() >= wait_until:
+                            raise ReviewCollectionError(timeout_error)
                         if line is None:
                             raise ReviewCollectionError(f"stdio закрылся до ответа на {method}.")
                         payload = json.loads(line)
@@ -981,6 +1047,7 @@ def run_live_stdio(
                                 raise ReviewCollectionError("Для ответа MCP не определён путь сохранения.")
                             raw_responses[response_name] = line
                             request_records[response_name] = _request_entry(message, line)
+                            _progress(f"rpc-{method}", log, rpc_started)
                             return payload
 
                 initialized = rpc(
@@ -1115,7 +1182,30 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--snapshot-id", required=True)
     parser.add_argument("--snapshot-date", required=True)
     parser.add_argument("--output", type=Path, required=True, help="Новый каталог; повторный запуск его не затирает")
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "--daemon-timeout-seconds",
+        type=int,
+        help=f"Ожидание готовности демона в живом режиме (по умолчанию {DEFAULT_DAEMON_TIMEOUT_SECONDS})",
+    )
+    parser.add_argument(
+        "--rpc-timeout-seconds",
+        type=int,
+        help=f"Ожидание каждого ответа MCP в живом режиме (по умолчанию {DEFAULT_RPC_TIMEOUT_SECONDS})",
+    )
+    args = parser.parse_args(argv)
+    if args.saved_responses is not None and (
+        args.daemon_timeout_seconds is not None or args.rpc_timeout_seconds is not None
+    ):
+        parser.error("Таймауты поддерживаются только в живом режиме --binary.")
+    if args.daemon_timeout_seconds is None:
+        args.daemon_timeout_seconds = DEFAULT_DAEMON_TIMEOUT_SECONDS
+    if args.rpc_timeout_seconds is None:
+        args.rpc_timeout_seconds = DEFAULT_RPC_TIMEOUT_SECONDS
+    try:
+        _validate_live_timeouts(args.daemon_timeout_seconds, args.rpc_timeout_seconds)
+    except ReviewCollectionError as exc:
+        parser.error(str(exc))
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1140,16 +1230,22 @@ def main(argv: list[str] | None = None) -> int:
         preflight_status = "exploratory_unqualified"
         snapshot_manifest_digest = None
         capture_sha256 = None
+        live_log: list[str] = []
         if args.preflight is not None:
+            scan_started = _progress("snapshot-preflight", live_log) if args.binary is not None else None
             capture_sha256 = hashlib.sha256(read_verified_file(args.preflight)).hexdigest()
             checked = preflight.verify(export_root, safe_existing_path(args.preflight))
+            if scan_started is not None:
+                _progress("snapshot-preflight", live_log, scan_started)
             if checked.get("status") != "unchanged" or checked.get("completeness_confirmed") is not True:
                 raise ReviewCollectionError("Квалифицированный срез не подтверждён: анализ остановлен.")
             manifest_files = checked["current_manifest"]["files"]
             snapshot_manifest_digest = checked["current_manifest_sha256"]
             preflight_status = "verified_against_operator_declaration"
         elif args.binary is not None:
+            scan_started = _progress("snapshot-before-copy", live_log)
             manifest_files, issues = preflight.scan_snapshot(export_root)
+            _progress("snapshot-before-copy", live_log, scan_started)
             if issues:
                 raise ReviewCollectionError("Выгрузка содержит недоступные или небезопасные файлы; индекс не запускался.")
         output.mkdir(parents=True, exist_ok=False)
@@ -1167,9 +1263,23 @@ def main(argv: list[str] | None = None) -> int:
                 link_checker._create_new_file(responses / REQUESTS_NAME, read_verified_file(request_manifest))
         else:
             responses = output / "raw"
+            live_metadata = {
+                "live_limits_seconds": {
+                    "daemon_ready": args.daemon_timeout_seconds,
+                    "rpc_response": args.rpc_timeout_seconds,
+                },
+                "log": live_log,
+            }
             try:
                 captured = run_live_stdio(
-                    args.binary, export_root, args.document, args.pattern, manifest_files=manifest_files
+                    args.binary,
+                    export_root,
+                    args.document,
+                    args.pattern,
+                    manifest_files=manifest_files,
+                    daemon_timeout_seconds=args.daemon_timeout_seconds,
+                    rpc_timeout_seconds=args.rpc_timeout_seconds,
+                    progress_log=live_log,
                 )
             except ReviewCollectionError as exc:
                 _write_json(output / "raw" / "live-stdio-error.json", {"tool": "local-stdio", "error": str(exc)})
@@ -1188,13 +1298,16 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 for warning in captured["warnings"]:
                     gaps.append(_gap("live stdio", warning))
-                live_metadata = {
-                    "binary_version": captured["binary_version"],
-                    "binary_sha256": captured["binary_sha256"],
-                    "binary_origin": args.binary_origin,
-                    "pattern": args.pattern,
-                    "log": captured["log"],
-                }
+                if captured["log"] is not live_log:
+                    live_log.extend(captured["log"])
+                live_metadata.update(
+                    {
+                        "binary_version": captured["binary_version"],
+                        "binary_sha256": captured["binary_sha256"],
+                        "binary_origin": args.binary_origin,
+                        "pattern": args.pattern,
+                    }
+                )
         profile: dict[str, Any] | None = None
         grep_code: dict[str, Any] | None = None
         subscriptions: dict[str, Any] | None = None
@@ -1249,7 +1362,10 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
         if manifest_files is not None:
+            scan_started = _progress("snapshot-after-analysis", live_log) if args.binary is not None else None
             current_files, scan_issues = preflight.scan_snapshot(export_root)
+            if scan_started is not None:
+                _progress("snapshot-after-analysis", live_log, scan_started)
             if scan_issues or current_files != manifest_files:
                 raise ReviewCollectionError("Выгрузка изменилась во время анализа; findings и паспорт не сформированы.")
         findings_path = output / "findings.json"
@@ -1258,9 +1374,12 @@ def main(argv: list[str] | None = None) -> int:
         module_map_path = output / "module-map.json"
         _write_json(module_map_path, module_map)
         _write_json(output / "citation-files.json", _manifest(draft, export_root, manifest_files))
+        link_started = _progress("link-check", live_log) if args.binary is not None else None
         link_report = link_checker.check_links(
             findings_path, export_root, output / "citation-files.json", module_map_path, preflight_path=args.preflight
         )
+        if link_started is not None:
+            _progress("link-check", live_log, link_started)
         if args.preflight is not None and (
             link_report["evidence_binding"]["preflight_sha256"] != capture_sha256
             or link_report["evidence_binding"]["snapshot_manifest_sha256"] != snapshot_manifest_digest
