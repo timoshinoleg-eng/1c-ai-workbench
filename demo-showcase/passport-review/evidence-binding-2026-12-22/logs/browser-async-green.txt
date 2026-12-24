@@ -1,0 +1,13 @@
+✔ stale digest cannot bind report A to changed findings B (1499.2713ms)
+✔ last report selection wins when digests finish in reverse order (883.2097ms)
+✔ pending report import removes previous positive statuses (975.3867ms)
+✔ last findings selection wins when file reads finish in reverse order (865.3335ms)
+✔ findings error reset survives a stale report digest (840.8709ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6447.2768

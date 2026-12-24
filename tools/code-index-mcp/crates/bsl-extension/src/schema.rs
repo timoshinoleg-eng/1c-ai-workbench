@@ -153,16 +153,42 @@ pub const SCHEMA_EXTENSIONS: &[&str] = &[
     CREATE TABLE IF NOT EXISTS event_subscriptions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         repo TEXT NOT NULL,
+        -- Владелец подписки: '' — базовая конфигурация,
+        -- 'extensions/<Имя>' — расширение, NULL — владелец неизвестен
+        -- (строки старого индекса до миграции; NULL НЕ означает базу).
+        owner TEXT,
         name TEXT NOT NULL,
         event TEXT NOT NULL,
         handler_module TEXT NOT NULL,
         handler_proc TEXT NOT NULL,
+        -- JSON-массив источников: объекты {\"type\":\"cfg:…\",\"via_type_set\":bool}
+        -- (полный тип, Object != Ref); legacy-строки читаются как via_type_set=false.
         sources_json TEXT,
-        UNIQUE(repo, name)
+        UNIQUE(repo, owner, name)
     );
     ",
     "CREATE INDEX IF NOT EXISTS idx_event_subscriptions_repo ON event_subscriptions(repo);",
     "CREATE INDEX IF NOT EXISTS idx_event_subscriptions_handler ON event_subscriptions(repo, handler_module, handler_proc);",
+    "CREATE INDEX IF NOT EXISTS idx_event_subscriptions_owner ON event_subscriptions(repo, owner, name);",
+
+    // ── defined_types ─────────────────────────────────────────────────────
+    // Определяемые типы с владельцем и полными членами (включая вложенные
+    // TypeSet/DefinedType и Object/Ref как в XML). Источник разрешения
+    // источников подписок в get_event_subscriptions; data_links для этого
+    // недостаточно (там цели нормализованы и владелец потерян).
+    // owner: '' база, 'extensions/<Имя>' расширение, NULL неизвестен.
+    // members_json: [{\"type\":\"cfg:…\",\"via_type_set\":bool}, …]
+    "
+    CREATE TABLE IF NOT EXISTS defined_types (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        repo TEXT NOT NULL,
+        owner TEXT,
+        name TEXT NOT NULL,
+        members_json TEXT NOT NULL DEFAULT '[]',
+        UNIQUE(repo, owner, name)
+    );
+    ",
+    "CREATE INDEX IF NOT EXISTS idx_defined_types_repo_name ON defined_types(repo, name);",
 
     // ── proc_call_graph ───────────────────────────────────────────────────
     // Граф вызовов процедур/функций. Ребро — `(caller_proc_key, callee_*) +
@@ -531,6 +557,57 @@ pub fn migrate_extensions(conn: &rusqlite::Connection) -> anyhow::Result<()> {
         "TEXT NOT NULL DEFAULT ''",
     )?;
     ensure_trigram_tokenizer(conn)?;
+    migrate_event_subscriptions_owner(conn)?;
+    Ok(())
+}
+
+/// Миграция `event_subscriptions` старого индекса: UNIQUE(repo, name) без
+/// владельца терял одноимённые подписки базы и расширений. Пересоздаём
+/// таблицу с owner + UNIQUE(repo, owner, name), СОХРАНЯЯ все строки;
+/// владелец существующих строк неизвестен → NULL (не '' — не превращаем
+/// неизвестного в базу). Полная переиндексация потом проставит точных
+/// владельцев; до неё get_event_subscriptions честно отдаёт owner=null и
+/// complete=false для DefinedType-разрешения. Идемпотентно.
+fn migrate_event_subscriptions_owner(conn: &rusqlite::Connection) -> anyhow::Result<()> {
+    use rusqlite::OptionalExtension;
+    let ddl: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='event_subscriptions'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(ddl) = ddl else {
+        return Ok(()); // свежая БД: таблицу создаст SCHEMA_EXTENSIONS
+    };
+    if ddl.contains("owner") {
+        return Ok(()); // уже новая схема
+    }
+    conn.execute_batch(
+        "BEGIN;
+         CREATE TABLE event_subscriptions_new (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             repo TEXT NOT NULL,
+             owner TEXT,
+             name TEXT NOT NULL,
+             event TEXT NOT NULL,
+             handler_module TEXT NOT NULL,
+             handler_proc TEXT NOT NULL,
+             sources_json TEXT,
+             UNIQUE(repo, owner, name)
+         );
+         INSERT INTO event_subscriptions_new
+             (id, repo, owner, name, event, handler_module, handler_proc, sources_json)
+             SELECT id, repo, NULL, name, event, handler_module, handler_proc, sources_json
+             FROM event_subscriptions;
+         DROP TABLE event_subscriptions;
+         ALTER TABLE event_subscriptions_new RENAME TO event_subscriptions;
+         COMMIT;",
+    )?;
+    tracing::info!(
+        "event_subscriptions: миграция схемы — owner=NULL (неизвестен) у старых строк, \
+         UNIQUE(repo, owner, name); нужна переиндексация для точных владельцев"
+    );
     Ok(())
 }
 
@@ -862,6 +939,57 @@ mod tests {
             )
             .unwrap();
         assert_eq!(new_hits, 1, "новое значение должно появиться в FTS");
+    }
+
+    #[test]
+    fn migrate_event_subscriptions_preserves_rows_with_unknown_owner() {
+        // Старый индекс: UNIQUE(repo,name), владельца нет. Миграция обязана
+        // сохранить строки, owner=NULL (не база), а после неё одноимённые
+        // подписки разных владельцев сосуществуют.
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE event_subscriptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                repo TEXT NOT NULL, name TEXT NOT NULL, event TEXT NOT NULL,
+                handler_module TEXT NOT NULL, handler_proc TEXT NOT NULL,
+                sources_json TEXT, UNIQUE(repo, name));
+             INSERT INTO event_subscriptions
+                (repo, name, event, handler_module, handler_proc, sources_json)
+                VALUES ('default','Sub','ПриЗаписи','M','P','[]');",
+        )
+        .unwrap();
+        super::migrate_extensions(&conn).unwrap();
+        for ddl in SCHEMA_EXTENSIONS {
+            conn.execute_batch(ddl).unwrap();
+        }
+        let owner: Option<String> = conn
+            .query_row(
+                "SELECT owner FROM event_subscriptions WHERE name='Sub'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(owner, None, "старая строка: владелец неизвестен, не база");
+        // Одноимённые база + расширение + неизвестный — три строки.
+        for o in [Some(""), Some("extensions/EF_A")] {
+            conn.execute(
+                "INSERT INTO event_subscriptions \
+                 (repo, owner, name, event, handler_module, handler_proc, sources_json) \
+                 VALUES ('default', ?, 'Sub', 'ПриЗаписи', 'M', 'P', '[]')",
+                rusqlite::params![o],
+            )
+            .unwrap();
+        }
+        let n: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM event_subscriptions WHERE name='Sub'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 3);
+        // Идемпотентность.
+        super::migrate_extensions(&conn).unwrap();
     }
 
     #[test]

@@ -77,6 +77,21 @@ path = [
 SPDX-FileCopyrightText = "2026 1c-ai-workbench contributors"
 SPDX-License-Identifier = "MIT"
 
+# Original project-only artifacts generated from the synthetic Workbench demos
+# documented in prototypes/workbench-desktop/README.md and
+# demo-showcase/passport-review/evidence-binding-2026-12-22/README.md.
+# Explicit paths avoid assigning this license to unrelated or third-party images.
+[[annotations]]
+path = [
+    "demo-showcase/passport-review/evidence-binding-2026-12-22/review-mismatch.png",
+    "demo-showcase/passport-review/evidence-binding-2026-12-22/review-normal.png",
+    "prototypes/workbench-desktop/.gitignore",
+    "prototypes/workbench-desktop/review-dark.png",
+    "prototypes/workbench-desktop/review-light.png",
+]
+SPDX-FileCopyrightText = "2026 1c-ai-workbench contributors"
+SPDX-License-Identifier = "MIT"
+
 # Vendored upstream snapshot. Override the workbench default annotation so
 # every file type, including XML fixtures and extensionless metadata, keeps
 # the upstream copyright attribution.

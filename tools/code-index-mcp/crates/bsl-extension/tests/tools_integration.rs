@@ -484,6 +484,70 @@ async fn get_event_subscriptions_rejects_unknown_param() {
     );
 }
 
+#[tokio::test]
+async fn get_event_subscriptions_resolves_defined_type_with_owner_contract() {
+    let (_tmp, storage) = fresh_storage();
+    {
+        let s = storage.get().await.unwrap();
+        let conn = s.conn();
+        conn.execute(
+            "INSERT INTO defined_types (repo, owner, name, members_json) VALUES \
+             (?, '', 'ДокументыПродажи', \
+              '[{\"type\":\"cfg:DocumentObject.ЗаказКлиента\",\"via_type_set\":false}]')",
+            params![REPO],
+        )
+        .unwrap();
+        // Две одноимённые подписки разных владельцев, источник — TypeSet.
+        for (owner, module) in [
+            ("", "БазовыйМодуль"),
+            ("extensions/EF_A", "МодульРасширения"),
+        ] {
+            conn.execute(
+                "INSERT INTO event_subscriptions \
+                 (repo, owner, name, event, handler_module, handler_proc, sources_json) \
+                 VALUES (?, ?, 'ОбщаяПодписка', 'ПриЗаписи', ?, 'Обработчик', \
+                  '[{\"type\":\"cfg:DefinedType.ДокументыПродажи\",\"via_type_set\":true}]')",
+                params![REPO, owner, module],
+            )
+            .unwrap();
+        }
+    }
+    let res = run_tool(
+        &GetEventSubscriptionsTool,
+        &storage,
+        serde_json::json!({"repo": REPO, "source": "Document.ЗаказКлиента"}),
+    )
+    .await;
+    assert_eq!(res["count"].as_u64(), Some(2), "обе подписки: {res}");
+    assert_eq!(
+        res["requested_source"].as_str(),
+        Some("Document.ЗаказКлиента")
+    );
+    assert_eq!(res["complete"].as_bool(), Some(true));
+    assert_eq!(res["truncated"].as_bool(), Some(false));
+    let subs = res["subscriptions"].as_array().unwrap();
+    let owners: Vec<&str> = subs.iter().filter_map(|s| s["owner"].as_str()).collect();
+    assert!(owners.contains(&"") && owners.contains(&"extensions/EF_A"));
+    for sub in subs {
+        assert_eq!(sub["matches_source"].as_bool(), Some(true));
+        assert_eq!(sub["matched_via"].as_str(), Some("type_set"));
+        assert_eq!(sub["defined_type"].as_str(), Some("ДокументыПродажи"));
+        assert_eq!(
+            sub["matched_source"].as_str(),
+            Some("cfg:DocumentObject.ЗаказКлиента")
+        );
+        assert_eq!(sub["complete"].as_bool(), Some(true));
+    }
+    // DocumentRef не матчит DocumentObject-члена.
+    let res2 = run_tool(
+        &GetEventSubscriptionsTool,
+        &storage,
+        serde_json::json!({"repo": REPO, "source": "DocumentRef.ЗаказКлиента"}),
+    )
+    .await;
+    assert_eq!(res2["count"].as_u64(), Some(0));
+}
+
 // ── find_path_bsl ───────────────────────────────────────────────────────────
 
 #[tokio::test]
