@@ -1,12 +1,7 @@
-/**
- * Persistent settings store. Wraps Zustand with `persist` middleware
- * that targets the Tauri-side config file via IPC (not localStorage,
- * which the webview can wipe on updates).
- */
+/** Settings are sourced from the Rust config file, never browser storage. */
 import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
 
-import { loadConfig, saveConfig } from "@/lib/api";
+import { clearLlmCredential, loadConfig, saveConfig, withoutLlmSecret } from "@/lib/api";
 import type { CockpitConfig } from "@/types/mcp";
 
 interface SettingsState {
@@ -18,12 +13,21 @@ interface SettingsState {
   reset: () => Promise<void>;
 }
 
+// An explicit owner action removes the obsolete local cache. Do not read or
+// hydrate it, since pre-fix versions could have placed provider keys there.
+export function removeLegacySettingsCache(): void {
+  if (typeof window !== "undefined") {
+    window.localStorage.removeItem("cockpit-settings");
+  }
+}
+
 const DEFAULT_CONFIG: CockpitConfig = {
   dumpPath: "C:\\1c-ai-client\\dump",
   workbenchPath: "",
   codeIndexHome: "",
   helpDbPath: "",
   servers: {},
+  llm: { baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
 };
 
 function deriveWorkbenchPaths(config: CockpitConfig): CockpitConfig {
@@ -37,51 +41,32 @@ function deriveWorkbenchPaths(config: CockpitConfig): CockpitConfig {
   };
 }
 
-export const useSettings = create<SettingsState>()(
-  persist(
-    (set, get) => ({
-      config: null,
-      loaded: false,
-      loadError: null,
-      load: async () => {
-        try {
-          const config = await loadConfig();
-          set({ config, loaded: true, loadError: null });
-        } catch (err) {
-          // First-run or IPC failure: keep the default in memory so the UI renders.
-          set({
-            config: get().config ?? DEFAULT_CONFIG,
-            loaded: true,
-            loadError: err instanceof Error ? err.message : String(err),
-          });
-        }
-      },
-      update: async (patch) => {
-        const current = get().config ?? DEFAULT_CONFIG;
-        const next: CockpitConfig = deriveWorkbenchPaths({ ...current, ...patch });
-        set({ config: next });
-        await saveConfig(next);
-      },
-      reset: async () => {
-        set({ config: DEFAULT_CONFIG, loaded: true, loadError: null });
-        await saveConfig(DEFAULT_CONFIG);
-      },
-    }),
-    {
-      name: "cockpit-settings",
-      // Fall back to noop storage until the Tauri filesystem is ready;
-      // the source of truth is the JSON file in the user's config dir.
-      storage: createJSONStorage(() => {
-        if (typeof window === "undefined") {
-          return {
-            getItem: () => null,
-            setItem: () => undefined,
-            removeItem: () => undefined,
-          };
-        }
-        return window.localStorage;
-      }),
-      partialize: (state) => ({ config: state.config }),
-    },
-  ),
-);
+export const useSettings = create<SettingsState>()((set, get) => ({
+  config: null,
+  loaded: false,
+  loadError: null,
+  load: async () => {
+    try {
+      const config = await loadConfig();
+      set({ config, loaded: true, loadError: null });
+    } catch {
+      // Errors from older IPC versions may echo secrets; use a generic error.
+      set({
+        config: withoutLlmSecret(get().config ?? DEFAULT_CONFIG),
+        loaded: true,
+        loadError: "Could not load saved settings.",
+      });
+    }
+  },
+  update: async (patch) => {
+    const current = get().config ?? DEFAULT_CONFIG;
+    const next = withoutLlmSecret(deriveWorkbenchPaths({ ...current, ...patch }));
+    await saveConfig(next);
+    set({ config: next });
+  },
+  reset: async () => {
+    await clearLlmCredential();
+    await saveConfig(DEFAULT_CONFIG);
+    set({ config: DEFAULT_CONFIG, loaded: true, loadError: null });
+  },
+}));

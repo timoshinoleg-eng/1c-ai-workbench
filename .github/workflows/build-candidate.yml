@@ -105,6 +105,8 @@ jobs:
             --json-report 'target\release\prism-1c-eval.json' `
             --markdown-report 'target\release\prism-1c-eval.md'
           if ($LASTEXITCODE -ne 0) { throw "Provider-free evaluation failed." }
+          $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "APPROVED_INDEXER_SHA256=$digest" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Install pinned Inno Setup compiler
         shell: pwsh
@@ -178,6 +180,7 @@ jobs:
           $installer = ".\dist\installer\1c-ai-workbench-setup-$env:CANDIDATE_VERSION.exe"
           .\scripts\24_test_windows_installer.ps1 `
             -InstallerPath $installer `
+            -IndexerSha256 $env:APPROVED_INDEXER_SHA256 `
             -RequireSignature
 
       - name: Assemble immutable candidate artifact
@@ -187,7 +190,8 @@ jobs:
           $shortSha = $env:CANDIDATE_COMMIT.Substring(0, 12).ToLowerInvariant()
           $artifactName = "release-candidate-$env:CANDIDATE_VERSION-$shortSha"
           $candidateDir = Join-Path $PWD 'dist\release-candidate'
-          New-Item -ItemType Directory -Path $candidateDir -Force | Out-Null
+          if (Test-Path -LiteralPath $candidateDir) { throw "Candidate staging directory already exists." }
+          New-Item -ItemType Directory -Path $candidateDir | Out-Null
 
           $sourceFiles = @(
             '.\tools\code-index-mcp\target\release\bsl-indexer.exe',
@@ -201,6 +205,33 @@ jobs:
               throw "Candidate file is missing: $source"
             }
             Copy-Item -LiteralPath $source -Destination $candidateDir
+          }
+
+          # The standalone indexer ships with the original upstream license,
+          # project license, and complete NOTICE. Extract exact frozen Git bytes
+          # rather than copying a Windows checkout that may translate line endings.
+          $attributionAssets = [ordered]@{
+            'NOTICE.txt' = 'NOTICE'
+            'CODE-INDEX-MCP-LICENSE.txt' = 'tools/code-index-mcp/LICENSE'
+            'WORKBENCH-LICENSE.txt' = 'LICENSE'
+          }
+          $noticeDir = Join-Path $env:RUNNER_TEMP ("candidate-notices-" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $noticeDir | Out-Null
+          $noticeArchive = Join-Path $noticeDir 'notices.zip'
+          git archive --format=zip "--output=$noticeArchive" $env:CANDIDATE_COMMIT -- NOTICE LICENSE tools/code-index-mcp/LICENSE
+          if ($LASTEXITCODE -ne 0) { throw "Unable to extract frozen attribution files." }
+          $noticeSource = Join-Path $noticeDir 'source'
+          Expand-Archive -LiteralPath $noticeArchive -DestinationPath $noticeSource
+          foreach ($asset in $attributionAssets.Keys) {
+            $sourcePath = $attributionAssets[$asset]
+            $destination = Join-Path $candidateDir $asset
+            Copy-Item -LiteralPath (Join-Path $noticeSource $sourcePath) -Destination $destination
+            $expectedBlob = (git rev-parse "$($env:CANDIDATE_COMMIT):$sourcePath").Trim()
+            if ($LASTEXITCODE -ne 0) { throw "Frozen attribution source missing: $sourcePath" }
+            $actualBlob = (git hash-object --no-filters -- $destination).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actualBlob -cne $expectedBlob) {
+              throw "Candidate attribution differs from frozen source: $asset"
+            }
           }
 
           $installerPath = Join-Path $candidateDir "1c-ai-workbench-setup-$env:CANDIDATE_VERSION.exe"
@@ -229,7 +260,24 @@ jobs:
             ConvertTo-Json -Depth 4 |
             Set-Content -LiteralPath (Join-Path $candidateDir 'candidate-manifest.json') -Encoding utf8
 
-          $checksums = Get-ChildItem -LiteralPath $candidateDir -File |
+          $expectedAssets = @(
+            'bsl-indexer.exe',
+            'code-index-045-contract.json',
+            'prism-1c-eval.json',
+            'prism-1c-eval.md',
+            "1c-ai-workbench-setup-$env:CANDIDATE_VERSION.exe",
+            'candidate-manifest.json'
+          ) + @($attributionAssets.Keys)
+          $entries = @(Get-ChildItem -LiteralPath $candidateDir -Force)
+          if ($entries.Count -ne $expectedAssets.Count) { throw "Unexpected candidate asset count." }
+          foreach ($entry in $entries) {
+            if ($entry.PSIsContainer -or
+                ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or
+                $expectedAssets -cnotcontains $entry.Name) {
+              throw "Unexpected candidate asset: $($entry.Name)"
+            }
+          }
+          $checksums = $entries |
             Sort-Object Name |
             ForEach-Object {
               $digest = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

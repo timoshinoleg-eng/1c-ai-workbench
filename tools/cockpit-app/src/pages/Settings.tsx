@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Eye, EyeOff, FolderOpen, KeyRound, Save, RotateCcw, ExternalLink, Info } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { FolderOpen, KeyRound, Save, RotateCcw, ExternalLink, Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -16,7 +16,7 @@ import {
   ServerTestButton,
 } from "@/components/mcp/ServerDiagnostics";
 import * as api from "@/lib/api";
-import { useSettings } from "@/stores/settings";
+import { removeLegacySettingsCache, useSettings } from "@/stores/settings";
 import { MCP_SERVER_CATALOG, getServerDisplay } from "@/lib/mcp/servers";
 import { cn } from "@/lib/utils";
 import type { CockpitConfig, McpServerInfo, ValidationReport } from "@/types/mcp";
@@ -30,7 +30,66 @@ export function Settings() {
   const reset = useSettings((s) => s.reset);
   const [busy, setBusy] = useState(false);
   const [validation, setValidation] = useState<ValidationReport | null>(null);
-  const [showApiKey, setShowApiKey] = useState(false);
+  const keyInput = useRef<HTMLInputElement>(null);
+  const [credentialConfigured, setCredentialConfigured] = useState(false);
+
+  async function refreshCredentialStatus() {
+    try {
+      setCredentialConfigured(await api.llmCredentialConfigured());
+    } catch {
+      setCredentialConfigured(false);
+    }
+  }
+
+  useEffect(() => {
+    void refreshCredentialStatus();
+  }, [config?.llm?.baseUrl, config?.llm?.model]);
+
+  async function setSessionKey() {
+    if (!config || !keyInput.current) return;
+    const credential = keyInput.current.value;
+    // Uncontrolled password input: do not put the key into React/Zustand
+    // state, and clear the input before awaiting the one dedicated IPC.
+    keyInput.current.value = "";
+    setBusy(true);
+    try {
+      await api.setLlmCredential(
+        credential,
+        config.llm?.baseUrl ?? "https://api.openai.com/v1",
+        config.llm?.model ?? "gpt-4o-mini",
+      );
+      toast.success(t("settings.credentialSet"));
+    } catch {
+      // Never display errors from the credential IPC verbatim.
+      toast.error(t("settings.credentialFailed"));
+    } finally {
+      await refreshCredentialStatus();
+      setBusy(false);
+    }
+  }
+
+  async function clearSessionKey() {
+    if (keyInput.current) keyInput.current.value = "";
+    setBusy(true);
+    try {
+      await api.clearLlmCredential();
+      toast.success(t("settings.credentialCleared"));
+    } catch {
+      toast.error(t("settings.credentialFailed"));
+    } finally {
+      await refreshCredentialStatus();
+      setBusy(false);
+    }
+  }
+
+  function clearLegacyCache() {
+    try {
+      removeLegacySettingsCache();
+      toast.success(t("settings.legacyCacheCleared"));
+    } catch {
+      toast.error(t("settings.credentialFailed"));
+    }
+  }
 
   useEffect(() => {
     if (!config) {
@@ -82,6 +141,7 @@ export function Settings() {
     setBusy(true);
     try {
       await update(config);
+      await refreshCredentialStatus();
       setValidation(await api.validateConfig(config));
       toast.success(t("settings.settingsSaved"));
     } catch (err) {
@@ -102,7 +162,9 @@ export function Settings() {
   async function resetSettings() {
     setBusy(true);
     try {
+      if (keyInput.current) keyInput.current.value = "";
       await reset();
+      await refreshCredentialStatus();
       toast.success(t("settings.settingsReset"));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("settings.resetFailed"));
@@ -240,30 +302,31 @@ export function Settings() {
             <CardDescription>{t("settings.aiDescription")}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            <p className="rounded-md border border-warning/30 bg-warning/10 p-3 text-sm">
+              {t("settings.legacyCredentialNotice")}
+            </p>
+            <Button type="button" variant="outline" onClick={clearLegacyCache} disabled={busy}>
+              {t("settings.clearLegacyCache")}
+            </Button>
             <Field label={t("settings.field.apiKey")} description={t("settings.field.apiKeyDescription")}>
               <div className="flex gap-2">
                 <Input
-                  type={showApiKey ? "text" : "password"}
+                  ref={keyInput}
+                  type="password"
                   autoComplete="off"
-                  value={config.llm?.apiKey ?? ""}
-                  onChange={(e) =>
-                    useSettings.setState({
-                      config: {
-                        ...config,
-                        llm: { ...(config.llm ?? {}), apiKey: e.target.value },
-                      },
-                    })
-                  }
+                  aria-label={t("settings.field.apiKey")}
+                  disabled={busy}
                 />
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setShowApiKey((prev) => !prev)}
-                  aria-label={showApiKey ? t("settings.hideKey") : t("settings.showKey")}
-                >
-                  {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                <Button type="button" variant="outline" onClick={setSessionKey} disabled={busy}>
+                  {t("settings.setSessionKey")}
+                </Button>
+                <Button type="button" variant="outline" onClick={clearSessionKey} disabled={busy}>
+                  {t("settings.clearSessionKey")}
                 </Button>
               </div>
+              <p role="status" className="text-sm text-muted-foreground">
+                {t(credentialConfigured ? "settings.credentialConfigured" : "settings.credentialNotConfigured")}
+              </p>
             </Field>
             <Field label={t("settings.field.baseUrl")} description={t("settings.field.baseUrlDescription")}>
               <Input

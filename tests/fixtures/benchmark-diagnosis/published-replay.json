@@ -1,0 +1,98 @@
+{
+  "schema": "1c-benchmark-question-bundle",
+  "schema_version": 1,
+  "synthetic": true,
+  "note": "Публичная синтетика passport-demo-dump. Контрольный ответ взят из живого stdio без модели. Похожая строка есть у базы и у расширения. Это не реальный 20-вопросный бенчмарк.",
+  "etalon": {
+    "question_id": "synth-posting-base-line2",
+    "owner": "база",
+    "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+    "line_start": 2,
+    "line_end": 2,
+    "quote": "    Движения.ОстаткиПроб.Записывать = Истина;",
+    "needed_tool": "grep_code",
+    "needed_arguments": {
+      "repo": "onec",
+      "regex": "Движения\\.ОстаткиПроб\\.Записывать",
+      "path_glob": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"
+    }
+  },
+  "module_map": {
+    "modules": [
+      {
+        "code_path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+        "extension_name": "",
+        "owner": "база",
+        "module_type": "ObjectModule"
+      },
+      {
+        "code_path": "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+        "extension_name": "extensions/Расш_Пробы",
+        "owner": "расширение",
+        "module_type": "ObjectModule"
+      }
+    ],
+    "owner_source": "get_object_profile"
+  },
+  "control": {
+    "status": "RUN",
+    "tool": "grep_code",
+    "arguments": {
+      "repo": "onec",
+      "regex": "Движения\\.ОстаткиПроб\\.Записывать",
+      "path_glob": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"result\":{\"files\":{\"Documents/ПеремещениеПроб/Ext/ObjectModule.bsl\":[\"2:     Движения.ОстаткиПроб.Записывать = Истина;\"]},\"limit\":30,\"shown\":1,\"truncated\":false}}"
+          }
+        ],
+        "isError": false
+      }
+    }
+  },
+  "trace": {
+    "steps": [
+      {
+        "id": "step-profile",
+        "tool": "get_object_profile",
+        "arguments": {
+          "repo": "onec",
+          "full_name": "Document.ПеремещениеПроб"
+        },
+        "response": {
+          "jsonrpc": "2.0",
+          "id": 3,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"result\":{\"found\":true,\"full_name\":\"Document.ПеремещениеПроб\"}}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      }
+    ]
+  },
+  "verdict": {
+    "question_id": "synth-posting-base-line2",
+    "correct": false,
+    "critical": false,
+    "search_seconds": 12,
+    "review_seconds": 4,
+    "fix_seconds": 9,
+    "aggregator_verdict": "NOT_SCORED"
+  },
+  "fallback": {
+    "used": false,
+    "rg_hit": false
+  },
+  "live_control": "tests/fixtures/benchmark-diagnosis/live-control/grep_code.control.stdio.json"
+}

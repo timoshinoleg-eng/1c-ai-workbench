@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"result\":{\"files\":{\"ext/Documents/ПриходТоваров/Ext/ManagerModule.bsl\":[\"2: &Перед(\\\"ОбработкаПолученияДанныхВыбора\\\")\",\"3: Процедура Тест_ОбработкаПолученияДанныхВыбора()\"]},\"limit\":30,\"shown\":2,\"truncated\":false}}"
+      }
+    ],
+    "isError": false
+  }
+}

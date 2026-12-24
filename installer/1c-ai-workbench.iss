@@ -20,6 +20,15 @@
   #define OutputRoot "..\dist\installer"
 #endif
 #define OfflineWheelhouse GetEnv("OFFLINE_WHEELHOUSE")
+#define OfflineWheelhouseGeneration GetEnv("OFFLINE_WHEELHOUSE_GENERATION")
+#define OfflinePayloadLockSHA256 GetEnv("OFFLINE_PAYLOAD_LOCK_SHA256")
+#define OfflinePayloadRequest GetEnv("OFFLINE_PAYLOAD_REQUEST")
+#if OfflinePayloadRequest == ""
+  #error "Use scripts/19_build_windows_installer.ps1 to build the verified payload request."
+#endif
+#if OfflineWheelhouse != "" && OfflineWheelhouseGeneration == ""
+  #error "Verified offline wheelhouse generation required."
+#endif
 
 [Setup]
 AppId={{{#AppIdValue}
@@ -36,6 +45,8 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
+AllowNetworkDrive=no
+AllowUNCPath=no
 SetupLogging=yes
 UninstallDisplayName={#AppName}
 VersionInfoVersion={#AppVersionNumeric}
@@ -71,10 +82,19 @@ Source: "{#SourceRoot}\configs\*"; DestDir: "{app}\configs"; Flags: recursesubdi
 Source: "{#SourceRoot}\demo-answers\*"; DestDir: "{app}\demo-answers"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs"
 Source: "{#SourceRoot}\demo-questions\*"; DestDir: "{app}\demo-questions"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs"
 Source: "{#SourceRoot}\demo-showcase\*"; DestDir: "{app}\demo-showcase"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs"
+Source: "{#SourceRoot}\prototypes\workbench-desktop\index.html"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
+Source: "{#SourceRoot}\prototypes\workbench-desktop\review.html"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
+Source: "{#SourceRoot}\prototypes\workbench-desktop\shell-theme.css"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
+Source: "{#SourceRoot}\prototypes\workbench-desktop\shell-theme.js"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
+Source: "{#SourceRoot}\prototypes\workbench-desktop\review.css"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
+Source: "{#SourceRoot}\prototypes\workbench-desktop\review-core.js"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
+Source: "{#SourceRoot}\prototypes\workbench-desktop\decision-core.js"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
+Source: "{#SourceRoot}\prototypes\workbench-desktop\review.js"; DestDir: "{app}\prototypes\workbench-desktop"; Flags: ignoreversion
 Source: "{#SourceRoot}\docs\*"; DestDir: "{app}\docs"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,*.log.err,tmp_*,dist,generated,logs"
 Source: "{#SourceRoot}\prompts\*"; DestDir: "{app}\prompts"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs"
 Source: "{#SourceRoot}\rules\*"; DestDir: "{app}\rules"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs"
 Source: "{#SourceRoot}\scripts\*"; DestDir: "{app}\scripts"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs,test_*.ps1"
+Source: "{#SourceRoot}\tools\code-index-mcp\LICENSE"; DestDir: "{app}\tools\code-index-mcp"; Flags: ignoreversion
 Source: "{#SourceRoot}\tools\code-index-mcp\target\release\bsl-indexer.exe"; DestDir: "{app}\tools\code-index-mcp\target\release"; Flags: ignoreversion
 Source: "{#SourceRoot}\tools\ibcmd-bridge\*"; DestDir: "{app}\tools\ibcmd-bridge"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,*.env,*.db,__pycache__,*.pyc,*.log,tmp_*,.venv"
 Source: "{#SourceRoot}\tools\prompt-gallery\*"; DestDir: "{app}\tools\prompt-gallery"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,*.env,*.db,__pycache__,*.pyc,*.log,tmp_*,.venv"
@@ -87,8 +107,13 @@ Source: "{#SourceRoot}\tools\cc-1c-skills\.claude\skills\meta-validate\*"; DestD
 Source: "{#SourceRoot}\tools\cc-1c-skills\.claude\skills\mxl-info\*"; DestDir: "{app}\tools\cc-1c-skills\.claude\skills\mxl-info"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "{#SourceRoot}\tools\cc-1c-skills\.claude\skills\subsystem-info\*"; DestDir: "{app}\tools\cc-1c-skills\.claude\skills\subsystem-info"; Flags: recursesubdirs createallsubdirs ignoreversion
 #if OfflineWheelhouse != ""
-Source: "{#OfflineWheelhouse}\*"; DestDir: "{app}\offline-wheelhouse"; Flags: recursesubdirs createallsubdirs ignoreversion
+; The generation dir is content-addressed by SHA256 of the manifest, which
+; binds the lock via metadata. Never overlay different generations.
+Source: "{#SourceRoot}\requirements-production.lock"; DestDir: "{app}\offline-payloads\{#OfflineWheelhouseGeneration}"; Flags: onlyifdoesntexist uninsneveruninstall; Check: ShouldStageOfflineGeneration
+Source: "{#OfflineWheelhouse}\*"; DestDir: "{app}\offline-payloads\{#OfflineWheelhouseGeneration}\wheelhouse"; Flags: onlyifdoesntexist uninsneveruninstall; Check: ShouldStageOfflineGeneration
 #endif
+; This is a pending installer selection, not the committed active runtime.
+Source: "{#OfflinePayloadRequest}"; DestDir: "{app}"; DestName: "offline-payload-request.json"; Flags: ignoreversion
 
 [Dirs]
 Name: "{app}\generated"; Permissions: users-modify
@@ -116,6 +141,107 @@ Type: filesandordirs; Name: "{app}\tools\prompt-gallery\__pycache__"
 Type: filesandordirs; Name: "{app}\tools\help-index-mcp\__pycache__"
 
 [Code]
+var
+  GenerationDecisionReady, StageOfflineGeneration: Boolean;
+
+function HasUnsafePathEntry(const Path: String; ExpectDirectory: Boolean): Boolean;
+var
+  Item: TFindRec;
+begin
+  Result := False;
+  if FindFirst(Path, Item) then
+  begin
+    try
+      Result := ((Item.Attributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) or
+        (((Item.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) <> ExpectDirectory);
+    finally
+      FindClose(Item);
+    end;
+  end
+  else
+    Result := FileExists(Path) or DirExists(Path);
+end;
+
+function ShouldStageOfflineGeneration(): Boolean;
+begin
+  { Check can be called during size estimation before PrepareToInstall. }
+  if GenerationDecisionReady then
+    Result := StageOfflineGeneration
+  else
+    Result := not DirExists(ExpandConstant('{app}\offline-payloads\{#OfflineWheelhouseGeneration}'));
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  AppPath, ParentPath, PayloadRoot, GenerationRoot, ManifestPath, LockPath: String;
+begin
+  Result := '';
+  GenerationDecisionReady := False;
+  AppPath := ExpandConstant('{app}');
+  ParentPath := AppPath;
+  { Walk existing local path ancestors; avoid following static junctions. }
+  while Length(ParentPath) > 3 do
+  begin
+    if HasUnsafePathEntry(ParentPath, True) then
+    begin
+      Result := 'Unsafe installation path. Choose a private ordinary local directory.';
+      exit;
+    end;
+    ParentPath := ExtractFileDir(ParentPath);
+  end;
+  if FileExists(AppPath + '\.setup-runtime.pending.json') or
+     DirExists(AppPath + '\.setup-runtime.pending.json') or
+     HasUnsafePathEntry(AppPath + '\.setup-runtime.pending.json', False) then
+  begin
+    Result := 'Unfinished runtime transaction; resolve recovery before upgrading.';
+    exit;
+  end;
+  if HasUnsafePathEntry(AppPath + '\offline-payload-request.json', False) then
+  begin
+    Result := 'Unsafe offline payload request path.';
+    exit;
+  end;
+  StageOfflineGeneration := False;
+#if OfflineWheelhouse != ""
+  PayloadRoot := AppPath + '\offline-payloads';
+  GenerationRoot := PayloadRoot + '\{#OfflineWheelhouseGeneration}';
+  if HasUnsafePathEntry(PayloadRoot, True) or HasUnsafePathEntry(GenerationRoot, True) then
+  begin
+    Result := 'Unsafe offline payload generation path.';
+    exit;
+  end;
+  StageOfflineGeneration := not DirExists(GenerationRoot);
+  if not StageOfflineGeneration then
+  begin
+    { Reuse only a generation whose manifest and local lock identify it. Do
+      not copy any files into an already existing generation. Setup checks
+      the complete file set and individual wheel hashes before using it. }
+    ManifestPath := GenerationRoot + '\wheelhouse\SHA256SUMS.txt';
+    LockPath := GenerationRoot + '\requirements-production.lock';
+    if HasUnsafePathEntry(GenerationRoot + '\wheelhouse', True) or
+       HasUnsafePathEntry(ManifestPath, False) or HasUnsafePathEntry(LockPath, False) or
+       not FileExists(ManifestPath) or not FileExists(LockPath) then
+    begin
+      Result := 'Existing offline generation is incomplete or unsafe. Preserve it for diagnosis; installer will not overwrite it.';
+      exit;
+    end;
+    try
+      if (CompareText(GetSHA256OfFile(ManifestPath), '{#OfflineWheelhouseGeneration}') <> 0) or
+         (CompareText(GetSHA256OfFile(LockPath), '{#OfflinePayloadLockSHA256}') <> 0) then
+      begin
+        Result := 'Existing offline generation has invalid identity. Installer will not overwrite it.';
+        exit;
+      end;
+    except
+      Result := 'Cannot verify existing offline generation. Installer will not overwrite it.';
+      exit;
+    end;
+    Log('Retaining existing offline generation; setup will verify all wheel bytes.');
+  end;
+#endif
+  GenerationDecisionReady := True;
+end;
+
 function InitializeSetup(): Boolean;
 var
   InstalledVersionText: String;
