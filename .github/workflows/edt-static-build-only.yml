@@ -1,0 +1,39 @@
+name: Exact candidate Linux build for local EDT verification
+on:
+  push:
+    branches: [verification/edt-static-linux-build-2026-12-24]
+permissions:
+  contents: read
+jobs:
+  linux-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          ref: e0d76cfe6bc338231e7a0590c8edbd2e2c907515
+          persist-credentials: false
+      - name: Verify candidate and build locked source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "e0d76cfe6bc338231e7a0590c8edbd2e2c907515"
+          test "$(git rev-parse 'HEAD^{tree}')" = "105316e5fecaaa14711533f0ac611540333a188f"
+          rustc --version
+          cargo --version
+          cd tools/code-index-mcp
+          cargo build --locked --release -p bsl-indexer
+          cd ../..
+          mkdir -p output
+          cp tools/code-index-mcp/target/release/bsl-indexer output/
+          ./output/bsl-indexer --version
+          cd output
+          sha256sum bsl-indexer > SHA256SUMS
+          printf '%s\n' 'e0d76cfe6bc338231e7a0590c8edbd2e2c907515' > HEAD
+          printf '%s\n' '105316e5fecaaa14711533f0ac611540333a188f' > TREE
+          rustc --version > RUST_VERSION
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: workbench-e0d76cfe-linux-verified-source-build
+          path: output/
+          retention-days: 3
