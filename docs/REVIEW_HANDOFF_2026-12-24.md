@@ -4,7 +4,7 @@ This is a dated review inventory, **not a release, certification, benchmark resu
 
 ## Exact baseline and separate changes
 
-Updated 2026-12-24 evening: #56 added; disconnected Windows run remains blocked. Review the pinned commits rather than the default branch or an older PR. All of the following PRs are draft. None is an instruction to merge.
+Updated 2026-12-24 evening: #56/#57 added; disconnected Windows run remains blocked. Review the pinned commits rather than the default branch or an older PR. All of the following PRs are draft. None is an instruction to merge.
 
 | Scope | Pinned head | Source |
 |---|---|---|
@@ -12,10 +12,11 @@ Updated 2026-12-24 evening: #56 added; disconnected Windows run remains blocked.
 | Frozen prior integration | `c677f23568cf79e7dbdf5cfca97e306916ba3d3a` | [#47](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/47) |
 | Test-only CodeQL corrections, stacked on #52 | `4988e67ea254f3bf5a54958663c223a519bc4dd0` | [#53](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/53) |
 | Conservative Export classification, stacked on #52 | `6e443bca3466397109e98f48e92826fafe9367b2`, tree `c385e5f3b5b8f9187726fa5c571f21d51c480641` | [#54](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/54) |
+| Python long Windows paths, stacked on #53 | `11b28b311bea6c8e689dfd331955a1e003ec3123`, tree `0c32643bc1a46b444dd8e59ae764b2c347c64588` | [#57](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/57) |
 | EDT owner/Number/form-handler review, stacked on #52 | `b252719af4f9659d057c8196a5b4770959dbc836`, tree `78f8576c0c288f5077814d29606177fd2517d7c2` | [#56](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/56) |
 | KUI design reference, not an implemented UI | `3db205eacd29d153f5a0a05c048e5c3baa035f91` | [#44](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/44) |
 
-#52 integrates the accepted work on passport evidence, preflight, operator decisions, subscription/DefinedType handling, audit-intercepts, Windows runtime/installer safety, provider fail-closed contracts and Cockpit/offline review. Read the actual tree and its ancestry; older drafts (#41–#51) are provenance, not necessarily current implementation. #53/#54/#56 are **not** in the #52 tree. The default branch has not been updated for these drafts.
+#52 integrates the accepted work on passport evidence, preflight, operator decisions, subscription/DefinedType handling, audit-intercepts, Windows runtime/installer safety, provider fail-closed contracts and Cockpit/offline review. Read the actual tree and its ancestry; older drafts (#41–#51) are provenance, not necessarily current implementation. #53/#54/#56/#57 are **not** in the #52 tree. The default branch has not been updated for these drafts.
 
 ## Evidence and limits
 
@@ -30,7 +31,7 @@ Updated 2026-12-24 evening: #56 added; disconnected Windows run remains blocked.
 ## Work intentionally not published or integrated
 
 1. EDT .mdo ownership/Number and Form.form handler coverage: prior revision `b9e371c8bf512373aa974a07c84d1e3782fcd1f5` was rejected. New Muse revision `6e93e4a6d253d4ad84adc2797a21d057b285b20e`, tree `78f8576c0c288f5077814d29606177fd2517d7c2`, is now accessible as separate review-only [#56](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/56), remote head `b252719af4f9659d057c8196a5b4770959dbc836`. Exact tree and patch reproduced; independent previous RED regressions 3/3 and EDT 13/13 PASS. Muse reports 636 full Rust tests PASS and live stdio on public EDT sample; full independent review, malformed/missing handler coverage, Windows and CI remain pending. #56 is not integrated in #52.
-2. Windows long-path handling: a local export exposed a path exceeding 260 characters and a naive traversal missed a file. Workbench chain needs targeted public synthetic regression audit; no claim of a fixed product issue until patch and verification are received. Do not change OS registry or weaken path safety.
+2. Windows long-path handling: a local export exposed a path exceeding 260 characters and naive traversal missed a file. DeepSeek's exact Python-path fix now available as separate review-only [#57](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/57) stacked on #53, remote head `11b28b311bea6c8e689dfd331955a1e003ec3123`, tree `0c32643bc1a46b444dd8e59ae764b2c347c64588`. Independently reconstructed exact tree, Windows 10/10 targeted tests PASS and Linux 162 passed/11 platform skips; author supplied 185/6 log. Live indexer, Windows PowerShell 5.1 end-to-end, resource/timeout and actual 1C remain NOT_RUN. Do not change OS registry or weaken path safety.
 3. Demonstration and commercial work: two local, independently checked packages exist (synthetic demo/operator pipeline, market/interview preparation). The demo package hashes 40/40 and commercial research package 10/10 were independently checked. Demonstration includes a six-finding decision journal and finalization with positive and negative controls on synthetic data, not actual 1C evidence. Remaining handoff fixes: include input findings in standalone demo, reject altered checkout/source bytes, validate inputs before creating result folders, distinguish appended bytes from one-byte tamper, redact local paths from shared output, separately exercise wrong-journal control. Commercial research is preparation, not validated demand or customers; no outreach or paid pilot has occurred. Private sales materials, company-level research, unpublished prices and operator files are intentionally not committed.
 
 ## Product and review priorities
@@ -43,3 +44,8 @@ Updated 2026-12-24 evening: #56 added; disconnected Windows run remains blocked.
 ## Requested review deliverable
 
 Use the exact #52 source plus #53/#54 diffs and #44 design as distinct artifacts. Identify P0/P1/P2 risks with concrete file/line references; cite actual tests and distinguish claims in reports from your own verified evidence. Suggest a minimal sequence and acceptance gates for a paid pilot, not speculative expansion or rewrite. Note which questions cannot be answered from this public repository. Do not invent local test outcomes, inspect restricted training materials, change code, or infer unsupported features from their names. No merge or release recommendation without the missing gates.
+
+
+## Subsequent external review findings (2026-12-24 evening)
+
+A further independent code check identified a broken acceptance contract for register_declaration candidates: importer emits no metadata XML quote/owner, checker and finalizer correctly refuse acceptance. Implement verified XML evidence with exact line range and explicit provenance/owner, do not guess base or relax the gate. Native Cockpit is tested but not packaged by current installer (which includes browser review, illustrative index and CLI). Vendored Regsorm attribution in distribution requires completion; do not claim full legal clearance from CI alone. EDT #56 can falsely report complete when malformed/missing handler data or row read failures are silently discarded; add fail-closed checks for both Designer XML and EDT. Large-slice mirror/hash cost and hardcoded daemon/RPC timeouts are risks, not measured failures: instrument before changing limits and preserve integrity gates. Work on these issues is separate and not yet integrated.
