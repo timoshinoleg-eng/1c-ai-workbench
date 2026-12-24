@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +28,19 @@ def read(path):
     return (ROOT / path).read_text(encoding="utf-8-sig")
 
 
+def windows_powershell_test_env():
+    # CI runs pytest in PowerShell 7; its module path is incompatible with
+    # Windows PowerShell 5.1. Let the child reconstruct its own default path.
+    return {key: value for key, value in os.environ.items() if key.lower() != "psmodulepath"}
+
+
 class InstallerOfflineContract(unittest.TestCase):
+    def test_child_powershell_uses_default_module_path(self):
+        parent = {"PSModulePath": "incompatible-parent-path", "PATH": "preserved"}
+        with patch.dict(os.environ, parent, clear=True):
+            self.assertEqual(windows_powershell_test_env(), {"PATH": "preserved"})
+            self.assertEqual(os.environ["PSModulePath"], parent["PSModulePath"])
+
     def test_runtime_ui_is_explicit_and_complete(self):
         iss = read("installer/1c-ai-workbench.iss")
         paths = set(re.findall(r'Source: "\{#SourceRoot\}\\' + re.escape(UI_FOLDER) + r'\\([^"]+)"', iss))
@@ -91,6 +104,7 @@ class InstallerOfflineContract(unittest.TestCase):
             capture_output=True,
             text=True,
             errors="replace",
+            env=windows_powershell_test_env(),
             timeout=90,
             check=False,
         )
@@ -135,6 +149,7 @@ class InstallerOfflineContract(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 errors="replace",
+                env=windows_powershell_test_env(),
                 timeout=20,
                 check=False,
             )

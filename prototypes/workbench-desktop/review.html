@@ -38,6 +38,10 @@
       </section>
 
       <div id="error" class="error" role="alert" tabindex="-1" hidden></div>
+      <div id="error-actions" class="error-actions" role="group" aria-label="Повторный выбор файлов после отказа" hidden>
+        <button type="button" id="error-pick-report" hidden>Выбрать link-check.json заново</button>
+        <button type="button" id="error-pick-findings" hidden>Выбрать findings.json заново</button>
+      </div>
 
       <section id="empty-state" class="empty-state">
         <h2>Что можно сверить</h2>
@@ -63,6 +67,7 @@
         <div id="binding-panel" class="binding-panel" role="note">
           <span id="binding-status" class="status warn">Привязка артефактов: отчёт не загружен</span>
           <p id="binding-detail">Добавьте link-check.json из того же запуска.</p>
+          <p id="concepts-key"><strong>Криптопривязка</strong> (зелёная) = SHA-256 фактических байтов findings.json совпал со значением findings_sha256 в отчёте. Это не подтверждает байты или подлинность самого отчёта, свежесть и смысл BSL. <strong>Совпадение цитаты/владельца</strong> = утверждение отчёта. <strong>Экспертное подтверждение</strong> = только ваш журнал ниже.</p>
         </div>
 
         <div class="filters" role="group" aria-label="Фильтр находок">
@@ -122,25 +127,39 @@
             </div>
             <section class="decision-panel" aria-label="Решения эксперта">
               <h3>Решения эксперта · отдельный журнал</h3>
-              <p>Решения не изменяют findings.json и не являются готовым паспортом. При смене входных файлов несохранённый журнал сбрасывается.</p>
+              <p>Решения не изменяют findings.json и не являются готовым паспортом. При смене входных файлов несохранённый журнал сбрасывается (при наличии несохранённых изменений страница спрашивает подтверждение).</p>
+              <p id="journal-reset-notice" class="reset-notice" role="status" hidden></p>
               <button type="button" id="prepare-decisions" disabled>Начать журнал решений</button>
               <p id="decision-state" role="status">Требуется связанная по SHA-256 пара файлов.</p>
               <div id="decision-form" hidden>
+                <p id="decision-summary"></p>
                 <label for="decision-status">Решение по выбранной находке</label>
                 <select id="decision-status">
-                  <option value="unresolved">Требует дальнейшей сверки</option>
+                  <option value="unresolved">Оставить неразрешённым (нужна дальнейшая сверка)</option>
                   <option value="rejected">Отклонить</option>
                   <option value="accepted">Принять (эксперт сверил смысл)</option>
                 </select>
                 <label for="decision-kind">Тип утверждения при принятии</label>
                 <select id="decision-kind" disabled><option value="">Выберите тип</option></select>
+                <p id="decision-accept-hint" class="decision-hint"></p>
                 <label for="decision-note">Обязательный комментарий эксперта</label>
                 <textarea id="decision-note" rows="2" maxlength="4096"></textarea>
                 <button id="record-decision" type="button">Добавить решение</button>
                 <p id="decision-latest"></p>
                 <button id="import-decisions" type="button">Продолжить сохранённый журнал</button>
                 <input id="decisions-file" type="file" accept=".json,application/json" hidden>
+                <p class="decision-hint">Импорт сохранённого журнала работает только в пустой журнал текущей сессии с той же парой файлов (по SHA-256); повторный импорт в заполненный журнал заблокирован.</p>
+                <p id="decision-disposition"></p>
                 <button id="export-decisions" type="button">Скачать новый файл решений</button>
+                <button id="export-draft-decisions" type="button" disabled>Скачать черновик журнала</button>
+                <p id="decision-export-hint" class="decision-hint"></p>
+                <div class="passport-next">
+                  <h4>Как получить итоговый паспорт из этого журнала</h4>
+                  <p id="decision-passport-hint">Эта страница не рендерит паспорт и не запускает проверку выгрузки. Итоговый паспорт собирается локальной командой <code>scripts/35_finalize_operator_passport.py</code> из трёх JSON (findings, link-check, скачанный журнал) и параметров среза: <code>--export-root</code>, <code>--manifest</code>, <code>--module-map</code>, <code>--preflight</code> из того же запуска. Неполный черновик журнала предназначен только для продолжения сверки, финализатор отклонит его с кодом 1. При полном журнале без параметров локальной проверки выйдет ЧЕРНОВИК (код 2), а не ИТОГОВЫЙ. Код 0 при нуле принятых решений — только техническая проверка, не допуск платного пилота. Выходные файлы должны быть новыми путями (существующие не перезаписываются). Замените пути в шаблоне ниже на свои.</p>
+                  <label for="passport-command">Шаблон команды итогового паспорта (копируется, страницей не выполняется)</label>
+                  <input id="passport-command" class="mono" type="text" readonly spellcheck="false">
+                  <button id="copy-passport-command" type="button">Копировать шаблон команды</button>
+                </div>
               </div>
             </section>
           </article>

@@ -63,17 +63,92 @@
 
   // An imported report remains an assertion, not proof of BSL semantics. We allow an
   // explicit human decision only for already evidenced kinds the renderer understands.
-  function allowedKinds(ctx, id) {
+  function evaluate(ctx, id) {
     const row = rowsFor(ctx).get(id);
-    if (!row) return [];
+    if (!row) return { kinds: [], blockers: ['Запись не найдена в проверенной паре файлов.'] };
     const f = row.finding;
-    if (!row.link || !row.quoteVerified || !row.report || !['text', 'files', 'owner'].every((area) => row.report[area].status === 'match') ||
-      !textValue(f.quote) || !textValue(f.module) || !textValue(f.register) ||
-      !(f.owner === 'base' && (f.extension_name == null || f.extension_name === '') ||
-        f.owner === 'extension' && textValue(f.extension_name))) return [];
-    if ((f.kind === 'direct_write' || f.kind === 'direct_write_candidate') && textValue(f.procedure)) return ['direct_write'];
-    if (f.kind === 'register_declaration') return ['register_declaration'];
-    return [];
+    const blockers = [];
+    if (!row.report) blockers.push('Отчёт проверки ссылок не применён или не связан с findings.json.');
+    else {
+      if (!row.quoteVerified || row.report.text.status !== 'match') {
+        blockers.push('Цитата не подтверждена связанным отчётом (text=' + row.report.text.status + ').');
+      }
+      if (row.report.files.status !== 'match') {
+        blockers.push('Файл цитаты не подтверждён связанным отчётом (files=' + row.report.files.status + ').');
+      }
+      if (row.report.owner.status !== 'match') {
+        blockers.push(row.report.owner.status === 'ambiguous'
+          ? 'Владелец неоднозначен (owner=ambiguous): принятие заблокировано до однозначного среза.'
+          : 'Владелец не подтверждён связанным отчётом (owner=' + row.report.owner.status + ').');
+      }
+    }
+    if (!row.link) blockers.push('Нет безопасной ссылки source:// (проверьте путь и диапазон строк).');
+    if (!textValue(f.quote)) blockers.push('В findings.json отсутствует цитата.');
+    if (!textValue(f.module)) blockers.push('Не указан модуль (module).');
+    if (!textValue(f.register)) blockers.push('Не указан регистр (register).');
+    if (!(f.owner === 'base' && (f.extension_name == null || f.extension_name === '') ||
+        f.owner === 'extension' && textValue(f.extension_name))) {
+      blockers.push('Некорректная комбинация полей владельца (owner / extension_name).');
+    }
+
+    let kinds = [];
+    if ((f.kind === 'direct_write' || f.kind === 'direct_write_candidate')) {
+      if (textValue(f.procedure)) kinds = ['direct_write'];
+      else blockers.push('Для принятия как direct_write не указана процедура (procedure).');
+    } else if (f.kind === 'register_declaration') {
+      kinds = ['register_declaration'];
+    } else {
+      blockers.push('Вид записи «' + String(f.kind || 'не указан') + '» требует нового контракта доказательств: сейчас такие записи можно только отклонить или оставить неразрешёнными.');
+    }
+    const unique = Array.from(new Set(blockers));
+    return unique.length ? { kinds: [], blockers: unique } : { kinds, blockers: [] };
+  }
+
+  function allowedKinds(ctx, id) {
+    return evaluate(ctx, id).kinds.slice();
+  }
+
+  function acceptanceBlockers(ctx, id) {
+    return evaluate(ctx, id).blockers.slice();
+  }
+
+  function summarize(ctx, journal) {
+    const checked = validate(ctx, journal);
+    const ids = [...rowsFor(ctx).keys()];
+    const latest = new Map();
+    for (const event of checked.events) latest.set(event.id, event);
+    let accepted = 0, rejected = 0, unresolved = 0;
+    for (const event of latest.values()) {
+      if (event.status === 'accepted') accepted += 1;
+      else if (event.status === 'rejected') rejected += 1;
+      else unresolved += 1;
+    }
+    const undecidedIds = ids.filter((id) => !latest.has(id));
+    return {
+      totalFindings: ids.length,
+      events: checked.events.length,
+      covered: ids.length - undecidedIds.length,
+      undecided: undecidedIds.length,
+      accepted,
+      rejected,
+      unresolved,
+      complete: undecidedIds.length === 0,
+      undecidedIds
+    };
+  }
+
+  function dispositionText(summary) {
+    if (!summary.complete) {
+      return 'Журнал неполный: без решения ' + summary.undecided + ' из ' + summary.totalFindings +
+        ' находок — итоговый паспорт по такому журналу не соберётся (финализатор отклоняет неполный набор ID).';
+    }
+    if (summary.accepted === 0) {
+      const review = summary.unresolved ? 'экспертная сверка не завершена'
+        : (summary.rejected ? 'все находки отклонены экспертом' : 'нет находок для экспертной сверки');
+      return 'Подтверждённых находок нет; ' + review + '; не разрешено: ' + summary.unresolved;
+    }
+    return 'Принято экспертом: ' + summary.accepted + ' (это решения журнала, не статус паспорта: итог зависит от локальной повторной проверки в CLI); отклонено: ' +
+      summary.rejected + '; не разрешено: ' + summary.unresolved;
   }
 
   function empty(ctx) {
@@ -122,5 +197,5 @@
     return { ...current, events: [...current.events, checked] };
   }
 
-  return { bind, empty, parse, append, allowedKinds };
+  return { bind, empty, parse, append, allowedKinds, acceptanceBlockers, summarize, dispositionText };
 }));

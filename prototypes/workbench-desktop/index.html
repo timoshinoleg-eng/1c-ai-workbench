@@ -783,7 +783,7 @@
       </main>
     </div>
     <footer class="footer">
-      <span><kbd>Enter</kbd> подтвердить</span>
+      <span><kbd>Enter</kbd> <span id="enter-action">выбрать действие</span></span>
       <span><kbd>↑</kbd><kbd>↓</kbd> карточки</span>
       <span><kbd>/</kbd> поиск</span>
       <span><kbd>Esc</kbd> назад</span>
@@ -1305,6 +1305,7 @@
 
       function render() {
         app.dataset.phase = state.phase;
+        document.getElementById("enter-action").textContent = state.phase === "ready" ? "копировать ссылку" : "выбрать действие";
         show("welcome", state.phase === "welcome");
         show("indexing", state.phase === "indexing");
         show("index-ready", state.phase === "index-ready");
@@ -1638,14 +1639,26 @@
           if (state.phase === "ready") {
             event.preventDefault();
             search.focus();
-            var end = search.value.length;
-            try { search.setSelectionRange(end, end); } catch (err) { /* пустое поле */ }
+            try { search.setSelectionRange(0, search.value.length); } catch (err) { /* пустое поле */ }
           }
         } else if (event.key === "Escape") {
           if (dialog.open) return;
-          if (state.phase === "ready" && document.activeElement !== search) {
+          if (state.phase === "ready") {
             event.preventDefault();
-            search.focus();
+            state.phase = "index-ready";
+            announce("Возврат к шагу индекса. Данные синтетические, имитация.");
+            render();
+            document.getElementById("open-workbench").focus();
+          } else if (state.phase === "index-ready" || state.phase === "error") {
+            event.preventDefault();
+            clearTimer();
+            state.phase = "welcome";
+            state.sourceId = null;
+            state.query = "";
+            state.refreshed = false;
+            announce("Возврат к выбору источника. Снова начало.");
+            render();
+            document.getElementById("try-example").focus();
           }
         } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && state.phase === "ready" && !typing && !dialog.open && matches().length) {
           if (event.target && event.target.classList && (event.target.classList.contains("card") || event.target.classList.contains("srclink"))) return;

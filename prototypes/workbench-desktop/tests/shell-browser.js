@@ -52,12 +52,31 @@ const local = (file, theme) => pathToFileURL(path.join(root, file)).href + '?the
         await page.locator('#record-decision').click();
         assert.match(await page.locator('#decision-latest').textContent(), /accepted/);
         assert.equal(await page.locator('#operator-status').textContent(), original);
+        // Partial coverage must not be exportable (finalizer rejects incomplete ID set).
+        assert.equal(await page.locator('#export-decisions').isDisabled(), true);
+        const rest = [
+          ['syn-ext-write', 'accepted', 'direct_write'],
+          ['syn-register-declared', 'accepted', 'register_declaration'],
+          ['syn-unconfirmed-branch', 'rejected', ''],
+          ['syn-missing-path', 'rejected', ''],
+          ['syn-bad-range', 'unresolved', ''],
+        ];
+        for (const [id, status, kind] of rest) {
+          await page.locator('#findings-list .finding[data-id="' + id + '"]').click();
+          await page.locator('#decision-status').selectOption(status);
+          if (kind) await page.locator('#decision-kind').selectOption(kind);
+          await page.locator('#decision-note').fill('Решение эксперта: ' + id);
+          await page.locator('#record-decision').click();
+        }
+        assert.equal(await page.locator('#export-decisions').isDisabled(), false);
+        await page.locator('#findings-list .finding[data-id="syn-base-write"]').click();
+        assert.equal(await page.locator('#operator-status').textContent(), original);
         const downloaded = page.waitForEvent('download');
         await page.locator('#export-decisions').click();
         const artifact = await downloaded;
         assert.match(artifact.suggestedFilename(), /^operator-decisions-.+\.json$/);
         const parsed = JSON.parse(fs.readFileSync(await artifact.path(), 'utf8'));
-        assert.equal(parsed.events.length, 1);
+        assert.equal(parsed.events.length, 6);
         assert.equal(parsed.events[0].accepted_kind, 'direct_write');
         await page.locator('#report-file').setInputFiles(path.join(root, 'fixtures/link-check.json'));
         await page.locator('#binding-status').filter({ hasText: 'SHA-256 совпал' }).waitFor();
