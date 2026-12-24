@@ -1,0 +1,14 @@
+{
+  "modules": [
+    {
+      "code_path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "owner": "база",
+      "extension_name": ""
+    },
+    {
+      "code_path": "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "owner": "расширение",
+      "extension_name": "Расш_Пробы"
+    }
+  ]
+}
