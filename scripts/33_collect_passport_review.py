@@ -20,6 +20,8 @@ import json
 import os
 import queue
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -27,18 +29,28 @@ import threading
 import time
 import urllib.request
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Any
 
 try:
     import register_declaration_evidence as declaration_evidence
-    from export_safety import UnsafeExportPath, copy_verified_snapshot, read_verified_file, safe_existing_path, safe_new_path
+    from export_safety import (
+        UnsafeExportPath,
+        copy_verified_snapshot,
+        is_reparse,
+        read_verified_file,
+        safe_existing_path,
+        safe_new_path,
+    )
 except ModuleNotFoundError:
     from scripts import register_declaration_evidence as declaration_evidence
     from scripts.export_safety import (
         UnsafeExportPath,
         copy_verified_snapshot,
+        is_reparse,
         read_verified_file,
         safe_existing_path,
         safe_new_path,
@@ -894,6 +906,63 @@ def _progress(stage: str, log: list[str], started: float | None = None) -> float
     return now
 
 
+@contextmanager
+def _temporary_home(log: list[str], owned_processes: list[subprocess.Popen[Any]]) -> Iterator[Path]:
+    """Clean only the private directory allocated by this invocation.
+
+    Keep the ordinary spelling for the indexer, but remove with the checked
+    filesystem spelling (extended-length on Windows). stdlib rmtree on our
+    supported Python >= 3.10 does not follow directory symlinks or junctions.
+    No independent TemporaryDirectory finalizer may retry an unsafe deletion.
+    """
+    home = Path(tempfile.mkdtemp(prefix="passport-review-"))
+    identity: tuple[int, int] | None = None
+    original_error = False
+    try:
+        initial = safe_existing_path(home).lstat()
+        if is_reparse(initial) or not stat.S_ISDIR(initial.st_mode) or not initial.st_ino:
+            raise ReviewCollectionError("Не подтверждена идентичность созданного временного каталога.")
+        identity = (initial.st_dev, initial.st_ino)
+        yield home
+    except BaseException:
+        original_error = True
+        raise
+    finally:
+        try:
+            if identity is None:
+                raise ReviewCollectionError("Не подтверждена идентичность временного каталога.")
+            if any(process.poll() is None for process in owned_processes):
+                raise ReviewCollectionError("Собственный процесс ещё не завершён; удаление запрещено.")
+            checked = safe_existing_path(home)
+            current = checked.lstat()
+            if is_reparse(current) or not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != identity:
+                raise ReviewCollectionError("Временный каталог был заменён; удаление запрещено.")
+            shutil.rmtree(checked)
+            try:
+                checked.lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                raise ReviewCollectionError("Временный каталог остался после удаления.")
+        except Exception as exc:
+            # Never let a secondary cleanup failure replace the analysis
+            # exception. The private basename identifies the possible leak
+            # without emitting the export path or copying file contents.
+            if isinstance(exc, (ReviewCollectionError, UnsafeExportPath)):
+                reason = str(exc)
+            elif isinstance(exc, OSError):
+                reason = f"{type(exc).__name__}, errno={exc.errno}, winerror={getattr(exc, 'winerror', None)}"
+            else:
+                reason = type(exc).__name__
+            message = f"Очистка временного каталога {home.name} не завершена: {reason}"
+            log.append(message)
+            # If stderr is closed, the shared live log still has the diagnostic.
+            with suppress(OSError):
+                print(f"live-stdio {message}", file=sys.stderr, flush=True)
+            if not original_error:
+                raise ReviewCollectionError(message) from exc
+
+
 def run_live_stdio(
     binary: Path,
     export_root: Path,
@@ -915,8 +984,8 @@ def run_live_stdio(
     request_records: dict[str, dict[str, Any]] = {}
     warnings: list[str] = []
     log = progress_log if progress_log is not None else []
-    with tempfile.TemporaryDirectory(prefix="passport-review-") as temporary:
-        home = Path(temporary)
+    owned_processes: list[subprocess.Popen[Any]] = []
+    with _temporary_home(log, owned_processes) as home:
         mirror = home / "mirror"
         try:
             if manifest_files is None:
@@ -966,6 +1035,7 @@ def run_live_stdio(
                     stderr=error_output,
                     env=env,
                 )
+                owned_processes.append(daemon)
                 daemon_started = _progress("daemon-ready", log)
                 deadline = daemon_started + daemon_timeout_seconds
                 while time.monotonic() < deadline and daemon.poll() is None:
@@ -1012,6 +1082,7 @@ def run_live_stdio(
                     stderr=error_output,
                     env=env,
                 )
+                owned_processes.append(serve)
                 lines: queue.Queue[bytes | None] = queue.Queue()
 
                 def reader() -> None:
