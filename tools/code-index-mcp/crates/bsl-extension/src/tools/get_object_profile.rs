@@ -266,20 +266,24 @@ fn assemble_profile(
 /// Формы объекта: имя + распарсенный список обработчиков.
 fn query_forms(conn: &rusqlite::Connection, owner_full_name: &str) -> rusqlite::Result<Vec<Value>> {
     let mut stmt = conn.prepare(
-        "SELECT form_name, handlers_json FROM metadata_forms \
-         WHERE repo = ?1 AND owner_full_name = ?2 ORDER BY form_name",
+        "SELECT owner, form_name, handlers_json FROM metadata_forms \
+         WHERE repo = ?1 AND owner_full_name = ?2 ORDER BY form_name, owner",
     )?;
     let rows = stmt.query_map(params![REPO, owner_full_name], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        Ok((
+            r.get::<_, Option<String>>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<String>>(2)?,
+        ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (form_name, handlers_json) = row?;
+        let (owner, form_name, handlers_json) = row?;
         let handlers = handlers_json
             .as_deref()
             .and_then(|s| serde_json::from_str::<Value>(s).ok())
             .unwrap_or(Value::Array(Vec::new()));
-        out.push(json!({ "form_name": form_name, "handlers": handlers }));
+        out.push(json!({ "owner": owner, "form_name": form_name, "handlers": handlers }));
     }
     Ok(out)
 }

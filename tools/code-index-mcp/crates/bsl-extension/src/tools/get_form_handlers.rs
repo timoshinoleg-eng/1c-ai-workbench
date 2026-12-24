@@ -14,15 +14,23 @@ use serde_json::{json, Value};
 
 pub struct GetFormHandlersTool;
 
+/// (owner, handlers_json) по владельцам одноимённой формы.
+type FormOwnerRows = Vec<(Option<String>, Option<String>)>;
+
 impl IndexTool for GetFormHandlersTool {
     fn name(&self) -> &str {
         "get_form_handlers"
     }
 
     fn description(&self) -> &str {
-        "Возвращает обработчики событий управляемой формы 1С — пары \
-         (event, handler), извлечённые из <Events> в Form.xml. \
-         For BSL/1C repositories only."
+        "Возвращает обработчики событий управляемой формы 1С, сгруппированные \
+         по владельцам (forms[]: owner + handlers) — одноимённая форма базы и \
+         расширений не смешивается. У EDT-обработчиков есть call_type \
+         (Before/After/Instead/ChangeAndValidate, null если не задан), \
+         source_path, declaration_range, body_status found/absent/unknown и \
+         body_coverage; порядок выполнения не утверждается \
+         (execution_order_known=false). owner=null — старый индекс, нужна \
+         переиндексация. For BSL/1C repositories only."
     }
 
     fn input_schema(&self) -> Value {
@@ -97,40 +105,96 @@ impl IndexTool for GetFormHandlersTool {
                 }
             }
 
-            let mut found: Option<(String, Option<String>)> = None;
+            // Все владельцы одноимённой формы: база и каждое расширение —
+            // отдельные строки; не смешиваем и не выбираем первую молча.
+            let mut found: Option<(String, FormOwnerRows)> = None;
             for key in &owner_keys {
-                let row = conn.query_row(
-                    "SELECT handlers_json \
-                     FROM metadata_forms \
-                     WHERE repo = ? AND owner_full_name = ? AND form_name = ?",
-                    params!["default", key, &form_name],
-                    |r| r.get::<_, Option<String>>(0),
+                let stmt = conn.prepare(
+                    "SELECT owner, handlers_json FROM metadata_forms \
+                     WHERE repo = ? AND owner_full_name = ? AND form_name = ? \
+                     ORDER BY owner",
                 );
-                match row {
-                    Ok(handlers_json) => {
-                        found = Some((key.clone(), handlers_json));
-                        break;
-                    }
-                    Err(rusqlite::Error::QueryReturnedNoRows) => continue,
+                let rows: FormOwnerRows = match stmt {
+                    Ok(mut stmt) => match stmt.query_map(params!["default", key, &form_name], |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    }) {
+                        Ok(mapped) => mapped.flatten().collect(),
+                        Err(e) => {
+                            return crate::tools::wrap_error(json!({
+                                "error": format!("database error: {}", e)
+                            }));
+                        }
+                    },
                     Err(e) => {
                         return crate::tools::wrap_error(json!({
                             "error": format!("database error: {}", e)
                         }));
                     }
+                };
+                if !rows.is_empty() {
+                    found = Some((key.clone(), rows));
+                    break;
                 }
             }
 
             let result_value = match found {
-                Some((matched_owner, handlers_json)) => {
-                    let handlers = handlers_json
-                        .as_deref()
-                        .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                        .unwrap_or_else(|| Value::Array(Vec::new()));
-                    json!({
+                Some((matched_owner, rows)) => {
+                    let forms: Vec<Value> = rows
+                        .iter()
+                        .map(|(owner, handlers_json)| {
+                            let handlers = handlers_json
+                                .as_deref()
+                                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                                .unwrap_or_else(|| Value::Array(Vec::new()));
+                            json!({ "owner": owner, "handlers": handlers })
+                        })
+                        .collect();
+                    let unknown_owner = rows.iter().any(|(o, _)| o.is_none());
+                    // Неполная обработка: тело не найдено (absent/unknown) —
+                    // декларация не доказана, complete=false + предупреждение.
+                    let incomplete = forms.iter().any(|f| {
+                        f["handlers"].as_array().is_some_and(|hs| {
+                            hs.iter().any(|h| {
+                                h.get("body_status")
+                                    .and_then(|v| v.as_str())
+                                    .is_some_and(|s| s != "found")
+                            })
+                        })
+                    });
+                    // handlers верхнего уровня — только при единственном
+                    // владельце (обратная совместимость); при нескольких
+                    // владельцы разделены в forms[], смешивать нельзя.
+                    let handlers = if forms.len() == 1 {
+                        forms[0]["handlers"].clone()
+                    } else {
+                        Value::Array(Vec::new())
+                    };
+                    let mut out = json!({
                         "owner_full_name": matched_owner,
                         "form_name": form_name,
+                        "forms": forms,
                         "handlers": handlers,
-                    })
+                        "complete": !unknown_owner && !incomplete,
+                    });
+                    let mut warnings: Vec<String> = Vec::new();
+                    if unknown_owner {
+                        warnings.push(
+                            "owner=null: индекс создан до разделения владельцев форм; \
+                             нужна переиндексация для точных владельцев, call_type и диапазонов"
+                                .to_string(),
+                        );
+                    }
+                    if incomplete {
+                        warnings.push(
+                            "body_status absent/unknown: XML-декларация обработчика \
+                             не доказывает определение и исполнение"
+                                .to_string(),
+                        );
+                    }
+                    if !warnings.is_empty() {
+                        out["warnings"] = json!(warnings);
+                    }
+                    out
                 }
                 None => {
                     // Умная ошибка: если владелец есть, но формы с таким именем

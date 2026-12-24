@@ -119,6 +119,9 @@ enum TextTarget {
     FieldSynContent,
     /// W9: `<FillChecking>` текущего поля (ShowError → required).
     FieldFillChecking,
+    Belonging,
+    NumberPrecision,
+    NumberScale,
     /// W8: скалярное свойство шапки из белого списка (имя — в `cur_header_prop`).
     HeaderProp,
     /// Значение свойства проведения документа (Posting / RegisterRecordsDeletion
@@ -436,6 +439,16 @@ pub struct StructField {
     pub synonym: Option<String>,
     /// Обязательность заполнения: `<FillChecking>ShowError</FillChecking>` (W9).
     pub required: bool,
+    /// Принадлежность в расширении: `Adopted` (заимствованный) / `Native`
+    /// (новый). None — источник не сообщил, не угадываем.
+    pub belonging: Option<String>,
+    /// Принадлежность по владельцам при слиянии базы и расширений:
+    /// (owner, belonging). Заполняется только когда владельцев >1 или
+    /// значения расходятся; одиночный источник — просто `belonging`.
+    pub belonging_by_owner: Vec<(String, Option<String>)>,
+    /// Точность/масштаб Number из квалификаторов типа. None — не заданы.
+    pub number_precision: Option<i64>,
+    pub number_scale: Option<i64>,
 }
 
 /// Табличная часть: имя + её реквизиты.
@@ -481,6 +494,12 @@ pub struct ObjectStructure {
     /// только когда задан и отличается от имени. Из `<Command>` в
     /// `<ChildObjects>` («Создать на основании», печатные формы и т.п.).
     pub commands: Vec<(String, Option<String>)>,
+    /// Принадлежность самого объекта (`Adopted`/`Native`), если источник
+    /// сообщил. None — неизвестно (обычная база без маркера не угадывается).
+    pub object_belonging: Option<String>,
+    /// Принадлежность объекта по владельцам при слиянии нескольких
+    /// sub-config: (owner, belonging).
+    pub belonging_by_owner: Vec<(String, Option<String>)>,
 }
 
 impl ObjectStructure {
@@ -497,6 +516,8 @@ impl ObjectStructure {
             && self.value_types.is_empty()
             && self.properties.is_empty()
             && self.commands.is_empty()
+            && self.object_belonging.is_none()
+            && self.belonging_by_owner.is_empty()
     }
 
     /// Сериализовать в JSON для `attributes_json` (пустые секции опускаем).
@@ -514,6 +535,25 @@ impl ObjectStructure {
             }
             if f.required {
                 m.insert("required".into(), Value::Bool(true));
+            }
+            if let Some(b) = &f.belonging {
+                m.insert("belonging".into(), Value::String(b.clone()));
+            }
+            if !f.belonging_by_owner.is_empty() {
+                let mut bm = serde_json::Map::new();
+                for (owner, b) in &f.belonging_by_owner {
+                    bm.insert(
+                        owner.clone(),
+                        b.clone().map(Value::String).unwrap_or(Value::Null),
+                    );
+                }
+                m.insert("belonging_by_owner".into(), Value::Object(bm));
+            }
+            if let Some(v) = f.number_precision {
+                m.insert("number_precision".into(), Value::from(v));
+            }
+            if let Some(v) = f.number_scale {
+                m.insert("number_scale".into(), Value::from(v));
             }
             Value::Object(m)
         };
@@ -636,6 +676,19 @@ impl ObjectStructure {
                 .collect();
             map.insert("commands".into(), Value::Array(cs));
         }
+        if let Some(b) = &self.object_belonging {
+            map.insert("object_belonging".into(), Value::String(b.clone()));
+        }
+        if !self.belonging_by_owner.is_empty() {
+            let mut bm = serde_json::Map::new();
+            for (owner, b) in &self.belonging_by_owner {
+                bm.insert(
+                    owner.clone(),
+                    b.clone().map(Value::String).unwrap_or(Value::Null),
+                );
+            }
+            map.insert("belonging_by_owner".into(), Value::Object(bm));
+        }
         Value::Object(map)
     }
 
@@ -649,12 +702,41 @@ impl ObjectStructure {
     /// обработанная sub-config затирала бы базовую структуру (баг до 0.21.0 —
     /// тяжёлый документ с 145 реквизитами получал 1 реквизит из расширения).
     pub fn merge_from(&mut self, other: &ObjectStructure) {
-        merge_fields(&mut self.attributes, &other.attributes);
-        merge_fields(&mut self.dimensions, &other.dimensions);
-        merge_fields(&mut self.resources, &other.resources);
+        self.merge_from_owner(other, None);
+    }
+
+    /// Как `merge_from`, но с известным владельцем источника `other`
+    /// ('' — база, 'extensions/<Имя>' или относительный путь EDT-проекта).
+    /// Принадлежность объекта/полей по владельцам сохраняется, а не
+    /// схлопывается: заимствованный объект расширения не должен выглядеть
+    /// новым полем базы и наоборот.
+    pub fn merge_from_owner(&mut self, other: &ObjectStructure, owner: Option<&str>) {
+        if let Some(owner) = owner {
+            if !self.belonging_by_owner.iter().any(|(o, _)| o == owner) {
+                self.belonging_by_owner
+                    .push((owner.to_string(), other.object_belonging.clone()));
+            }
+            // Одиночное object_belonging — только когда все известные
+            // владельцы согласны; при расхождении остаётся карта по владельцам.
+            let mut vals: Vec<&Option<String>> =
+                self.belonging_by_owner.iter().map(|(_, b)| b).collect();
+            vals.dedup();
+            self.object_belonging = if vals.len() == 1 {
+                vals[0].clone()
+            } else {
+                None
+            };
+        } else if self.object_belonging.is_none() {
+            self.object_belonging = other.object_belonging.clone();
+        }
+        merge_fields_owner(&mut self.attributes, &other.attributes, owner);
+        merge_fields_owner(&mut self.dimensions, &other.dimensions, owner);
+        merge_fields_owner(&mut self.resources, &other.resources, owner);
         for ot in &other.tabular_sections {
             match self.tabular_sections.iter_mut().find(|t| t.name == ot.name) {
-                Some(existing) => merge_fields(&mut existing.attributes, &ot.attributes),
+                Some(existing) => {
+                    merge_fields_owner(&mut existing.attributes, &ot.attributes, owner)
+                }
                 None => self.tabular_sections.push(ot.clone()),
             }
         }
@@ -691,10 +773,44 @@ impl ObjectStructure {
 
 /// Добавить поля из `add`, которых ещё нет в `into` (сравнение по имени).
 /// Существующие одноимённые сохраняют версию `into` (base-приоритет).
-fn merge_fields(into: &mut Vec<StructField>, add: &[StructField]) {
+fn merge_fields_owner(into: &mut Vec<StructField>, add: &[StructField], owner: Option<&str>) {
     for f in add {
-        if !into.iter().any(|e| e.name == f.name) {
-            into.push(f.clone());
+        match into.iter_mut().find(|e| e.name == f.name) {
+            None => {
+                let mut nf = f.clone();
+                if let Some(owner) = owner {
+                    if nf.belonging_by_owner.is_empty() {
+                        nf.belonging_by_owner
+                            .push((owner.to_string(), nf.belonging.clone()));
+                    }
+                }
+                into.push(nf);
+            }
+            Some(existing) => {
+                if existing.number_precision.is_none() {
+                    existing.number_precision = f.number_precision;
+                }
+                if existing.number_scale.is_none() {
+                    existing.number_scale = f.number_scale;
+                }
+                if let Some(owner) = owner {
+                    if !existing.belonging_by_owner.iter().any(|(o, _)| o == owner) {
+                        existing
+                            .belonging_by_owner
+                            .push((owner.to_string(), f.belonging.clone()));
+                    }
+                    let mut vals: Vec<&Option<String>> =
+                        existing.belonging_by_owner.iter().map(|(_, b)| b).collect();
+                    vals.dedup();
+                    existing.belonging = if vals.len() == 1 {
+                        vals[0].clone()
+                    } else {
+                        None
+                    };
+                } else if existing.belonging.is_none() {
+                    existing.belonging = f.belonging.clone();
+                }
+            }
         }
     }
 }
@@ -934,6 +1050,9 @@ pub fn parse_object_structure_xml(content: &str) -> Result<ObjectStructure> {
         synonym: Option<String>,
         /// W9: FillChecking == ShowError.
         required: bool,
+        belonging: Option<String>,
+        number_precision: Option<i64>,
+        number_scale: Option<i64>,
     }
 
     // Индекс текущей табличной части (Some, пока мы внутри <TabularSection>).
@@ -974,6 +1093,9 @@ pub fn parse_object_structure_xml(content: &str) -> Result<ObjectStructure> {
                             types: Vec::new(),
                             synonym: None,
                             required: false,
+                            belonging: None,
+                            number_precision: None,
+                            number_scale: None,
                         });
                     }
                     "Name" => {
@@ -1015,6 +1137,19 @@ pub fn parse_object_structure_xml(content: &str) -> Result<ObjectStructure> {
                     // W9: обязательность заполнения поля.
                     "FillChecking" if field.is_some() => {
                         text_target = TextTarget::FieldFillChecking;
+                    }
+                    // Принадлежность объекта (вне поля, корневой Properties)
+                    // или реквизита (внутри поля): Adopted/Native.
+                    "ObjectBelonging" => {
+                        text_target = TextTarget::Belonging;
+                    }
+                    // Квалификаторы Number: <v8:NumberQualifiers><v8:Digits>15
+                    // </v8:Digits><v8:FractionDigits>2</v8:FractionDigits>.
+                    "Digits" if field.is_some() => {
+                        text_target = TextTarget::NumberPrecision;
+                    }
+                    "FractionDigits" if field.is_some() => {
+                        text_target = TextTarget::NumberScale;
                     }
                     // W8: скалярные свойства шапки из белого списка — вне
                     // реквизитов и стандартных атрибутов (там одноимённые теги).
@@ -1129,6 +1264,24 @@ pub fn parse_object_structure_xml(content: &str) -> Result<ObjectStructure> {
                             f.required = txt == "ShowError";
                         }
                     }
+                    TextTarget::Belonging => {
+                        if !txt.is_empty() {
+                            match field.as_mut() {
+                                Some(f) => f.belonging = Some(txt),
+                                None => out.object_belonging = Some(txt),
+                            }
+                        }
+                    }
+                    TextTarget::NumberPrecision => {
+                        if let Some(f) = field.as_mut() {
+                            f.number_precision = txt.parse().ok();
+                        }
+                    }
+                    TextTarget::NumberScale => {
+                        if let Some(f) = field.as_mut() {
+                            f.number_scale = txt.parse().ok();
+                        }
+                    }
                     // W8: скалярное свойство шапки из белого списка.
                     TextTarget::HeaderProp => {
                         if let Some(prop) = cur_header_prop.take() {
@@ -1171,6 +1324,10 @@ pub fn parse_object_structure_xml(content: &str) -> Result<ObjectStructure> {
                                         type_str: pretty_types(&fb.types),
                                         synonym: fb.synonym,
                                         required: fb.required,
+                                        belonging: fb.belonging,
+                                        belonging_by_owner: Vec::new(),
+                                        number_precision: fb.number_precision,
+                                        number_scale: fb.number_scale,
                                     };
                                     match fb.kind.as_str() {
                                         "Dimension" => out.dimensions.push(f),
@@ -1357,6 +1514,10 @@ mod tests {
             type_str: type_str.into(),
             synonym: None,
             required: false,
+            belonging: None,
+            belonging_by_owner: Vec::new(),
+            number_precision: None,
+            number_scale: None,
         }
     }
 
