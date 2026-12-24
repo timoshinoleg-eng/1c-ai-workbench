@@ -78,7 +78,17 @@ const local = (file, theme) => pathToFileURL(path.join(root, file)).href + '?the
         const parsed = JSON.parse(fs.readFileSync(await artifact.path(), 'utf8'));
         assert.equal(parsed.events.length, 6);
         assert.equal(parsed.events[0].accepted_kind, 'direct_write');
+        // A download event alone cannot attest a saved file. Explicitly
+        // approve discard after checking the downloaded artifact above.
+        let discardConfirmed = false;
+        page.once('dialog', async (dialog) => {
+          assert.match(dialog.message(), /журнал|решени/i);
+          discardConfirmed = true;
+          await dialog.accept();
+        });
         await page.locator('#report-file').setInputFiles(path.join(root, 'fixtures/link-check.json'));
+        await page.locator('#decision-form').waitFor({ state: 'hidden' });
+        assert.equal(discardConfirmed, true);
         await page.locator('#binding-status').filter({ hasText: 'SHA-256 совпал' }).waitFor();
         assert.ok(await page.locator('#decision-form').isHidden());
         assert.deepEqual(external, []);
