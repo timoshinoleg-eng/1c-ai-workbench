@@ -27,7 +27,7 @@ import threading
 import time
 import urllib.request
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Any
 
@@ -223,6 +223,15 @@ def _candidate_path(value: object) -> str | None:
         return None
     relative = link_checker._relative_path(value)
     return relative[0] if relative else None
+
+
+def _observed_module_paths(manifest_files: list[dict[str, Any]]) -> list[str]:
+    """List Module.bsl paths from the already verified manifest, without a second tree walk."""
+    return sorted(
+        row["path"]
+        for row in manifest_files
+        if isinstance(row.get("path"), str) and PurePosixPath(row["path"]).name == "Module.bsl"
+    )
 
 
 def _profile_modules(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -1027,7 +1036,7 @@ def run_live_stdio(
                     supports_path = "path_glob" in grep_tool.get("inputSchema", {}).get("properties", {})
                     # Paths observed in this isolated mirror, not guessed from
                     # the subscription owner. Safe mirror copy is a separate gate.
-                    observed = [path.relative_to(mirror).as_posix() for path in mirror.rglob("Module.bsl") if path.is_file()]
+                    observed = _observed_module_paths(manifest_files)
                     requests = plan_grep_requests(
                         responses.get(PROFILE_NAME),
                         responses.get(SUBSCRIPTIONS_NAME),
