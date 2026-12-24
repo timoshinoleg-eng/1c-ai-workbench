@@ -56,6 +56,10 @@ function Assert-DowngradeBlocked {
 }
 
 $requiredPayload = @(
+    "AUTHORS.md",
+    "LICENSE",
+    "NOTICE",
+    "tools\code-index-mcp\LICENSE",
     "START_HERE.ps1",
     "requirements-production.lock",
     "scripts\setup.ps1",
@@ -76,6 +80,16 @@ function Assert-InstalledPayload {
     $path = Join-Path $installDir $relativePath
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Installed payload missing: $path" }
   }
+  # Check the original license accompanies the binary and the packaged NOTICE
+  # includes the entire upstream text, not only a reference to it.
+  $sourceLicensePath = Join-Path $PSScriptRoot "..\tools\code-index-mcp\LICENSE"
+  $installedLicensePath = Join-Path $installDir "tools\code-index-mcp\LICENSE"
+  $sourceLicenseSha256 = (Get-FileHash -LiteralPath $sourceLicensePath -Algorithm SHA256).Hash
+  $installedLicenseSha256 = (Get-FileHash -LiteralPath $installedLicensePath -Algorithm SHA256).Hash
+  if ($installedLicenseSha256 -ne $sourceLicenseSha256) { throw "Installed code-index-mcp LICENSE differs from source." }
+  $sourceLicense = [IO.File]::ReadAllText($sourceLicensePath).Replace("`r`n", "`n")
+  $installedNotice = [IO.File]::ReadAllText((Join-Path $installDir "NOTICE")).Replace("`r`n", "`n")
+  if (-not $installedNotice.Contains($sourceLicense)) { throw "Installed NOTICE lacks the complete code-index-mcp license." }
   $indexer = Join-Path $installDir "tools\code-index-mcp\target\release\bsl-indexer.exe"
   $actual = (Get-FileHash -LiteralPath $indexer -Algorithm SHA256).Hash
   if ($actual -ne $ExpectedSha256) { throw "Installed indexer SHA256 mismatch: expected $ExpectedSha256, got $actual." }
