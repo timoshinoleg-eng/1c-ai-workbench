@@ -5,8 +5,10 @@
 
 No source paths or contents are included in raised errors. POSIX source opens
 walk directory descriptors with O_NOFOLLOW; Windows checks reparse attributes
-and file identity before/after opening. This is not a sandbox for a malicious
-process with write access to the tree; use a private, frozen local export.
+and file identity before/after opening. Long Windows paths get the extended-
+length prefix for filesystem calls, so ordinary user input also works when
+LongPathsEnabled is disabled. This is not a sandbox for a malicious process with
+write access to the tree; use a private, frozen local export.
 """
 
 from __future__ import annotations
@@ -34,11 +36,35 @@ def is_reparse(metadata: os.stat_result) -> bool:
     )
 
 
+def filesystem_path(path: Path) -> Path:
+    """Return the extended-length Win32 spelling of an absolute path.
+
+    Without ``\\\\?\\`` (or ``\\\\?\\UNC\\``), Win32 file APIs enforce MAX_PATH
+    when LongPathsEnabled=0 or when the host process is not longPathAware.
+    Only the spelling passed to filesystem APIs changes; manifest and report
+    paths stay relative and lexically unchanged. This function does not
+    validate components or follow links.
+    """
+
+    path = Path(path)
+    if os.name != "nt" or not path.is_absolute():
+        return path
+    text = os.fspath(path)
+    if text.startswith("\\\\?\\") or text.startswith("\\\\.\\"):
+        return path
+    if text.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + text[2:])
+    if len(text) >= 3 and text[0].isalpha() and text[1] == ":" and text[2] == "\\":
+        return Path("\\\\?\\" + text)
+    return path
+
+
 def absolute_lexical(path: Path) -> Path:
     path = Path(path)
     if ".." in path.parts or (path.anchor and not path.is_absolute()):
         raise UnsafeExportPath("Неоднозначный путь или родительский переход.")
-    return path if path.is_absolute() else Path.cwd() / path
+    absolute = path if path.is_absolute() else Path.cwd() / path
+    return filesystem_path(absolute)
 
 
 def _check_path(path: Path, *, allow_missing: bool = False) -> Path:
@@ -177,8 +203,7 @@ def copy_verified_snapshot(export_root: Path, destination: Path, manifest_files:
         dest.mkdir(mode=0o700)
         for relative, expected_size, expected_digest in rows:
             parts = PurePosixPath(relative).parts
-            target = dest.joinpath(*parts)
-            safe_new_path(target)
+            target = safe_new_path(dest.joinpath(*parts))
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             safe_existing_path(target.parent)
             digest = hashlib.sha256()

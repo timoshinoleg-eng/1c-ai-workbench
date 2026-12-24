@@ -94,6 +94,7 @@ Source: "{#SourceRoot}\docs\*"; DestDir: "{app}\docs"; Flags: recursesubdirs cre
 Source: "{#SourceRoot}\prompts\*"; DestDir: "{app}\prompts"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs"
 Source: "{#SourceRoot}\rules\*"; DestDir: "{app}\rules"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs"
 Source: "{#SourceRoot}\scripts\*"; DestDir: "{app}\scripts"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs,test_*.ps1"
+Source: "{#SourceRoot}\tools\code-index-mcp\LICENSE"; DestDir: "{app}\tools\code-index-mcp"; Flags: ignoreversion
 Source: "{#SourceRoot}\tools\code-index-mcp\target\release\bsl-indexer.exe"; DestDir: "{app}\tools\code-index-mcp\target\release"; Flags: ignoreversion
 Source: "{#SourceRoot}\tools\ibcmd-bridge\*"; DestDir: "{app}\tools\ibcmd-bridge"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,*.env,*.db,__pycache__,*.pyc,*.log,tmp_*,.venv"
 Source: "{#SourceRoot}\tools\prompt-gallery\*"; DestDir: "{app}\tools\prompt-gallery"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,*.env,*.db,__pycache__,*.pyc,*.log,tmp_*,.venv"

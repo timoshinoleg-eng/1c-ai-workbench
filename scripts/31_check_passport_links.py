@@ -23,8 +23,10 @@ from pathlib import Path
 from typing import Any
 
 try:  # direct CLI invocation
+    import register_declaration_evidence as declaration_evidence
     from export_safety import UnsafeExportPath, read_verified_file, safe_existing_path, safe_new_path, safe_relative
 except ModuleNotFoundError:  # importlib-based tests from repository root
+    from scripts import register_declaration_evidence as declaration_evidence
     from scripts.export_safety import (  # type: ignore[no-redef]
         UnsafeExportPath,
         read_verified_file,
@@ -297,7 +299,7 @@ def _owner_result(item: dict[str, Any], modules: dict[str, list[dict[str, str]]]
     }
 
 
-def _qualified_capture(root: Path, path: Path) -> dict[str, str]:
+def _qualified_capture(root: Path, path: Path) -> tuple[dict[str, str], dict[str, Any]]:
     """Verify a declared freeze and bind its exact bytes, not just a label."""
     before = read_verified_file(path)
     spec = importlib.util.spec_from_file_location("_link_preflight", Path(__file__).with_name("35_export_preflight.py"))
@@ -315,6 +317,32 @@ def _qualified_capture(root: Path, path: Path) -> dict[str, str]:
     return {
         "preflight_sha256": hashlib.sha256(before).hexdigest(),
         "snapshot_manifest_sha256": checked["current_manifest_sha256"],
+    }, _read_json(path, before)
+
+
+def _xml_declaration_owner(
+    item: dict[str, Any],
+    modules: dict[str, list[dict[str, str]]] | None,
+    evidence: dict[str, list[dict[str, Any]]] | None,
+) -> dict[str, str]:
+    if item.get("kind") != "register_declaration":
+        return _invalid_reference("XML-объявление допустимо только для register_declaration.")
+    if evidence is None or modules is None:
+        return {
+            "status": "not_checked",
+            "message": "Не удалось однозначно проверить XML-объявление, capture или карту модулей.",
+        }
+    candidates = evidence.get(item.get("register"), []) if isinstance(item.get("register"), str) else []
+    if len(candidates) > 1:
+        return {"status": "ambiguous", "message": "Несколько XML-объявлений; владельца не выбираю."}
+    if not candidates:
+        return {"status": "not_found", "message": "Точное XML-объявление не найдено."}
+    candidate = candidates[0]
+    if any(item.get(key) != value for key, value in candidate.items()):
+        return {"status": "mismatch", "message": "Ссылка, декларация регистра или владелец не совпали с XML."}
+    return {
+        "status": "match",
+        "message": "Владелец XML-объявления сверён с Configuration.xml и квалифицированным capture; исполнение не доказано.",
     }
 
 
@@ -328,7 +356,7 @@ def check_links(
 ) -> dict[str, Any]:
     """Построить отчёт по ссылкам, ничего не меняя во входном findings.json."""
 
-    findings_bytes = findings_path.read_bytes()
+    findings_bytes = read_verified_file(findings_path)
     payload = _read_json(findings_path, findings_bytes)
     findings_sha256 = hashlib.sha256(findings_bytes).hexdigest()
     if payload.get("schema") != FINDINGS_SCHEMA or payload.get("schema_version") != 1:
@@ -348,7 +376,24 @@ def check_links(
         raise LinkCheckError("Корень выгрузки недоступен или содержит небезопасную ссылку.") from exc
     if not root.is_dir():
         raise LinkCheckError("Корень выгрузки должен быть папкой.")
-    capture_binding = _qualified_capture(root, preflight_path) if preflight_path is not None else {}
+    capture_binding, capture_data = _qualified_capture(root, preflight_path) if preflight_path is not None else ({}, None)
+    metadata = None
+    if capture_data is not None and any(
+        isinstance(item, dict)
+        and (
+            item.get("evidence_kind") == declaration_evidence.EVIDENCE_KIND
+            or (item.get("kind") == "register_declaration" and str(item.get("path", "")).lower().endswith(".xml"))
+        )
+        for item in findings
+    ):
+        object_data = payload.get("object")
+        try:
+            metadata = declaration_evidence.evidence_for_document(
+                root, object_data.get("full_name") if isinstance(object_data, dict) else None, capture_data
+            )
+        except (declaration_evidence.DeclarationEvidenceError, UnsafeExportPath):
+            # Fail closed, without pretending the metadata source doesn't exist.
+            metadata = None
     manifest_bytes = read_verified_file(manifest_path) if manifest_path is not None else None
     module_map_bytes = read_verified_file(module_map_path) if module_map_path is not None else None
     manifest = _load_manifest(manifest_path, snapshot["id"], manifest_bytes)
@@ -382,10 +427,19 @@ def check_links(
                 "path": relative[0] if relative is not None else item.get("path"),
                 "text": _text_result(item, source, blob, read_error),
                 "files": _files_result(item, source, blob, read_error, manifest),
-                "owner": _owner_result(item, modules),
+                "owner": (
+                    _xml_declaration_owner(item, modules, metadata)
+                    if item.get("evidence_kind") == declaration_evidence.EVIDENCE_KIND
+                    or (
+                        capture_data is not None
+                        and item.get("kind") == "register_declaration"
+                        and str(item.get("path", "")).lower().endswith(".xml")
+                    )
+                    else _owner_result(item, modules)
+                ),
             }
         )
-    if preflight_path is not None and _qualified_capture(root, preflight_path) != capture_binding:
+    if preflight_path is not None and _qualified_capture(root, preflight_path)[0] != capture_binding:
         raise LinkCheckError("Срез или capture изменился во время проверки ссылок.")
     return {
         "schema": REPORT_SCHEMA,
@@ -461,20 +515,31 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    inputs = [args.findings, *(path for path in (args.manifest, args.module_map, args.preflight) if path is not None)]
-    if any(_same_path(args.output, source) for source in inputs):
-        print("Отказ: --output совпадает со входным файлом. Вход не изменён.", file=sys.stderr)
-        return 1
-    if args.output.exists():
-        print(f"Отказ: отчёт уже существует и не изменён: {args.output}.", file=sys.stderr)
-        return 1
     try:
+        findings_path = safe_existing_path(args.findings)
+        manifest_path = safe_existing_path(args.manifest) if args.manifest is not None else None
+        module_map_path = safe_existing_path(args.module_map) if args.module_map is not None else None
+        preflight_path = safe_existing_path(args.preflight) if args.preflight is not None else None
         export_root = safe_existing_path(args.export_root)
         output = safe_new_path(args.output)
-        if output.is_relative_to(export_root):
-            print("Отказ: отчёт внутри корня выгрузки не создаётся; выгрузка остаётся неизменной.", file=sys.stderr)
-            return 1
-        report = check_links(args.findings, export_root, args.manifest, args.module_map, preflight_path=args.preflight)
+    except (OSError, UnsafeExportPath) as exc:
+        print(f"Проверка ссылок не выполнена: {exc}", file=sys.stderr)
+        return 1
+    inputs = [
+        findings_path,
+        *(path for path in (manifest_path, module_map_path, preflight_path) if path is not None),
+    ]
+    if any(_same_path(output, source) for source in inputs):
+        print("Отказ: --output совпадает со входным файлом. Вход не изменён.", file=sys.stderr)
+        return 1
+    if os.path.lexists(output):
+        print(f"Отказ: отчёт уже существует и не изменён: {args.output}.", file=sys.stderr)
+        return 1
+    if output.is_relative_to(export_root):
+        print("Отказ: отчёт внутри корня выгрузки не создаётся; выгрузка остаётся неизменной.", file=sys.stderr)
+        return 1
+    try:
+        report = check_links(findings_path, export_root, manifest_path, module_map_path, preflight_path=preflight_path)
         text = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
         _create_new_file(output, text.encode("utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError, LinkCheckError, UnsafeExportPath) as exc:

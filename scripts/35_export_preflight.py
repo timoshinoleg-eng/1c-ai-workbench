@@ -186,7 +186,7 @@ def scan_snapshot(export_root: Path) -> tuple[list[dict[str, Any]], list[dict[st
 
     def walk(directory: Path, relative_directory: str) -> None:
         try:
-            safe_existing_path(directory)
+            directory = safe_existing_path(directory)
             with os.scandir(directory) as entries:
                 ordered = sorted(entries, key=lambda entry: entry.name)
         except (OSError, UnsafeExportPath):

@@ -21,7 +21,13 @@ param(
 
   [string]$SnapshotId = "windows-pilot",
 
-  [string]$SnapshotDate = ""
+  [string]$SnapshotDate = "",
+
+  [ValidateRange(1, 3600)]
+  [int]$DaemonTimeoutSeconds,
+
+  [ValidateRange(1, 600)]
+  [int]$RpcTimeoutSeconds
 )
 
 $ErrorActionPreference = "Stop"
@@ -264,6 +270,12 @@ $argumentList = @(
 )
 if ($PSBoundParameters.ContainsKey("Pattern")) {
   $argumentList += @("--pattern", $Pattern)
+}
+if ($PSBoundParameters.ContainsKey("DaemonTimeoutSeconds")) {
+  $argumentList += @("--daemon-timeout-seconds", [string]$DaemonTimeoutSeconds)
+}
+if ($PSBoundParameters.ContainsKey("RpcTimeoutSeconds")) {
+  $argumentList += @("--rpc-timeout-seconds", [string]$RpcTimeoutSeconds)
 }
 if ($PSBoundParameters.ContainsKey("Preflight")) {
   $argumentList += @("--preflight", $preflightFull)

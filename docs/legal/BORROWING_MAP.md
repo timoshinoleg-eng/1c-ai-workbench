@@ -27,8 +27,9 @@
 | **BSL Language Server** | [MIT](https://github.com/1c-syntax/bsl-language-server/blob/master/LICENSE.md) | MCP-обёртка / CLI-вызов для диагностики, explain/fix flows | `1c-syntax/bsl-language-server` |
 | **OneScript** | [Apache 2.0](https://github.com/EvilBeaver/OneScript/blob/develop/LICENSE) | Runtime для automation-скриптов, via `oscript` CLI | `EvilBeaver/OneScript` |
 | **cc-1c-skills** | [MIT](https://github.com/Nikolay-Shirokov/cc-1c-skills/blob/main/LICENSE) | Подмодуль, навыки для AI-агентов по 1С (уже инициализирован в `tools/cc-1c-skills/`) | `Nikolay-Shirokov/cc-1c-skills` |
+| **code-index-mcp** | [MIT](https://github.com/Regsorm/code-index-mcp/blob/a0869e71767207aafa18e9d6c6abaddfb0555589/LICENSE) | Vendored git subtree `tools/code-index-mcp/`, upstream `v0.45.0` (`a0869e71767207aafa18e9d6c6abaddfb0555589`) с локальными адаптациями; `bsl-indexer.exe` включается в Windows-инсталлятор | `Regsorm/code-index-mcp`, `Copyright (c) 2026 Regsorm`; полный текст MIT в `NOTICE` и `tools/code-index-mcp/LICENSE` (оба доставляются инсталлятором); см. `tools/SUBTREE.md` |
 
-**Legal:** Все три — open-source с permissive-лицензиями. MIT и Apache 2.0 разрешают использование, модификацию и распространение при условии указания авторства. Мы указываем авторство:
+**Legal:** Все четыре — open-source с permissive-лицензиями. MIT и Apache 2.0 разрешают использование, модификацию и распространение при условии указания авторства. Мы указываем авторство:
 
 - В README.md проекта (раздел "Third-Party Components")
 - В integration cards каждого инструмента

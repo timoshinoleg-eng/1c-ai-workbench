@@ -38,7 +38,7 @@ def _indexer() -> Path:
     ):
         if path.is_file():
             return path
-    pytest.skip("bsl-indexer is not built")
+    return pytest.skip("bsl-indexer is not built")
 
 
 def _close(proc: subprocess.Popen | None) -> None:

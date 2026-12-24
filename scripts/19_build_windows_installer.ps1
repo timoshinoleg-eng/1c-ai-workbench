@@ -134,6 +134,10 @@ $productionLock = Join-Path $WorkbenchRoot "requirements-production.lock"
 $bslIndexer = Join-Path $WorkbenchRoot "tools\code-index-mcp\target\release\bsl-indexer.exe"
 $requiredInstallerFiles = @(
   "README.md",
+  "AUTHORS.md",
+  "LICENSE",
+  "NOTICE",
+  "tools\code-index-mcp\LICENSE",
   "requirements-production.in",
   "requirements-production.lock",
   "configs\security-policy.example.json",

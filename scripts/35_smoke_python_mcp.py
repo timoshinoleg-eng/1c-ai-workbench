@@ -29,7 +29,7 @@ RPC_TIMEOUT_DEFAULT = 30
 
 if sys.platform == "win32":
     import ctypes
-    from ctypes import wintypes
+    import ctypes.wintypes as wintypes
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000

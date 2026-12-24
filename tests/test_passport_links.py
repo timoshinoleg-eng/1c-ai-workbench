@@ -13,6 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -154,15 +155,15 @@ def test_findings_sha256_uses_the_same_exact_bytes_that_are_decoded(tmp_path: Pa
     findings, export, _ = _inputs(tmp_path)
     original = findings.read_bytes()
     reads = 0
-    real_read_bytes = Path.read_bytes
+    real_read_verified = checker.read_verified_file
 
-    def observing_read_bytes(path: Path) -> bytes:
+    def observing_read_verified(path: Path) -> bytes:
         nonlocal reads
         if path == findings:
             reads += 1
-        return real_read_bytes(path)
+        return real_read_verified(path)
 
-    monkeypatch.setattr(Path, "read_bytes", observing_read_bytes)
+    monkeypatch.setattr(checker, "read_verified_file", observing_read_verified)
     first = checker.check_links(findings, export)
     assert reads == 1
     assert first["schema_version"] == 1
@@ -425,16 +426,15 @@ def test_saved_stdio_profile_to_map_to_public_link_check_cli(tmp_path: Path) -> 
 def test_cli_requests_posix_owner_only_mode_for_new_report(tmp_path: Path, monkeypatch: Any) -> None:
     findings, export, _ = _inputs(tmp_path)
     output = tmp_path / "report.json"
-    requested_modes: list[int] = []
-    real_open = os.open
-
-    def observing_open(path: Any, flags: int, mode: int = 0o777, **kwargs: Any) -> int:
-        if flags & os.O_CREAT and Path(path) == output:
-            requested_modes.append(mode)
-        return real_open(path, flags, mode, **kwargs)
-
+    expected_path = checker.safe_new_path(output)
+    observing_open = Mock(wraps=os.open)
     monkeypatch.setattr(checker.os, "open", observing_open)
     assert checker.main([str(findings), "--export-root", str(export), "--output", str(output)]) == 0
+    requested_modes = [
+        call.args[2] if len(call.args) > 2 else call.kwargs.get("mode")
+        for call in observing_open.call_args_list
+        if call.args[1] & os.O_CREAT and Path(call.args[0]) == expected_path
+    ]
     assert requested_modes == [0o600]
     if os.name == "posix":
         assert stat.S_IMODE(output.stat().st_mode) == 0o600
