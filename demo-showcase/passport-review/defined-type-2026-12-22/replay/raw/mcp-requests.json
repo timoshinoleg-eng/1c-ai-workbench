@@ -1,0 +1,23 @@
+{
+  "schema": "1c-passport-mcp-requests",
+  "schema_version": 1,
+  "origin": "synthetic-fixture",
+  "responses": {
+    "get_event_subscriptions.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "id": 4,
+        "params": {
+          "name": "get_event_subscriptions",
+          "arguments": {
+            "repo": "onec",
+            "source": "Document.ЦелевойДокумент",
+            "limit": 50
+          }
+        }
+      },
+      "response_sha256": "fcf549c7b22a52da9f1f6f76f0e3c162c407555089a194597ad4d4e816af9440"
+    }
+  }
+}
