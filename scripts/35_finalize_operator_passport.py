@@ -94,6 +94,7 @@ _FINDINGS_ITEM_KEYS = {
     "line_end",
     "quote",
     "register",
+    "evidence_kind",
     "review_note",
     "subscription",
     "event",
@@ -312,6 +313,11 @@ def _validate_findings_payload(payload: dict[str, Any]) -> None:
             raise FinalizationError(f"findings.findings[{index}].kind должен быть непустой строкой.")
         if not isinstance(item["status"], str) or item["status"] not in FINDING_STATUSES:
             raise FinalizationError(f"findings.findings[{index}]: неизвестный status {item['status']!r}.")
+        if "evidence_kind" in item and (
+            item["kind"] != "register_declaration"
+            or item["evidence_kind"] != link_checker.declaration_evidence.EVIDENCE_KIND
+        ):
+            raise FinalizationError("findings: неизвестный или неподходящий kind XML-доказательства.")
         subscription_fields = {
             "handler_candidate_paths",
             "handler_resolution",
