@@ -197,7 +197,8 @@ class ExportPreflightCaptureTests(ExportPreflightTestCase):
                 linked.symlink_to(outside, target_is_directory=True)
                 linked_target = True
             except OSError:
-                pass
+                # The platform may prohibit symlink creation; skip explicitly below.
+                linked_target = False
         if not linked_target:
             self.skipTest("Платформа не разрешила создать symlink/junction")
         self.write_declaration([])
