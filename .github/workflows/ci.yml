@@ -83,6 +83,10 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.0.0
         with:
           python-version: "3.11"
+      - name: Record exact passport checkout
+        run: |
+          git rev-parse HEAD
+          git rev-parse 'HEAD^{tree}'
       - name: Install pinned pytest
         run: python -m pip install pytest==9.1.1
       - name: Run provider-free passport regressions and mock contracts
@@ -101,6 +105,9 @@ jobs:
           tests/test_pilot_ci_contract.py
           tests/test_installer_offline_contract.py
           tests/test_windows_acceptance_handoff.py
+          tests/test_mirror_safety_contract.py
+          tests/test_setup_runtime_transaction.py
+          tests/test_wheelhouse_generation_contract.py
 
   review-ui:
     name: Offline review UI and browser regressions
@@ -254,6 +261,20 @@ jobs:
               throw "PowerShell parser failed for $path`: $($messages -join '; ')"
             }
           }
+      - name: Record source and require hosted Windows for synthetic fixtures
+        shell: pwsh
+        run: |
+          git rev-parse HEAD
+          git rev-parse 'HEAD^{tree}'
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Fresh hosted runner required' }
+      - name: Mirror rejection and indexer pin (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          & .\tests\index_mirror_safety_windows.ps1
+          & .\tests\setup_indexer_integrity.ps1 -SetupPath (Join-Path (Get-Location) 'scripts/setup.ps1')
+      - name: Mirror rejection (PowerShell 7)
+        shell: pwsh
+        run: .\tests\index_mirror_safety_windows.ps1
       - name: Prepare Python environment and deterministic index
         shell: pwsh
         run: |
@@ -265,7 +286,7 @@ jobs:
           if ($actual -ne $expected) {
             throw "Downloaded bsl-indexer checksum mismatch: expected $expected, got $actual"
           }
-          .\scripts\setup.ps1 -SkipBinaryDownload
+          .\scripts\setup.ps1 -SkipBinaryDownload -IndexerSha256 $expected
           $fixture = Join-Path $PWD 'tools\cc-1c-skills\tests\skills\cases\interface-edit\snapshots\basic'
           .\scripts\04_index_1c_dump.ps1 -DumpRoot $fixture -Force
       - name: Run smoke scripts
@@ -287,7 +308,7 @@ jobs:
     name: Windows installer offline, upgrade & uninstall
     runs-on: windows-latest
     needs: rust-build
-    timeout-minutes: 30
+    timeout-minutes: 65
     steps:
       - name: Preserve exact package and synthetic acceptance source bytes
         run: git config --global core.autocrlf false
@@ -362,6 +383,26 @@ jobs:
           -IndexerSha256 $env:APPROVED_INDEXER_SHA256
           -UpgradeIndexerSha256 $env:APPROVED_INDEXER_SHA256
 
+      - name: Record source and require hosted Windows for synthetic upgrades
+        shell: pwsh
+        run: |
+          git rev-parse HEAD
+          git rev-parse 'HEAD^{tree}'
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Fresh hosted runner required' }
+      - name: Transactional runtime rollback on synthetic local wheels
+        shell: pwsh
+        run: |
+          python tests/windows_setup_upgrade_probe.py --fixture-self-check
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture preparation failed' }
+          python tests/windows_setup_upgrade_probe.py --mode fixed
+          if ($LASTEXITCODE -ne 0) { throw 'Fixed transaction acceptance failed' }
+      - name: Real Inno changed-generation acceptance on synthetic wheels
+        shell: pwsh
+        run: |
+          $compiler = (Resolve-Path $env:INNO_COMPILER).Path
+          $pin = (Get-FileHash -LiteralPath $compiler -Algorithm SHA256).Hash.ToLowerInvariant()
+          python tests/windows_wheelhouse_generation_probe.py --mode inno --inno-compiler $compiler --inno-sha256 $pin
+          if ($LASTEXITCODE -ne 0) { throw 'Real Inno generation acceptance failed' }
       - name: Attest test-only installer packages
         shell: pwsh
         env:
@@ -511,3 +552,91 @@ jobs:
             tools/code-index-mcp/cargo-test-unit.log
             tools/code-index-mcp/cargo-test-integration.log
           if-no-files-found: warn
+
+  cockpit-native:
+    name: Cockpit native tests (Windows, no provider API)
+    runs-on: windows-2025
+    needs: rust-build
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Preserve exact native lock bytes
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Record source and native toolchain
+        run: |
+          git rev-parse HEAD
+          git rev-parse 'HEAD^{tree}'
+          node --version
+          npm --version
+          rustc +stable --version
+          cargo +stable --version
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+            throw 'Only a fresh hosted CI runner is allowed'
+          }
+          if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA '1c-ai-workbench')) {
+            throw 'Existing Workbench data found; do not run embedded tests'
+          }
+      - name: Install locked JavaScript dependencies and test
+        working-directory: tools/cockpit-app
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+          npm run typecheck
+          if ($LASTEXITCODE -ne 0) { throw "Typecheck failed" }
+          npm test
+          if ($LASTEXITCODE -ne 0) { throw "Vitest failed" }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw "Frontend build failed" }
+      - name: Download release indexer for native resources
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bsl-indexer-windows-x64
+          path: tools/code-index-mcp/target/release
+      - name: Verify downloaded indexer checksum
+        run: |
+          $root = 'tools/code-index-mcp/target/release'
+          $expected = ((Get-Content -Raw "$root/bsl-indexer.exe.sha256") -split '\s+')[0]
+          $actual = (Get-FileHash "$root/bsl-indexer.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -notmatch '^[0-9a-f]{64}$' -or $actual -ne $expected) { throw 'Indexer artifact integrity mismatch' }
+      - name: Stage real embedded resources for compilation
+        working-directory: tools/cockpit-app
+        run: |
+          & .\scripts\prepare-embedded.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Resource staging failed" }
+      - name: Verify and record pinned native dependencies
+        working-directory: tools/cockpit-app/src-tauri
+        run: |
+          git ls-files --error-unmatch Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw "Cargo.lock must be tracked" }
+          $actual = git hash-object --no-filters Cargo.lock
+          $expected = git rev-parse 'HEAD:tools/cockpit-app/src-tauri/Cargo.lock'
+          if ($actual -ne $expected) { throw "Cargo.lock bytes differ from checkout" }
+          Get-FileHash Cargo.lock -Algorithm SHA256
+      - name: Native tests and type check, no external provider keys
+        working-directory: tools/cockpit-app/src-tauri
+        run: |
+          cargo +stable test --locked --all-targets --no-fail-fast
+          if ($LASTEXITCODE -ne 0) { throw "Native tests failed" }
+          $actual = git hash-object --no-filters Cargo.lock
+          $expected = git rev-parse 'HEAD:tools/cockpit-app/src-tauri/Cargo.lock'
+          if ($actual -ne $expected) { throw "Native dependency lock changed during build" }
+          Get-FileHash Cargo.lock -Algorithm SHA256
+      - name: Preserve tested dependency lock
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: cockpit-pinned-lock
+          path: tools/cockpit-app/src-tauri/Cargo.lock
+          if-no-files-found: ignore
+          retention-days: 3

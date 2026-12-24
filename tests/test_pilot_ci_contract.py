@@ -121,3 +121,26 @@ def test_windows_wrapper_ci_uses_explicit_long_path_without_relaxing_alias_refus
     smoke = (ROOT / "tests/34_collect_passport_review_local.ps1").read_text(encoding="utf-8-sig")
     assert "CASE short-alias exit=1" in smoke
     assert "alias~1" in smoke
+
+
+def test_combined_candidate_runs_durable_windows_and_cockpit_gates() -> None:
+    ci = CI.read_text(encoding="utf-8")
+    for filename in (
+        "tests/test_mirror_safety_contract.py",
+        "tests/test_setup_runtime_transaction.py",
+        "tests/test_wheelhouse_generation_contract.py",
+        "tests/windows_setup_upgrade_probe.py --mode fixed",
+        "tests/windows_wheelhouse_generation_probe.py --mode inno",
+        "index_mirror_safety_windows.ps1",
+        "setup_indexer_integrity.ps1",
+        "setup.ps1 -SkipBinaryDownload -IndexerSha256 $expected",
+    ):
+        assert filename in ci
+    cockpit = ci.split("  cockpit-native:", 1)[1]
+    assert "needs: rust-build" in cockpit
+    assert "bsl-indexer-windows-x64" in cockpit
+    assert "Indexer artifact integrity mismatch" in cockpit
+    assert "cargo +stable test --locked --all-targets --no-fail-fast" in cockpit
+    assert "Existing Workbench data found" in cockpit
+    assert "github-hosted" in cockpit
+    assert "wip/cockpit-security-" not in ci

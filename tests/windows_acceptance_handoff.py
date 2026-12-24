@@ -24,6 +24,8 @@ from pathlib import Path
 SOURCE_FIXTURE = "tests/fixtures/passport-demo-dump"
 SOURCE_HARNESS = "tests/windows_acceptance_handoff.py"
 INSTALLED_SCRIPTS = (
+    "scripts/setup.ps1",
+    "scripts/local_path_safety.ps1",
     "scripts/29_render_document_passport.py",
     "scripts/30_import_passport_draft.py",
     "scripts/31_check_passport_links.py",
@@ -164,6 +166,39 @@ def verify(handoff: Path, head: str, tree: str, run_id: str) -> dict:
     return evidence
 
 
+def verify_installed_wheelhouse_generation(installed: Path, evidence: dict) -> None:
+    if (installed / ".setup-runtime.pending.json").exists():
+        raise ValueError("Unfinished runtime transaction")
+    request = json.loads((installed / "offline-payload-request.json").read_text(encoding="utf-8-sig"))
+    active = json.loads((installed / ".setup-runtime-active.json").read_text(encoding="utf-8-sig"))
+    generation = evidence["wheelhouse_manifest_sha256"].lower()
+    lock_sha = evidence["production_lock_sha256"].lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", generation):
+        raise ValueError("Invalid expected generation digest")
+    if (
+        request.get("schema_version") != 1
+        or request.get("kind") != "1c-workbench-offline-payload-request"
+        or request.get("generation") != generation
+        or request.get("production_lock_sha256") != lock_sha
+        or active.get("schema_version") != 1
+        or active.get("kind") != "1c-workbench-active-runtime"
+        or active.get("mode") != "offline-versioned"
+        or active.get("generation") != generation
+        or active.get("lock_sha256") != lock_sha
+        or active.get("installed_root_lock_sha256") != lock_sha
+        or active.get("installer_request_sha256") != sha256(installed / "offline-payload-request.json")
+        or active.get("wheelhouse_manifest_sha256") != generation
+    ):
+        raise ValueError("Installed pending/active offline generation does not match acceptance evidence")
+    payload = installed / "offline-payloads" / generation
+    if sha256(payload / "wheelhouse/SHA256SUMS.txt") != generation:
+        raise ValueError("Installed wheelhouse manifest mismatch")
+    if sha256(payload / "requirements-production.lock") != lock_sha:
+        raise ValueError("Installed generation lock mismatch")
+    if sha256(installed / "requirements-production.lock") != lock_sha:
+        raise ValueError("Installed production lock mismatch")
+
+
 def query(handoff: Path, installed: Path, output: Path, evidence: dict) -> None:
     if sys.platform != "win32":
         raise ValueError("Installed query requires Windows; no query has been run")
@@ -176,10 +211,7 @@ def query(handoff: Path, installed: Path, output: Path, evidence: dict) -> None:
     binary = installed / "tools/code-index-mcp/target/release/bsl-indexer.exe"
     if sha256(binary) != evidence["indexer_sha256"]:
         raise ValueError("Installed inner indexer SHA-256 mismatch")
-    if sha256(installed / "offline-wheelhouse/SHA256SUMS.txt") != evidence["wheelhouse_manifest_sha256"]:
-        raise ValueError("Installed wheelhouse manifest mismatch")
-    if sha256(installed / "requirements-production.lock") != evidence["production_lock_sha256"]:
-        raise ValueError("Installed production lock mismatch")
+    verify_installed_wheelhouse_generation(installed, evidence)
     python = installed / ".venv/Scripts/python.exe"
     if not python.is_file():
         raise ValueError("Run verified offline setup before the query")

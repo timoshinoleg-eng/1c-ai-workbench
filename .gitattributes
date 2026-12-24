@@ -16,3 +16,6 @@ demo-showcase/passport-review/**/*.md text eol=lf
 
 # Qualified synthetic freeze binds source bytes across platforms.
 tests/fixtures/passport-demo-dump/** text eol=lf
+
+# Preserve the native dependency resolution exactly on Windows and Linux.
+tools/cockpit-app/src-tauri/Cargo.lock text eol=lf linguist-generated=true

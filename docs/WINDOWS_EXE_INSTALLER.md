@@ -20,13 +20,73 @@ $approvedIndexerSha256 = '<64 hex digits from verified build/release>'
 .\scripts\setup.ps1 -Offline -SkipBinaryDownload -IndexerSha256 $approvedIndexerSha256
 ```
 
-Offline mode verifies every wheel against `offline-wheelhouse\SHA256SUMS.txt`,
+A new installer stages its dependency payload under
+`offline-payloads/<manifest-sha256>/wheelhouse` with the matching
+`requirements-production.lock` alongside it. The generation name is the exact
+SHA-256 of the wheelhouse manifest, whose metadata also binds the lock bytes.
+The installer never overlays a different generation and skips an already
+existing generation instead of overwriting it. An existing corrupted
+generation is not repaired automatically. Old generations and prior active
+runtime records remain for controlled recovery; no automatic cleanup.
+
+The managed `offline-payload-request.json` records the pending installer
+selection, not the active runtime. Default offline setup validates the
+request, generation manifest, generation-local lock, installed root lock,
+exact wheel set and ABI before changing a runtime. A malformed or inconsistent
+request fails closed, without choosing old wheels. Only successful runtime
+verification atomically updates `.setup-runtime-active.json` (including exact
+installed root-lock and raw request SHA-256); a failed setup
+keeps the previous record and generation as well as restoring the prior runtime
+path as-is. Source checkouts without a request file retain the legacy
+`offline-wheelhouse` default; an explicit verified `-Wheelhouse` uses the
+installed root lock and is recorded as an explicit source.
+
+Offline mode verifies every wheel against the selected `SHA256SUMS.txt`,
 uses the hash-locked `requirements-production.lock`, passes `--no-index` to pip,
 does not upgrade pip, and does not download the indexer. Both the host and
 runtime interpreter must be CPython 3.11 x64; wheelhouse metadata must match
 the ABI and production lock. The approved indexer digest is checked before
 executing it, even with `-SkipBinaryDownload`. Never derive the expected digest
 from the installed file or use one from an unrelated build.
+
+Close all Workbench clients and deactivate Python environments before setup.
+Setup now always builds a fresh runtime at the final `.venv` path, including
+same-lock reruns. It never executes or trusts the previous runtime. Existing
+runtime directories are retained under unique `.venv-backup-*` names; on a
+known failed setup, the failed candidate is retained as `.venv-failed-*` and
+the previous runtime is restored **as-is, not newly verified**. The legacy
+`-RecreateVenv` switch is accepted but no longer deletes a runtime.
+
+A cooperative exclusive setup lock and a flushed
+`.setup-runtime.pending.json` journal protect setup operations. An unfinished
+or ambiguous journal prevents a subsequent setup attempt and blocks
+START_HERE menu actions (checked on entry and before actions). Direct MCP
+client/config/CLI paths bypass this launcher; do not start them or run `.venv` until an operator inspects the recorded paths, confirms
+the correct state, and explicitly resolves recovery. Do not delete the
+journal blindly or execute retained candidates/backups. Setup never performs
+automatic cleanup of backups; retained directories and journal history may
+consume disk space and survive uninstall. They are ignored by Git to reduce
+accidental staging, not intended for source or release archives. Review them manually only after
+successful independent verification and preservation of needed data.
+
+This is runtime replacement, not an atomic installer/payload transaction.
+The versioned dependency payload avoids stale wheel overlay; it is not a full
+application rollback. Root application files and the root lock may have
+changed even when an older runtime and its active-generation record are
+restored. For an installed payload request, START_HERE refuses normal runtime,
+indexing, diagnostics and config actions unless the committed active record
+matches the current request bytes and root lock. Explicit setup/recovery
+choices 1 and 12 and read-only reports/docs remain available; a source checkout
+without an installer request keeps its legacy behavior. This is a menu gate,
+not protection against a direct client bypass or concurrent uncooperative
+writer. A preserved generation is evidence/recovery material, not automatic
+permission to run mismatched code. The installer does not delete old
+generations or rewrite them; use a separately approved recovery procedure if
+the pending payload is corrupt. Setup lock coordinates setup only,
+not independently launched clients or a hostile concurrent writer; close
+clients before setup and keep the workspace private. A clean installer
+upgrade between genuinely different payload generations remains a separate
+acceptance gate.
 
 The installer includes the offline review UI at
 `prototypes/workbench-desktop/review.html` and the synthetic example at
@@ -53,6 +113,9 @@ Install Inno Setup 6.7.3, build the Rust release binary, then run:
 The wheelhouse builder accepts only 64-bit CPython 3.11 on Windows, downloads
 binary wheels from the hash-locked requirements, and writes wheel and lock
 metadata. Generated wheels remain under `dist` and are not committed.
+Preparation refuses to delete an existing output directory; specify a new
+`-OutputDir` for a subsequent build. Installer generation staging uses the
+verified wheelhouse manifest and lock.
 
 The build produces:
 

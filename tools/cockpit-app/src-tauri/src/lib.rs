@@ -25,11 +25,12 @@ use std::sync::Arc;
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
-use crate::config::CockpitConfig;
+use crate::config::{CockpitConfig, SessionCredential};
 use crate::mcp::{McpManager, McpServerInfo};
 
 pub struct AppState {
     pub config: parking_lot::RwLock<CockpitConfig>,
+    pub(crate) llm_credential: parking_lot::RwLock<SessionCredential>,
     pub mcp: Arc<McpManager>,
     pub workbench_root: parking_lot::RwLock<std::path::PathBuf>,
 }
@@ -47,6 +48,10 @@ pub fn run() {
             // we write a default config so the UI can render.
             let cfg_path = config::config_file_path()
                 .unwrap_or_else(|_| std::path::PathBuf::from("cockpit-config.json"));
+            // Never rewrite a pre-existing file just by launching Cockpit.
+            // An explicit Settings Save writes a sanitized config; older keys
+            // must be revoked and old files/caches removed by the owner.
+            let create_config = !cfg_path.exists();
             let mut cfg = CockpitConfig::load(&cfg_path)
                 .unwrap_or_default()
                 .with_derived_paths();
@@ -56,21 +61,27 @@ pub fn run() {
                     cfg = cfg.with_derived_paths();
                 }
             }
-            if let Err(e) = cfg.save(&cfg_path) {
-                log::warn!(
-                    "could not persist initial config to {}: {e}",
-                    cfg_path.display()
-                );
+            if create_config {
+                if let Err(e) = cfg.save(&cfg_path) {
+                    log::warn!(
+                        "could not persist initial config to {}: {e}",
+                        cfg_path.display()
+                    );
+                }
             }
 
             let embedded_root = embedded::embedded_workbench_path(app.handle());
             if let Some(ref embedded_root) = embedded_root {
                 log::info!("using embedded workbench at {}", embedded_root.display());
-                if cfg.workbench_path.is_empty() || !config::is_valid_workbench_root(Path::new(&cfg.workbench_path)) {
+                if cfg.workbench_path.is_empty()
+                    || !config::is_valid_workbench_root(Path::new(&cfg.workbench_path))
+                {
                     cfg.workbench_path = embedded_root.to_string_lossy().into_owned();
                     cfg = cfg.with_derived_paths();
-                    if let Err(e) = cfg.save(&cfg_path) {
-                        log::warn!("could not persist config with embedded path: {e}");
+                    if create_config {
+                        if let Err(e) = cfg.save(&cfg_path) {
+                            log::warn!("could not persist config with embedded path: {e}");
+                        }
                     }
                 }
             }
@@ -81,6 +92,7 @@ pub fn run() {
 
             app.manage(AppState {
                 config: parking_lot::RwLock::new(cfg),
+                llm_credential: parking_lot::RwLock::new(SessionCredential::default()),
                 mcp,
                 workbench_root: parking_lot::RwLock::new(workbench_root.clone()),
             });
@@ -110,6 +122,9 @@ pub fn run() {
             commands::get_status,
             commands::load_config,
             commands::save_config,
+            commands::llm_credential_configured,
+            commands::set_llm_credential,
+            commands::clear_llm_credential,
             commands::validate_dump_dir,
             commands::validate_config,
             commands::pick_dump_dir,

@@ -12,7 +12,8 @@
 применения. Исходные файлы не переписываются.
 
 Без полной повторной проверки команда создаёт явный ЧЕРНОВИК и возвращает код
-2. Код 0 означает, что все текущие решения accepted прошли локальную проверку.
+2. Код 0 означает успешную техническую проверку текущих accepted, даже если
+таких решений нет; отсутствие принятых находок явно отражено в обоих выходах.
 Сеть, LLM, живая 1С и MCP не используются.
 """
 
@@ -688,7 +689,11 @@ def _reverify(
     if verified:
         notes = [
             "31_check_passport_links.py повторно выполнен с --export-root, --manifest, --module-map и --preflight.",
-            "Все текущие решения accepted дали text=match, files=match и owner=match.",
+            (
+                "Все текущие решения accepted дали text=match, files=match и owner=match."
+                if accepted_events
+                else "Текущих решений accepted нет: подтверждённых находок по этой проверке нет."
+            ),
             "SHA-256 исходного capture, манифеста и карты модулей совпали; все учтённые файлы неизменны.",
         ]
     return verified, tuple(notes)
@@ -722,7 +727,11 @@ def _render_application_journal(
         f"# Журнал применения экспертных решений: `{envelope.full_name}`",
         "",
     ]
-    if context.verified:
+    if not accepted:
+        lines.extend(
+            renderer.operator_no_acceptance_status(verified=context.verified, rejected=rejected, unresolved=unresolved)
+        )
+    elif context.verified:
         lines.append("Статус: **ИТОГОВЫЙ — повторная локальная проверка выполнена**.")
     else:
         lines.append("Статус: **ЧЕРНОВИК — ТРЕБУЕТ ЛОКАЛЬНОЙ СВЕРКИ; итоговое подтверждение не выдано**.")

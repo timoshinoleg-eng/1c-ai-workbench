@@ -68,4 +68,4 @@ python scripts\30_collect_pilot_journal.py --manifest $manifest --csv .\pilot-jo
 python scripts\29_score_pilot_journal.py --journal .\pilot-journal.json --manifest $manifest
 ```
 
-Без `--manifest` агрегатор читает только синтетический `tests/fixtures/pilot-journal/question-manifest.json`. На Linux команда с этим файлом и `tests/fixtures/pilot-journal/synthetic-honest-pass.json` дала 18/20, 630 с против 1000 с, 37% и `NOT_RUN`. Это проверка флагов, не прогон HP.
+Без `--manifest` агрегатор читает только синтетический `tests/fixtures/pilot-journal/question-manifest.json`. На Linux команда с этим файлом и `tests/fixtures/pilot-journal/synthetic-honest-pass.json` дала числовой `verdict=PASS` (код выхода 0): 18/20, 630 с против 1000 с, 37%. При этом `real_1c_benchmark=NOT_RUN` и `real_1c_run_verified=false`; это проверка флагов на синтетике, не прогон HP и не подтверждение экономии или допуска платного пилота.

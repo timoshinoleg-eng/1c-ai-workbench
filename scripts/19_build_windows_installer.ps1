@@ -14,6 +14,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "local_path_safety.ps1")
 
 function Write-Step([string]$Message) { Write-Host "[INFO] $Message" -ForegroundColor Cyan }
 function Write-Ok([string]$Message) { Write-Host "[OK] $Message" -ForegroundColor Green }
@@ -119,11 +120,13 @@ function Assert-WheelhouseManifest {
   }
 }
 
-$WorkbenchRoot = (Resolve-Path -LiteralPath $WorkbenchRoot).Path
+$WorkbenchRoot = Resolve-WorkbenchLocalPath $WorkbenchRoot
+Assert-WorkbenchLocalDirectory $WorkbenchRoot -MustExist
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
   $OutputDir = Join-Path $WorkbenchRoot "dist\installer"
 }
-$OutputDir = [System.IO.Path]::GetFullPath($OutputDir)
+$OutputDir = Resolve-WorkbenchLocalPath $OutputDir
+Assert-WorkbenchLocalDirectory $OutputDir
 $issPath = Join-Path $WorkbenchRoot "installer\1c-ai-workbench.iss"
 $startHere = Join-Path $WorkbenchRoot "START_HERE.ps1"
 $packsJson = Join-Path $WorkbenchRoot "configs\integration-packs.json"
@@ -179,13 +182,19 @@ Write-Step "Validating integration-packs.json"
 Assert-JsonValid $packsJson
 Write-Ok "Required production installer artifacts are present"
 
+Assert-WorkbenchLocalFile $productionLock -MustExist -Writable
+$lockSha = (Get-FileHash -LiteralPath $productionLock -Algorithm SHA256).Hash.ToLowerInvariant()
+$wheelGeneration = $null
 if ([string]::IsNullOrWhiteSpace($OfflineWheelhouse)) {
   if ($RequireOfflineWheelhouse) { throw "-RequireOfflineWheelhouse requires -OfflineWheelhouse." }
   $env:OFFLINE_WHEELHOUSE = ""
   Write-Step "Building without offline Python wheelhouse"
 } else {
-  $OfflineWheelhouse = (Resolve-Path -LiteralPath $OfflineWheelhouse).Path
+  $OfflineWheelhouse = Resolve-WorkbenchLocalPath $OfflineWheelhouse
+  Assert-WorkbenchLocalDirectory $OfflineWheelhouse -MustExist
+  Assert-WorkbenchLocalTree $OfflineWheelhouse -Writable
   Assert-WheelhouseManifest $OfflineWheelhouse
+  $wheelGeneration = (Get-FileHash -LiteralPath (Join-Path $OfflineWheelhouse "SHA256SUMS.txt") -Algorithm SHA256).Hash.ToLowerInvariant()
   $env:OFFLINE_WHEELHOUSE = $OfflineWheelhouse
   Write-Ok "Verified offline Python wheelhouse: $OfflineWheelhouse"
 }
@@ -195,6 +204,22 @@ $iscc = Resolve-InnoCompiler $InnoCompiler
 Write-Ok "Using $iscc"
 
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+# A unique build-local metadata file; no shared selector is rewritten.
+$requestDir = Join-Path $OutputDir ("payload-request-" + [guid]::NewGuid().ToString("N"))
+if ($null -ne (Get-WorkbenchLocalAttributes $requestDir)) { throw "Payload request staging path already exists." }
+New-Item -ItemType Directory -Path $requestDir | Out-Null
+$requestPath = Join-Path $requestDir "offline-payload-request.json"
+$requestBytes = [Text.UTF8Encoding]::new($false).GetBytes(([ordered]@{
+  schema_version = 1
+  kind = "1c-workbench-offline-payload-request"
+  generation = $wheelGeneration
+  production_lock_sha256 = $lockSha
+} | ConvertTo-Json))
+$requestStream = [IO.File]::Open($requestPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+try { $requestStream.Write($requestBytes, 0, $requestBytes.Length); $requestStream.Flush($true) } finally { $requestStream.Dispose() }
+$env:OFFLINE_PAYLOAD_REQUEST = $requestPath
+$env:OFFLINE_WHEELHOUSE_GENERATION = [string]$wheelGeneration
+$env:OFFLINE_PAYLOAD_LOCK_SHA256 = $lockSha
 
 $env:WORKBENCH_ROOT = $WorkbenchRoot
 $env:INSTALLER_OUTPUT_DIR = $OutputDir
@@ -209,6 +234,15 @@ if ($AppVersion -notmatch '^(?<major>0|[1-9]\d*)\.(?<minor>0|[1-9]\d*)\.(?<patch
 $numericBuild = if ($Matches.build) { $Matches.build } else { "0" }
 $env:APP_VERSION_NUMERIC = "$($Matches.major).$($Matches.minor).$($Matches.patch).$numericBuild"
 
+if ((Get-FileHash -LiteralPath $productionLock -Algorithm SHA256).Hash -ne $lockSha) {
+  throw "Production lock changed during installer build preparation."
+}
+if ($null -ne $wheelGeneration) {
+  Assert-WheelhouseManifest $OfflineWheelhouse
+  if ((Get-FileHash -LiteralPath (Join-Path $OfflineWheelhouse "SHA256SUMS.txt") -Algorithm SHA256).Hash -ne $wheelGeneration) {
+    throw "Wheelhouse manifest changed during installer build preparation."
+  }
+}
 Write-Step "Building installer"
 & $iscc $issPath
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }

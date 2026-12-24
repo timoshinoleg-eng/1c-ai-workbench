@@ -572,6 +572,78 @@ def test_existing_second_output_prevents_creating_the_first(tmp_path: Path) -> N
     assert journal_path.read_bytes() == sentinel
 
 
+@pytest.mark.parametrize(
+    ("status", "decision_summary"),
+    [
+        ("unresolved", "экспертная сверка не завершена; не разрешено: 14"),
+        ("rejected", "все находки отклонены экспертом; не разрешено: 0"),
+    ],
+)
+def test_cli_zero_accepted_reports_no_confirmed_findings(tmp_path: Path, status: str, decision_summary: str) -> None:
+    overrides = {finding["id"]: {"status": status, "accepted_kind": None} for finding in _json(FINDINGS)["findings"]}
+    decisions = _journal_at(tmp_path, _make_journal(FINDINGS, LINK_CHECK, overrides))
+    passport_path = tmp_path / "passport.md"
+    journal_path = tmp_path / "application-journal.md"
+
+    completed = _run_cli(_cli_args(decisions=decisions, output_passport=passport_path, output_journal=journal_path))
+
+    # Technical re-verification remains successful, even without a current acceptance.
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stderr == ""
+    for path in (passport_path, journal_path):
+        markdown = path.read_text(encoding="utf-8")
+        assert "Статус: **Подтверждённых находок нет; " + decision_summary + "**." in markdown
+        assert "ИТОГОВЫЙ" not in markdown
+        assert "Допуск платного пилота не подтверждён" in markdown
+        assert "Все текущие решения accepted дали" not in markdown
+
+
+def test_empty_findings_does_not_claim_an_expert_rejection(tmp_path: Path) -> None:
+    findings = _json(FINDINGS)
+    findings["findings"] = []
+    findings_path = tmp_path / "findings.json"
+    _write_json(findings_path, findings)
+    link_path = tmp_path / "link-check.json"
+    report = link_checker.check_links(findings_path, EXPORT, MANIFEST, MODULE_MAP, preflight_path=PREFLIGHT)
+    _write_json(link_path, report)
+
+    result = finalizer.finalize(
+        findings_path, link_path, _journal_at(tmp_path, _make_journal(findings_path, link_path, {})), **_full_kwargs()
+    )
+
+    assert result.verified is True
+    for markdown in (result.passport_markdown, result.application_journal_markdown):
+        assert "Статус: **Подтверждённых находок нет; нет находок для экспертной сверки; не разрешено: 0**." in markdown
+        assert "ИТОГОВЫЙ" not in markdown
+        assert "Допуск платного пилота не подтверждён" in markdown
+
+
+def test_zero_accepted_without_local_recheck_still_requires_local_verification(tmp_path: Path) -> None:
+    journal = _make_journal(FINDINGS, LINK_CHECK, {})
+    decisions = _journal_at(tmp_path, journal)
+    passport_path = tmp_path / "passport.md"
+    journal_path = tmp_path / "application-journal.md"
+
+    completed = _run_cli(
+        _cli_args(
+            decisions=decisions,
+            output_passport=passport_path,
+            output_journal=journal_path,
+            export_root=None,
+            manifest=None,
+            module_map=None,
+            preflight=None,
+        )
+    )
+
+    assert completed.returncode == 2
+    for path in (passport_path, journal_path):
+        markdown = path.read_text(encoding="utf-8")
+        assert "Статус: **ЧЕРНОВИК — ТРЕБУЕТ ЛОКАЛЬНОЙ СВЕРКИ" in markdown
+        assert "Подтверждённых находок нет; экспертная сверка не завершена; не разрешено: 14" in markdown
+        assert "Допуск платного пилота не подтверждён" in markdown
+
+
 def test_accepted_then_rejected_uses_latest_decision_and_preserves_history(tmp_path: Path) -> None:
     journal = _base_journal()
     assert _event(journal, "grep-007")["status"] == "accepted"
@@ -592,6 +664,10 @@ def test_accepted_then_rejected_uses_latest_decision_and_preserves_history(tmp_p
     assert result.verified is True
     assert result.accepted_ids == ()
     assert "grep-007" in result.rejected_ids
+    for markdown in (result.passport_markdown, result.application_journal_markdown):
+        assert "Статус: **Подтверждённых находок нет; экспертная сверка не завершена; не разрешено: 11**." in markdown
+        assert "ИТОГОВЫЙ" not in markdown
+        assert "Допуск платного пилота не подтверждён" in markdown
     confirmed = _section(
         result.passport_markdown,
         "## Подтверждено экспертом и повторно проверено локально",
