@@ -136,10 +136,14 @@ pub const SCHEMA_EXTENSIONS: &[&str] = &[
     CREATE TABLE IF NOT EXISTS metadata_forms (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         repo TEXT NOT NULL,
+        -- Владелец формы: '' — база, 'extensions/<Имя>' / относительный путь
+        -- EDT-проекта — расширение, NULL — неизвестен (старый индекс до
+        -- миграции; NULL НЕ означает базу, нужна переиндексация).
+        owner TEXT,
         owner_full_name TEXT NOT NULL,
         form_name TEXT NOT NULL,
         handlers_json TEXT,
-        UNIQUE(repo, owner_full_name, form_name)
+        UNIQUE(repo, owner, owner_full_name, form_name)
     );
     ",
     "CREATE INDEX IF NOT EXISTS idx_metadata_forms_repo ON metadata_forms(repo);",
@@ -558,6 +562,7 @@ pub fn migrate_extensions(conn: &rusqlite::Connection) -> anyhow::Result<()> {
     )?;
     ensure_trigram_tokenizer(conn)?;
     migrate_event_subscriptions_owner(conn)?;
+    migrate_metadata_forms_owner(conn)?;
     Ok(())
 }
 
@@ -607,6 +612,53 @@ fn migrate_event_subscriptions_owner(conn: &rusqlite::Connection) -> anyhow::Res
     tracing::info!(
         "event_subscriptions: миграция схемы — owner=NULL (неизвестен) у старых строк, \
          UNIQUE(repo, owner, name); нужна переиндексация для точных владельцев"
+    );
+    Ok(())
+}
+
+/// Миграция `metadata_forms` старого индекса: UNIQUE(repo, owner_full_name,
+/// form_name) без владельца смешивал одноимённые формы базы и расширений
+/// (INSERT OR IGNORE терял все, кроме первой). Пересоздаём таблицу с owner +
+/// UNIQUE(repo, owner, owner_full_name, form_name), СОХРАНЯЯ строки;
+/// владелец старых строк неизвестен → NULL (не ''), инструменты честно
+/// отдают owner=null и предупреждение о переиндексации. Идемпотентно.
+fn migrate_metadata_forms_owner(conn: &rusqlite::Connection) -> anyhow::Result<()> {
+    use rusqlite::OptionalExtension;
+    let ddl: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_forms'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(ddl) = ddl else {
+        return Ok(());
+    };
+    if ddl.contains("owner TEXT") {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "BEGIN;
+         CREATE TABLE metadata_forms_new (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             repo TEXT NOT NULL,
+             owner TEXT,
+             owner_full_name TEXT NOT NULL,
+             form_name TEXT NOT NULL,
+             handlers_json TEXT,
+             UNIQUE(repo, owner, owner_full_name, form_name)
+         );
+         INSERT INTO metadata_forms_new
+             (id, repo, owner, owner_full_name, form_name, handlers_json)
+             SELECT id, repo, NULL, owner_full_name, form_name, handlers_json
+             FROM metadata_forms;
+         DROP TABLE metadata_forms;
+         ALTER TABLE metadata_forms_new RENAME TO metadata_forms;
+         COMMIT;",
+    )?;
+    tracing::warn!(
+        "metadata_forms: миграция схемы — owner=NULL (неизвестен) у старых строк; \
+         нужна переиндексация для точных владельцев форм и callType/диапазонов"
     );
     Ok(())
 }
@@ -691,6 +743,37 @@ mod tests {
             .filter_map(Result::ok)
             .any(|n| n == column);
         found
+    }
+
+    #[test]
+    fn edt52_migrate_metadata_forms_owner_keeps_rows_unknown() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE metadata_forms (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                repo TEXT NOT NULL, owner_full_name TEXT NOT NULL,
+                form_name TEXT NOT NULL, handlers_json TEXT,
+                UNIQUE(repo, owner_full_name, form_name));
+             INSERT INTO metadata_forms (repo, owner_full_name, form_name, handlers_json)
+             VALUES ('default','Catalogs.X','Форма','[]');",
+        )
+        .unwrap();
+        super::migrate_extensions(&conn).unwrap();
+        for ddl in SCHEMA_EXTENSIONS {
+            conn.execute_batch(ddl).unwrap();
+        }
+        let owner: Option<String> = conn
+            .query_row("SELECT owner FROM metadata_forms", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(owner, None, "старый владелец неизвестен, не база");
+        // После миграции одноимённые формы разных владельцев сосуществуют.
+        conn.execute(
+            "INSERT INTO metadata_forms (repo, owner, owner_full_name, form_name, handlers_json) \
+             VALUES ('default','extensions/ExtA','Catalogs.X','Форма','[]')",
+            [],
+        )
+        .unwrap();
+        super::migrate_extensions(&conn).unwrap();
     }
 
     #[test]
