@@ -32,6 +32,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+try:  # direct CLI invocation
+    from export_safety import UnsafeExportPath, read_verified_file, safe_existing_path, safe_new_path
+except ModuleNotFoundError:  # importlib-based tests from repository root
+    from scripts.export_safety import (  # type: ignore[no-redef]
+        UnsafeExportPath,
+        read_verified_file,
+        safe_existing_path,
+        safe_new_path,
+    )
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 _RENDER_PATH = SCRIPT_DIR / "29_render_document_passport.py"
 _LINKS_PATH = SCRIPT_DIR / "31_check_passport_links.py"
@@ -200,8 +210,8 @@ def _sha256(data: bytes) -> str:
 
 def _read_json(path: Path, label: str) -> tuple[bytes, dict[str, Any]]:
     try:
-        raw = path.read_bytes()
-    except OSError as exc:
+        raw = read_verified_file(path)
+    except (OSError, UnsafeExportPath) as exc:
         raise FinalizationError(f"{label}: не удалось прочитать файл: {exc}") from exc
     try:
         text = raw.decode("utf-8")
@@ -819,19 +829,19 @@ def finalize(
     }
     if manifest_path is not None:
         try:
-            input_bytes[manifest_path] = manifest_path.read_bytes()
-        except OSError as exc:
+            input_bytes[manifest_path] = read_verified_file(manifest_path)
+        except (OSError, UnsafeExportPath) as exc:
             raise FinalizationError(f"manifest: не удалось прочитать файл: {exc}") from exc
     if module_map_path is not None:
         try:
-            input_bytes[module_map_path] = module_map_path.read_bytes()
-        except OSError as exc:
+            input_bytes[module_map_path] = read_verified_file(module_map_path)
+        except (OSError, UnsafeExportPath) as exc:
             raise FinalizationError(f"module-map: не удалось прочитать файл: {exc}") from exc
 
     if preflight_path is not None:
         try:
-            input_bytes[preflight_path] = preflight_path.read_bytes()
-        except OSError as exc:
+            input_bytes[preflight_path] = read_verified_file(preflight_path)
+        except (OSError, UnsafeExportPath) as exc:
             raise FinalizationError(f"preflight: не удалось прочитать файл: {exc}") from exc
 
     findings_sha256 = _sha256(findings_bytes)
@@ -876,8 +886,8 @@ def finalize(
     )
     for path, original in input_bytes.items():
         try:
-            current = path.read_bytes()
-        except OSError as exc:
+            current = read_verified_file(path)
+        except (OSError, UnsafeExportPath) as exc:
             raise FinalizationError(f"Входной файл стал недоступен во время выполнения: {path}: {exc}") from exc
         if current != original:
             raise FinalizationError(f"Входной файл изменился во время выполнения: {path}.")
@@ -983,28 +993,45 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    input_paths = [args.findings, args.link_check, args.journal]
-    input_paths.extend(path for path in (args.manifest, args.module_map, args.preflight) if path is not None)
+    try:
+        findings_path = safe_existing_path(args.findings)
+        link_check_path = safe_existing_path(args.link_check)
+        journal_path = safe_existing_path(args.journal)
+        manifest_path = safe_existing_path(args.manifest) if args.manifest is not None else None
+        module_map_path = safe_existing_path(args.module_map) if args.module_map is not None else None
+        preflight_path = safe_existing_path(args.preflight) if args.preflight is not None else None
+        export_root = safe_existing_path(args.export_root) if args.export_root is not None else None
+        passport_output = safe_new_path(args.output_passport)
+        journal_output = safe_new_path(args.output_journal)
+    except (OSError, UnsafeExportPath) as exc:
+        print(f"Применение журнала не выполнено: {exc}", file=sys.stderr)
+        return 1
+    input_paths = [
+        findings_path,
+        link_check_path,
+        journal_path,
+        *(path for path in (manifest_path, module_map_path, preflight_path) if path is not None),
+    ]
     try:
         _validate_output_destinations(
-            passport_path=args.output_passport,
-            journal_output_path=args.output_journal,
+            passport_path=passport_output,
+            journal_output_path=journal_output,
             input_paths=input_paths,
-            export_root=args.export_root,
+            export_root=export_root,
         )
         result = finalize(
-            args.findings,
-            args.link_check,
-            args.journal,
-            export_root=args.export_root,
-            manifest_path=args.manifest,
-            module_map_path=args.module_map,
-            preflight_path=args.preflight,
+            findings_path,
+            link_check_path,
+            journal_path,
+            export_root=export_root,
+            manifest_path=manifest_path,
+            module_map_path=module_map_path,
+            preflight_path=preflight_path,
         )
         _write_new_outputs(
-            args.output_passport,
+            passport_output,
             result.passport_markdown,
-            args.output_journal,
+            journal_output,
             result.application_journal_markdown,
         )
     except FinalizationError as exc:
