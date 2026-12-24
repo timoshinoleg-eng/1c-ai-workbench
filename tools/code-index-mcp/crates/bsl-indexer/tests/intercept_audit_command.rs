@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -81,4 +82,101 @@ fn text_command_shows_procedure_lines_signatures_and_reason() {
     assert!(text.contains("цитата расширения: Функция Расш2_Рассчитать(Знач Документ)"));
     assert!(text.contains("parameter_count"));
     assert!(text.contains("порядок применения не определяется"));
+}
+
+struct TempTree {
+    root: PathBuf,
+}
+
+impl Drop for TempTree {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn temp_tree(label: &str) -> TempTree {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "bsl-indexer-{label}-{}-{nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    TempTree { root }
+}
+
+fn write_module(root: &Path, relative: &str, text: &str) {
+    let path = root.join(relative);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+#[test]
+fn json_cli_reports_export_only_difference_as_review_required() {
+    let tree = temp_tree("export-difference");
+    let base = tree.root.join("base");
+    let ext = tree.root.join("ext");
+    let module = "CommonModules/Общий/Ext/Module.bsl";
+    write_module(
+        &base,
+        module,
+        "Процедура Цель(Парам) Экспорт\nКонецПроцедуры\n",
+    );
+    write_module(
+        &ext,
+        module,
+        "&После(\"Цель\")\nПроцедура Расш_Цель(Парам)\nКонецПроцедуры\n",
+    );
+
+    let extension_arg = format!("Patch={}", ext.display());
+    let output = Command::new(env!("CARGO_BIN_EXE_bsl-indexer"))
+        .arg("audit-intercepts")
+        .arg("--base")
+        .arg(&base)
+        .arg("--extension")
+        .arg(&extension_arg)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["summary"]["intercepts"], 1);
+    assert_eq!(json["summary"]["review_required"], 1);
+    assert_eq!(json["summary"]["signature_mismatch"], 0);
+    assert_eq!(json["summary"]["compatible"], 0);
+    let item = &json["intercepts"][0];
+    assert_eq!(item["status"], "review_required", "{item:#?}");
+    assert!(
+        item["signature_differences"].as_array().unwrap().is_empty(),
+        "{item:#?}"
+    );
+    assert_eq!(item["export_difference"]["base"], true, "{item:#?}");
+    assert_eq!(item["export_difference"]["extension"], false, "{item:#?}");
+
+    let text = Command::new(env!("CARGO_BIN_EXE_bsl-indexer"))
+        .arg("audit-intercepts")
+        .arg("--base")
+        .arg(&base)
+        .arg("--extension")
+        .arg(&extension_arg)
+        .output()
+        .unwrap();
+    assert!(
+        text.status.success(),
+        "{}",
+        String::from_utf8_lossy(&text.stderr)
+    );
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("[review_required]"), "{text}");
+    assert!(text.contains("различие: export_difference"), "{text}");
+    assert!(
+        text.contains("проверка применимости на целевой версии"),
+        "{text}"
+    );
 }

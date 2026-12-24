@@ -41,6 +41,14 @@ pub struct SignatureDifference {
     pub extension: String,
 }
 
+/// Различие модификатора `Экспорт` — отдельная диагностика, не часть
+/// сигнатуры параметров и не основание для статуса `signature_mismatch`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ExportDifference {
+    pub base: bool,
+    pub extension: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct MethodEvidence {
     pub name: String,
@@ -80,6 +88,8 @@ pub struct InterceptRecord {
     pub extension_method: MethodEvidence,
     pub base_method: Option<MethodEvidence>,
     pub signature_differences: Vec<SignatureDifference>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub export_difference: Option<ExportDifference>,
     pub source_comparison: Option<SourceComparison>,
 }
 
@@ -260,6 +270,14 @@ fn by_value_text(by_value: bool) -> &'static str {
         "Знач"
     } else {
         "по ссылке"
+    }
+}
+
+fn export_text(export: bool) -> &'static str {
+    if export {
+        "Экспорт"
+    } else {
+        "без Экспорт"
     }
 }
 
@@ -517,6 +535,7 @@ fn audit_intercept(
     let module = module_suffix(relative).unwrap_or_else(|| "<unknown>".to_string());
     let mut reasons = Vec::new();
     let mut signature_differences = Vec::new();
+    let mut export_difference = None;
     let mut source_comparison = None;
     if annotation_line == 0 {
         reasons.push("annotation_unverified: точная аннотация не доказана исходником".to_string());
@@ -603,12 +622,9 @@ fn audit_intercept(
             _ => {}
         }
         if base.evidence.export != extension_method.export {
-            signature_differences.push(SignatureDifference {
-                kind: "export".to_string(),
-                position: None,
-                base: if base.evidence.export { "Экспорт" } else { "без Экспорт" }.to_string(),
-                extension: if extension_method.export { "Экспорт" } else { "без Экспорт" }
-                    .to_string(),
+            export_difference = Some(ExportDifference {
+                base: base.evidence.export,
+                extension: extension_method.export,
             });
         }
         if function.override_type.as_deref() == Some("Вместо") {
@@ -655,9 +671,15 @@ fn audit_intercept(
                 | "parameter_by_value"
                 | "method_kind"
                 | "compilation_scope"
-                | "export"
         )
     });
+    if let Some(difference) = &export_difference {
+        reasons.push(format!(
+            "export_difference: модификатор Экспорт различается (база: {}, расширение: {}); это не доказанное несовпадение сигнатуры, но требуется проверка применимости на целевой версии платформы",
+            export_text(difference.base),
+            export_text(difference.extension)
+        ));
+    }
     if hard_mismatch {
         reasons.push("signature_mismatch: объявленные сигнатуры различаются".to_string());
     }
@@ -700,6 +722,7 @@ fn audit_intercept(
         extension_method,
         base_method: base_method.map(|method| method.evidence),
         signature_differences,
+        export_difference,
         source_comparison,
     })
 }
@@ -1349,6 +1372,13 @@ pub fn text_report(report: &AuditReport) -> String {
                     .unwrap_or_else(|| "-".to_string()),
                 difference.base,
                 difference.extension
+            ));
+        }
+        if let Some(difference) = &intercept.export_difference {
+            output.push_str(&format!(
+                "  различие: export_difference база={:?} расширение={:?}\n",
+                export_text(difference.base),
+                export_text(difference.extension)
             ));
         }
         for reason in &intercept.reasons {

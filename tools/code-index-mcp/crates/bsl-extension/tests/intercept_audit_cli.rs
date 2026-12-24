@@ -54,6 +54,7 @@ fn compatible_intercept_keeps_evidence() {
     assert_eq!(item.base_method.as_ref().unwrap().line_start, 7);
     assert_eq!(item.extension_method.line_start, 2);
     assert!(item.signature_differences.is_empty());
+    assert!(item.export_difference.is_none());
 }
 
 #[test]
@@ -307,7 +308,156 @@ fn instead_compares_inline_statements_after_signature() {
 }
 
 #[test]
-fn p1_compilation_scope_and_export_mismatch_are_not_compatible() {
+fn export_only_difference_is_review_required_for_each_annotation() {
+    let cases = [
+        ("before", "&Перед(\"Цель\")"),
+        ("after", "&После(\"Цель\")"),
+        ("around", "&Вместо(\"Цель\")"),
+        ("change", "&ИзменениеИКонтроль(\"Цель\")"),
+    ];
+    for (name, annotation) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("base");
+        let ext = dir.path().join("ext");
+        let path = "CommonModules/Общий/Ext/Module.bsl";
+        write_module(
+            &base,
+            path,
+            "Процедура Цель(Парам) Экспорт\n    Сообщить(Парам);\nКонецПроцедуры\n",
+        );
+        write_module(
+            &ext,
+            path,
+            &format!(
+                "{annotation}\nПроцедура Расш_Цель(Парам)\n    Сообщить(Парам);\nКонецПроцедуры\n"
+            ),
+        );
+        let report = temp_report(&base, &ext);
+        assert_eq!(report.intercepts.len(), 1, "{name}: {report:#?}");
+        let item = &report.intercepts[0];
+        assert_eq!(item.status, "review_required", "{name}: {item:#?}");
+        assert!(
+            item.signature_differences.is_empty(),
+            "{name}: export must not be a signature difference: {item:#?}"
+        );
+        assert!(
+            item.reasons
+                .iter()
+                .any(|reason| reason.starts_with("export_difference:")),
+            "{name}: {item:#?}"
+        );
+        assert!(
+            !item
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("signature_mismatch")),
+            "{name}: {item:#?}"
+        );
+        let difference = item
+            .export_difference
+            .as_ref()
+            .unwrap_or_else(|| panic!("{name}: {item:#?}"));
+        assert!(difference.base, "{name}: {item:#?}");
+        assert!(!difference.extension, "{name}: {item:#?}");
+    }
+}
+
+#[test]
+fn export_difference_is_symmetric_when_only_extension_is_exported() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let ext = dir.path().join("ext");
+    let path = "CommonModules/Общий/Ext/Module.bsl";
+    write_module(&base, path, "Процедура Цель(Парам)\nКонецПроцедуры\n");
+    write_module(
+        &ext,
+        path,
+        "&После(\"Цель\")\nПроцедура Расш_Цель(Парам) Экспорт\nКонецПроцедуры\n",
+    );
+    let report = temp_report(&base, &ext);
+    assert_eq!(report.intercepts.len(), 1, "{report:#?}");
+    let item = &report.intercepts[0];
+    assert_eq!(item.status, "review_required", "{item:#?}");
+    assert!(item.signature_differences.is_empty(), "{item:#?}");
+    assert!(
+        item.reasons
+            .iter()
+            .any(|reason| reason.starts_with("export_difference:")),
+        "{item:#?}"
+    );
+    let difference = item.export_difference.as_ref().unwrap();
+    assert!(!difference.base, "{item:#?}");
+    assert!(difference.extension, "{item:#?}");
+}
+
+#[test]
+fn export_difference_with_parameter_count_stays_signature_mismatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let ext = dir.path().join("ext");
+    let path = "CommonModules/Общий/Ext/Module.bsl";
+    write_module(
+        &base,
+        path,
+        "Процедура Цель(Парам1, Парам2) Экспорт\nКонецПроцедуры\n",
+    );
+    write_module(
+        &ext,
+        path,
+        "&После(\"Цель\")\nПроцедура Расш_Цель(Парам1)\nКонецПроцедуры\n",
+    );
+    let report = temp_report(&base, &ext);
+    assert_eq!(report.intercepts.len(), 1, "{report:#?}");
+    let item = &report.intercepts[0];
+    assert_eq!(item.status, "signature_mismatch", "{item:#?}");
+    let kinds: Vec<&str> = item
+        .signature_differences
+        .iter()
+        .map(|difference| difference.kind.as_str())
+        .collect();
+    assert_eq!(kinds, vec!["parameter_count"], "{item:#?}");
+    assert!(
+        item.reasons
+            .iter()
+            .any(|reason| reason.starts_with("export_difference:")),
+        "{item:#?}"
+    );
+    let difference = item.export_difference.as_ref().unwrap();
+    assert!(difference.base, "{item:#?}");
+    assert!(!difference.extension, "{item:#?}");
+}
+
+#[test]
+fn export_difference_with_method_kind_stays_signature_mismatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let ext = dir.path().join("ext");
+    let path = "CommonModules/Общий/Ext/Module.bsl";
+    write_module(
+        &base,
+        path,
+        "Процедура Цель(Парам) Экспорт\nКонецПроцедуры\n",
+    );
+    write_module(
+        &ext,
+        path,
+        "&После(\"Цель\")\nФункция Расш_Цель(Парам)\nКонецФункции\n",
+    );
+    let report = temp_report(&base, &ext);
+    assert_eq!(report.intercepts.len(), 1, "{report:#?}");
+    let item = &report.intercepts[0];
+    assert_eq!(item.status, "signature_mismatch", "{item:#?}");
+    let kinds: Vec<&str> = item
+        .signature_differences
+        .iter()
+        .map(|difference| difference.kind.as_str())
+        .collect();
+    assert_eq!(kinds, vec!["method_kind"], "{item:#?}");
+    assert!(item.export_difference.is_some(), "{item:#?}");
+}
+
+#[test]
+fn compilation_scope_difference_stays_signature_mismatch_but_export_is_separate() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().join("base");
     let ext = dir.path().join("ext");
@@ -317,9 +467,55 @@ fn p1_compilation_scope_and_export_mismatch_are_not_compatible() {
     let report = temp_report(&base, &ext);
     assert_eq!(report.intercepts.len(), 1, "{report:#?}");
     let item = &report.intercepts[0];
-    assert_ne!(item.status, "compatible", "{item:#?}");
-    assert!(item.signature_differences.iter().any(|d| d.kind == "compilation_scope"), "{item:#?}");
-    assert!(item.signature_differences.iter().any(|d| d.kind == "export"), "{item:#?}");
+    assert_eq!(item.status, "signature_mismatch", "{item:#?}");
+    let kinds: Vec<&str> = item
+        .signature_differences
+        .iter()
+        .map(|difference| difference.kind.as_str())
+        .collect();
+    assert_eq!(kinds, vec!["compilation_scope"], "{item:#?}");
+    let difference = item.export_difference.as_ref().unwrap();
+    assert!(difference.base, "{item:#?}");
+    assert!(!difference.extension, "{item:#?}");
+}
+
+#[test]
+fn compilation_scope_difference_alone_stays_signature_mismatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let ext = dir.path().join("ext");
+    let path = "Documents/Док/Forms/Первая/Ext/Form/Module.bsl";
+    write_module(&base, path, "&НаКлиенте\nПроцедура Цель(Парам) Экспорт\nКонецПроцедуры\n");
+    write_module(&ext, path, "&После(\"Цель\")\n&НаСервере\nПроцедура Расш_Цель(Парам) Экспорт\nКонецПроцедуры\n");
+    let report = temp_report(&base, &ext);
+    assert_eq!(report.intercepts.len(), 1, "{report:#?}");
+    let item = &report.intercepts[0];
+    assert_eq!(item.status, "signature_mismatch", "{item:#?}");
+    assert_eq!(item.signature_differences.len(), 1, "{item:#?}");
+    assert_eq!(item.signature_differences[0].kind, "compilation_scope");
+    assert!(item.export_difference.is_none(), "{item:#?}");
+}
+
+#[test]
+fn one_sided_compilation_scope_is_unknown_and_requires_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let ext = dir.path().join("ext");
+    let path = "Documents/Док/Forms/Первая/Ext/Form/Module.bsl";
+    write_module(&base, path, "&НаКлиенте\nПроцедура Цель(Парам) Экспорт\nКонецПроцедуры\n");
+    write_module(&ext, path, "&После(\"Цель\")\nПроцедура Расш_Цель(Парам) Экспорт\nКонецПроцедуры\n");
+    let report = temp_report(&base, &ext);
+    assert_eq!(report.intercepts.len(), 1, "{report:#?}");
+    let item = &report.intercepts[0];
+    assert_eq!(item.status, "review_required", "{item:#?}");
+    assert!(item.signature_differences.is_empty(), "{item:#?}");
+    assert!(
+        item.reasons
+            .iter()
+            .any(|reason| reason.starts_with("compilation_scope_unverified:")),
+        "{item:#?}"
+    );
+    assert!(item.export_difference.is_none(), "{item:#?}");
 }
 
 #[test]
@@ -363,4 +559,35 @@ fn p1_deleted_block_with_broken_string_does_not_fail_whole_module() {
     assert_eq!(report.intercepts.len(), 1, "{report:#?}");
     assert!(report.complete, "{report:#?}");
     assert_eq!(report.intercepts[0].status, "compatible", "{:#?}", report.intercepts[0]);
+}
+
+#[test]
+fn export_difference_is_an_additive_json_diagnostic() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let ext = dir.path().join("ext");
+    let path = "CommonModules/Общий/Ext/Module.bsl";
+    write_module(&base, path, "Процедура Цель(Парам) Экспорт\nКонецПроцедуры\n");
+    write_module(&ext, path, "&После(\"Цель\")\nПроцедура Расш_Цель(Парам)\nКонецПроцедуры\n");
+    let report = temp_report(&base, &ext);
+    assert_eq!(report.schema_version, "extension-intercept-audit/v1");
+    assert_eq!(report.intercepts.len(), 1, "{report:#?}");
+
+    let json = serde_json::to_value(&report).unwrap();
+    let item = &json["intercepts"][0];
+    assert_eq!(item["status"], "review_required", "{item:#?}");
+    assert_eq!(item["export_difference"]["base"], true, "{item:#?}");
+    assert_eq!(item["export_difference"]["extension"], false, "{item:#?}");
+    assert!(
+        item["signature_differences"].as_array().unwrap().is_empty(),
+        "{item:#?}"
+    );
+    assert!(item["reasons"].as_array().unwrap().iter().any(|reason| {
+        reason
+            .as_str()
+            .is_some_and(|reason| reason.starts_with("export_difference:"))
+    }));
+    for key in ["owner", "module", "target", "extension_method", "base_method"] {
+        assert!(item.get(key).is_some(), "missing additive-contract key {key}: {item:#?}");
+    }
 }
