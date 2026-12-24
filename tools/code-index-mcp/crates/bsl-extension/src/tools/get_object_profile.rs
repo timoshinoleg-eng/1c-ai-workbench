@@ -285,7 +285,27 @@ fn query_forms(conn: &rusqlite::Connection, owner_full_name: &str) -> rusqlite::
             &form_name,
             handlers_json.as_deref(),
         );
-        out.push(json!({ "owner": owner, "form_name": form_name, "handlers": evidence.handlers, "complete": evidence.complete }));
+        // Ownerless/corrupt предупреждения — те же, что get_form_handlers:
+        // profile не должен терять их, оставляя только complete=false.
+        let mut warnings: Vec<String> = Vec::new();
+        if owner.is_none() {
+            warnings.push(
+                "owner=null: индекс создан до разделения владельцев форм; \
+                 нужна переиндексация для точных владельцев, call_type и диапазонов"
+                    .to_string(),
+            );
+        }
+        if evidence.corrupt {
+            warnings.push(
+                "handlers_json повреждён или доказательства обработчика неполны: нужна переиндексация"
+                    .to_string(),
+            );
+        }
+        let mut entry = json!({ "owner": owner, "form_name": form_name, "handlers": evidence.handlers, "complete": evidence.complete });
+        if !warnings.is_empty() {
+            entry["warnings"] = json!(warnings);
+        }
+        out.push(entry);
     }
     Ok(out)
 }
@@ -377,6 +397,8 @@ fn query_data_links(conn: &rusqlite::Connection, object: &str) -> rusqlite::Resu
         "writes_to_registers": writes_to,
         "written_by_documents": written_by,
         "incoming_refs_count": in_count,
+        // Как find_data_path: рёбра без владельца не сертифицируются.
+        "warnings": ["data_links не хранит владельца: принадлежность рёбер не доказана"],
     }))
 }
 
@@ -514,5 +536,45 @@ mod tests {
                 && f.contains_key("data_links")
         );
         assert!(!f.contains_key("sections_returned"));
+    }
+
+    #[test]
+    fn carbon66_profile_carries_ownerless_warnings() {
+        use rusqlite::Connection;
+        let conn = Connection::open_in_memory().unwrap();
+        for ddl in crate::schema::SCHEMA_EXTENSIONS {
+            conn.execute_batch(ddl).unwrap();
+        }
+        // Legacy-строка формы: владелец неизвестен (owner NULL).
+        conn.execute(
+            "INSERT INTO metadata_forms (repo, owner, owner_full_name, form_name, handlers_json) \
+             VALUES ('default', NULL, 'Documents.Реализация', 'ФормаДокумента', '[]')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO data_links (repo, from_object, from_path, to_object, link_kind) \
+             VALUES ('default','Document.Реализация','Контрагент','Catalog.Контрагенты','attr')",
+            [],
+        )
+        .unwrap();
+        let profile =
+            assemble_profile(&conn, "Document.Реализация", "Document", "Реализация", &[]).unwrap();
+        let form = &profile["forms"][0];
+        assert_eq!(form["owner"], json!(null));
+        assert_eq!(form["complete"], json!(false));
+        assert!(
+            form["warnings"]
+                .as_array()
+                .is_some_and(|w| w.iter().any(|x| x.as_str().is_some_and(|s| s.contains("owner=null")))),
+            "ownerless-предупреждение формы не должно теряться в profile: {form}"
+        );
+        let dl = &profile["data_links"];
+        assert!(
+            dl["warnings"]
+                .as_array()
+                .is_some_and(|w| w.iter().any(|x| x.as_str().is_some_and(|s| s.contains("не хранит владельца")))),
+            "data_links без владельца рёбер: предупреждение как в find_data_path: {dl}"
+        );
     }
 }

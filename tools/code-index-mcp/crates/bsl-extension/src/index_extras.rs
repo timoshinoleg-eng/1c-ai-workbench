@@ -2552,9 +2552,16 @@ fn delete_object_cascade(
             "DELETE FROM metadata_forms WHERE repo = ? AND owner_full_name = ?",
             params![REPO_DEFAULT, &plural],
         )?;
+        // Модули объекта и его форм/команд (`<obj>.Form.*` / `<obj>.Command.*`):
+        // точное имя + префикс с экранированием LIKE (`_` в имени — не wildcard).
         conn.execute(
-            "DELETE FROM metadata_modules WHERE repo = ? AND object_name = ?",
-            params![REPO_DEFAULT, &plural],
+            "DELETE FROM metadata_modules \
+             WHERE repo = ? AND (object_name = ? OR object_name LIKE ? ESCAPE '\\')",
+            params![
+                REPO_DEFAULT,
+                &plural,
+                format!("{}.%", like_escape(&plural))
+            ],
         )?;
     }
     // Сам объект + его под-элементы/модули (`X.*`) во ВСЕХ областях реестра.
@@ -4363,7 +4370,9 @@ fn update_metadata_modules_for_object(
         None => return Ok(()),
     };
     let object_name = format!("{}.{}", folder, stem);
-    let like = format!("{}.%", object_name);
+    // `_`/`%` в имени объекта — не wildcard: сосед `ТоварХА` не должен
+    // попадать под префикс `Товар_А.`.
+    let like = format!("{}.%", like_escape(&object_name));
 
     let _ = conn.execute("ROLLBACK", []);
     conn.execute("BEGIN", [])?;
@@ -4371,7 +4380,7 @@ fn update_metadata_modules_for_object(
     // форм/команд (object_name '<obj>.Form.X' / '<obj>.Command.Y': по LIKE).
     conn.execute(
         "DELETE FROM metadata_modules \
-         WHERE repo = ? AND (object_name = ? OR object_name LIKE ?)",
+         WHERE repo = ? AND (object_name = ? OR object_name LIKE ? ESCAPE '\\')",
         params![REPO_DEFAULT, &object_name, &like],
     )?;
     for root in roots {
@@ -6131,6 +6140,100 @@ mod tests {
                 "Catalog.Живой"
             ),
             1
+        );
+    }
+
+    #[test]
+    fn carbon66_cascade_removes_form_command_modules_keeps_underscore_sibling() {
+        let tmp = TempDir::new().unwrap();
+        let storage = fresh_storage(&tmp);
+        let conn = storage.conn();
+        for (full, obj) in [
+            ("Catalogs.Товар_А.ObjectModule", "Catalogs.Товар_А"),
+            (
+                "Catalogs.Товар_А.Form.ФормаСписка.Module",
+                "Catalogs.Товар_А.Form.ФормаСписка",
+            ),
+            (
+                "Catalogs.Товар_А.Command.Создать.Module",
+                "Catalogs.Товар_А.Command.Создать",
+            ),
+            // Сосед: '_' в LIKE совпал бы с 'Х' — удалять нельзя.
+            (
+                "Catalogs.ТоварХА.Form.ФормаСписка.Module",
+                "Catalogs.ТоварХА.Form.ФормаСписка",
+            ),
+        ] {
+            conn.execute(
+                "INSERT INTO metadata_modules (repo, full_name, object_name, module_type, object_id, property_id) \
+                 VALUES ('default', ?, ?, 'Module', 'u', 'p')",
+                params![full, obj],
+            )
+            .unwrap();
+        }
+        delete_object_cascade(conn, "Catalog.Товар_А", "Catalog", "Товар_А").unwrap();
+        let left: Vec<String> = conn
+            .prepare("SELECT object_name FROM metadata_modules ORDER BY object_name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            left,
+            vec!["Catalogs.ТоварХА.Form.ФормаСписка".to_string()],
+            "каскад сносит Form/Command модули объекта и не трогает соседа с _-коллизией"
+        );
+    }
+
+    #[test]
+    fn carbon66_update_modules_like_escape_keeps_underscore_sibling() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        write(
+            &repo.join("base").join("Catalogs").join("Товар_А.xml"),
+            r#"<MetaDataObject><Catalog><Properties><Name>Товар_А</Name></Properties></Catalog></MetaDataObject>"#,
+        );
+        let storage = fresh_storage(&tmp);
+        let conn = storage.conn();
+        for (full, obj) in [
+            (
+                "Catalogs.Товар_А.Form.ФормаСписка.Module",
+                "Catalogs.Товар_А.Form.ФормаСписка",
+            ),
+            (
+                "Catalogs.ТоварХА.Form.ФормаСписка.Module",
+                "Catalogs.ТоварХА.Form.ФормаСписка",
+            ),
+        ] {
+            conn.execute(
+                "INSERT INTO metadata_modules (repo, full_name, object_name, module_type, object_id, property_id) \
+                 VALUES ('default', ?, ?, 'Module', 'u', 'p')",
+                params![full, obj],
+            )
+            .unwrap();
+        }
+        let xml = repo.join("base").join("Catalogs").join("Товар_А.xml");
+        let mut cache = std::collections::HashMap::new();
+        update_metadata_modules_for_object(
+            &repo,
+            conn,
+            &[repo.join("base")],
+            &xml,
+            &mut cache,
+        )
+        .unwrap();
+        let left: Vec<String> = conn
+            .prepare("SELECT object_name FROM metadata_modules ORDER BY object_name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            left,
+            vec!["Catalogs.ТоварХА.Form.ФормаСписка".to_string()],
+            "LIKE без escaping снёс бы модули соседа ТоварХА"
         );
     }
 
