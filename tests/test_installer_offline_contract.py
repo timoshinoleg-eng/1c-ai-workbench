@@ -54,6 +54,31 @@ class InstallerOfflineContract(unittest.TestCase):
             for script in ("19_build_windows_installer.ps1", "24_test_windows_installer.ps1"):
                 self.assertIn(f"{UI_FOLDER}\\{filename}", read(f"scripts/{script}"))
 
+    def test_regsorm_license_is_complete_and_packaged(self):
+        vendor_license = read("tools/code-index-mcp/LICENSE")
+        notice = read("NOTICE")
+        self.assertIn("Copyright (c) 2026 Regsorm", vendor_license)
+        self.assertIn(vendor_license, notice)
+        self.assertIn("a0869e71767207aafa18e9d6c6abaddfb0555589", notice)
+        self.assertIn("Regsorm", read("AUTHORS.md"))
+        self.assertIn("Regsorm/code-index-mcp", read("docs/legal/BORROWING_MAP.md"))
+
+        iss = read("installer/1c-ai-workbench.iss")
+        for name, destination in (
+            ("NOTICE", "{app}"),
+            ("LICENSE", "{app}"),
+            (r"tools\code-index-mcp\LICENSE", r"{app}\tools\code-index-mcp"),
+        ):
+            self.assertIn(f'Source: "{{#SourceRoot}}\\{name}"; DestDir: "{destination}"; Flags: ignoreversion', iss)
+        vendor = r"tools\code-index-mcp\LICENSE"
+        for script in ("19_build_windows_installer.ps1", "24_test_windows_installer.ps1"):
+            text = read(f"scripts/{script}")
+            self.assertIn(f'"{vendor}"', text)
+            self.assertIn('"NOTICE"', text)
+        smoke = read("scripts/24_test_windows_installer.ps1")
+        self.assertIn("$installedLicenseSha256 -ne $sourceLicenseSha256", smoke)
+        self.assertIn("$installedNotice.Contains($sourceLicense)", smoke)
+
     def test_offline_sha_verified_before_executing_binary(self):
         setup = read("scripts/setup.ps1")
         pin = setup.split("function Assert-IndexerPin", 1)[1].split("function ", 1)[0]
