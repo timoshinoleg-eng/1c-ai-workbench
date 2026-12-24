@@ -60,7 +60,10 @@ It then:
 6. builds and tests the signed installer;
 7. emits one `release-candidate-*` artifact with:
    - the signed installer;
-   - `bsl-indexer.exe`;
+   - `bsl-indexer.exe` with its accompanying `NOTICE.txt`,
+     `CODE-INDEX-MCP-LICENSE.txt`, and `WORKBENCH-LICENSE.txt`, extracted from
+     the frozen source commit (respectively `NOTICE`, `tools/code-index-mcp/LICENSE`,
+     and `LICENSE`); keep these files together when redistributing the binary;
    - evaluation reports;
    - `candidate-manifest.json`;
    - `checksums.txt`.
@@ -106,13 +109,16 @@ The workflow:
 
 1. proves the run was produced by `build-candidate.yml` in this repository;
 2. downloads its only non-expired release-candidate artifact;
-3. validates the candidate manifest, every SHA-256, Authenticode signer, and
-   RFC 3161 timestamp;
-4. proves the frozen commit is in `main`;
+3. validates the candidate manifest, exact asset and checksum-entry sets,
+   every SHA-256, Authenticode signer, and RFC 3161 timestamp;
+4. proves the frozen commit is in `main` and checks that each downloaded
+   attribution file matches the exact corresponding Git blob at that commit;
 5. creates an annotated tag without force-updating an existing tag;
 6. publishes the exact downloaded files without compiling or signing again.
 
-Existing GitHub Releases are never overwritten by this workflow.
+Existing GitHub Releases are never overwritten by this workflow. Earlier
+candidate artifacts that lack any of the three named attribution files cannot
+be published by this contract; build and verify a new candidate instead.
 
 ## Parallel hardening
 

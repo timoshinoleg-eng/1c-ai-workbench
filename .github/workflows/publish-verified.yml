@@ -107,10 +107,17 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.tag }}
           CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          CANDIDATE_ARTIFACT_NAME: ${{ steps.run.outputs.artifact_name }}
         run: |
           $dir = Resolve-Path '.\dist\verified-candidate'
           $manifestPath = Join-Path $dir 'candidate-manifest.json'
           $checksumsPath = Join-Path $dir 'checksums.txt'
+          $entries = @(Get-ChildItem -LiteralPath $dir -Force)
+          foreach ($entry in $entries) {
+            if ($entry.PSIsContainer -or ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+              throw "Unexpected candidate directory or reparse point: $($entry.Name)"
+            }
+          }
           if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf) -or
               -not (Test-Path -LiteralPath $checksumsPath -PathType Leaf)) {
             throw "Candidate manifest or checksum file is missing."
@@ -129,6 +136,32 @@ jobs:
             throw "Candidate manifest commit does not match the workflow run head SHA."
           }
 
+          $expectedArtifact = "release-candidate-$version-$($manifest.commit_sha.Substring(0, 12))"
+          if ($manifest.artifact_name -cne $expectedArtifact -or $env:CANDIDATE_ARTIFACT_NAME -cne $expectedArtifact) {
+            throw "Candidate artifact name does not match its frozen version and commit."
+          }
+
+          $attributionAssets = [ordered]@{
+            'NOTICE.txt' = 'NOTICE'
+            'CODE-INDEX-MCP-LICENSE.txt' = 'tools/code-index-mcp/LICENSE'
+            'WORKBENCH-LICENSE.txt' = 'LICENSE'
+          }
+          $required = @(
+            'bsl-indexer.exe',
+            'code-index-045-contract.json',
+            'prism-1c-eval.json',
+            'prism-1c-eval.md',
+            "1c-ai-workbench-setup-$version.exe",
+            'candidate-manifest.json'
+          ) + @($attributionAssets.Keys)
+          $expectedAssets = $required + @('checksums.txt')
+          if ($entries.Count -ne $expectedAssets.Count) { throw "Unexpected candidate asset count." }
+          foreach ($entry in $entries) {
+            if ($expectedAssets -cnotcontains $entry.Name) {
+              throw "Unexpected candidate asset: $($entry.Name)"
+            }
+          }
+
           $checksummedNames = [System.Collections.Generic.HashSet[string]]::new(
             [System.StringComparer]::Ordinal
           )
@@ -136,6 +169,8 @@ jobs:
             if ($line -notmatch '^(?<hash>[0-9a-f]{64})  (?<name>[^\\/]+)$') {
               throw "Invalid checksum line: $line"
             }
+            if ($required -cnotcontains $Matches.name) { throw "Unexpected checksummed asset: $($Matches.name)" }
+            if (-not $checksummedNames.Add($Matches.name)) { throw "Duplicate checksum entry: $($Matches.name)" }
             $file = Join-Path $dir $Matches.name
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
               throw "Checksummed candidate file is missing: $($Matches.name)"
@@ -144,16 +179,8 @@ jobs:
             if ($actual -ne $Matches.hash) {
               throw "SHA-256 mismatch for $($Matches.name)."
             }
-            $null = $checksummedNames.Add($Matches.name)
           }
-
-          $required = @(
-            'bsl-indexer.exe',
-            'code-index-045-contract.json',
-            'prism-1c-eval.json',
-            'prism-1c-eval.md',
-            "1c-ai-workbench-setup-$version.exe"
-          )
+          if ($checksummedNames.Count -ne $required.Count) { throw "Incomplete checksum coverage." }
           foreach ($name in $required) {
             if (-not (Test-Path -LiteralPath (Join-Path $dir $name) -PathType Leaf)) {
               throw "Required release asset is missing: $name"
@@ -161,9 +188,6 @@ jobs:
             if (-not $checksummedNames.Contains($name)) {
               throw "Required release asset is not covered by checksums.txt: $name"
             }
-          }
-          if (-not $checksummedNames.Contains('candidate-manifest.json')) {
-            throw "Candidate manifest is not covered by checksums.txt."
           }
 
           $installer = Join-Path $dir "1c-ai-workbench-setup-$version.exe"
@@ -185,9 +209,23 @@ jobs:
             throw "Candidate commit is not an ancestor of current origin/main."
           }
 
+          # The downloaded notice bytes must be the exact tracked blobs from
+          # the producer commit, not substituted files with recomputed hashes.
+          foreach ($asset in $attributionAssets.Keys) {
+            $sourcePath = $attributionAssets[$asset]
+            $expectedBlob = (git rev-parse "$($manifest.commit_sha):$sourcePath").Trim()
+            if ($LASTEXITCODE -ne 0) { throw "Frozen attribution source missing: $sourcePath" }
+            $actualBlob = (git hash-object --no-filters -- (Join-Path $dir $asset)).Trim()
+            if ($LASTEXITCODE -ne 0 -or $actualBlob -cne $expectedBlob) {
+              throw "Downloaded attribution differs from frozen source: $asset"
+            }
+          }
+
           "commit_sha=$($manifest.commit_sha)" |
             Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "version=$version" |
+            Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "asset_names=$(ConvertTo-Json -InputObject $expectedAssets -Compress)" |
             Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Create or validate immutable annotated tag
@@ -223,6 +261,7 @@ jobs:
           VERIFICATION_RECORD: ${{ inputs.verification_record }}
           CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
           RELEASE_COMMIT: ${{ steps.candidate.outputs.commit_sha }}
+          VERIFIED_ASSET_NAMES: ${{ steps.candidate.outputs.asset_names }}
         run: |
           gh release view $env:RELEASE_TAG --repo '${{ github.repository }}' *> $null
           if ($LASTEXITCODE -eq 0) {
@@ -237,14 +276,16 @@ jobs:
           - Candidate workflow run: ``$env:CANDIDATE_RUN_ID``
           - Clean-Windows verification: $env:VERIFICATION_RECORD
           - Integrity manifest: ``checksums.txt``
+          - Standalone indexer: retain ``NOTICE.txt``, ``CODE-INDEX-MCP-LICENSE.txt``
+            and ``WORKBENCH-LICENSE.txt`` alongside ``bsl-indexer.exe`` when distributing it.
 
           SmartScreen behavior is recorded in the verification evidence and is
           evaluated independently from Authenticode validity.
           "@ | Set-Content -LiteralPath $notes -Encoding utf8
 
-          $assets = Get-ChildItem -LiteralPath $dir -File |
-            Sort-Object Name |
-            ForEach-Object { $_.FullName }
+          $assets = @(ConvertFrom-Json -InputObject $env:VERIFIED_ASSET_NAMES |
+            Sort-Object |
+            ForEach-Object { Join-Path $dir $_ })
           gh release create $env:RELEASE_TAG $assets `
             --repo '${{ github.repository }}' `
             --verify-tag `

@@ -50,8 +50,12 @@
   any build or signing step.
 - [ ] The release tag is annotated, points to the candidate commit, and was
   never force-updated.
-- [ ] The signed installer, `bsl-indexer.exe`, reports, manifest, and checksums
-  are the exact files downloaded from the verified candidate run.
+- [ ] The signed installer, `bsl-indexer.exe`, its accompanying `NOTICE.txt`,
+  `CODE-INDEX-MCP-LICENSE.txt` and `WORKBENCH-LICENSE.txt`, reports, manifest,
+  and checksums are the exact files downloaded from the verified candidate run.
+- [ ] The three standalone attribution assets are covered by SHA-256 checksums
+  and match their source blobs in the frozen candidate commit; keep them with
+  the binary when redistributing it.
 - [ ] The final release tag and `bsl-indexer.exe` checksum are written back to
   `scripts/setup.ps1` on the next development commit, without moving the tag.
 - [ ] Release notes describe supported Python/Windows versions, offline behavior,
