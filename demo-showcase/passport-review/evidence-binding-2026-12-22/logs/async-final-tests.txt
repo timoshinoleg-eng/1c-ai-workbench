@@ -1,0 +1,51 @@
+
+> workbench-desktop-offline-review@0.0.0 test
+> node --test tests/review-core.test.js
+
+✔ imports the published normal findings and link-check artifacts (16.7753ms)
+✔ a legacy report imports only as unverified assertions (1.838ms)
+✔ keeps quote match separate from operator review (0.8701ms)
+✔ an ambiguous owner requires review even when text and operator status match (1.0519ms)
+✔ rejects empty and malformed JSON with a readable error (1.7077ms)
+✔ rejects unsupported findings and report versions (0.7963ms)
+✔ rejects wrong schemas and invalid roots (0.7274ms)
+✔ joins only a complete exact id set without duplicates (0.7846ms)
+✔ refuses a report from another snapshot or provenance (0.8734ms)
+✔ refuses a report row whose path does not match its finding (0.8145ms)
+✔ does not create links for arbitrary protocols, absolute paths or traversal (0.3291ms)
+✔ normalizes safe Windows separators without opening the path (0.1181ms)
+✔ a missing report never confirms a citation (0.2607ms)
+✔ public invalid references remain visible but cannot produce a link (0.5268ms)
+✔ altered quote, lines and owner cannot keep positive statuses on a hash mismatch (10.7267ms)
+✔ reordered or reserialized JSON rows have a different byte binding (2.0385ms)
+✔ mixing two runs cannot establish a content binding (1.178ms)
+✔ a present invalid findings hash is rejected (0.8262ms)
+✔ unavailable local SHA-256 is explicit and never counts as a match (0.4532ms)
+✔ UTF-8 and LF versus CRLF are hashed as exact bytes (3.1517ms)
+✔ a draft subscription without a quote never completes review (2.4696ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 314.9042
+
+> workbench-desktop-offline-review@0.0.0 test:browser
+> node tests/review-browser.js && node --test tests/review-async-browser.js
+
+PASS browser: bound pair, fresh public replay, real mixed replays, legacy, altered/reordered/mixed runs, invalid/unavailable SHA-256, ambiguous owner, draft subscription, UTF-8, LF/CRLF, keyboard, clipboard fallback, offline, 900×640
+✔ stale digest cannot bind report A to changed findings B (1441.6524ms)
+✔ last report selection wins when digests finish in reverse order (877.8317ms)
+✔ pending report import removes previous positive statuses (871.1806ms)
+✔ last findings selection wins when file reads finish in reverse order (856.9456ms)
+✔ findings error reset survives a stale report digest (881.9832ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6347.5829

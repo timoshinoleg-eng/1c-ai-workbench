@@ -1,0 +1,569 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "source_format": "configurator",
+  "question_ids": [
+    "q01",
+    "q02",
+    "q03",
+    "q04",
+    "q05",
+    "q06",
+    "q07",
+    "q08",
+    "q09",
+    "q10",
+    "q11",
+    "q12",
+    "q13",
+    "q14",
+    "q15",
+    "q16",
+    "q17",
+    "q18",
+    "q19",
+    "q20"
+  ],
+  "answers": [
+    {
+      "question_id": "q01",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q01",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q01",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q02",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q02",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q02",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q03",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q03",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q03",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q04",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q04",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q04",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q05",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q05",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q05",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q06",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q06",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q06",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q07",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q07",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q07",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q08",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q08",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q08",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q09",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q09",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q09",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q10",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q10",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q10",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q11",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q11",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q11",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q12",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q12",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q12",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q13",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q13",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q13",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q14",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q14",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q14",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q15",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q15",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q15",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q16",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q16",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q16",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q17",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q17",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q17",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q18",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q18",
+      "mode": "workbench",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 20,
+      "review_seconds": 5,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q18",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q19",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q19",
+      "mode": "workbench",
+      "correct": false,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 20,
+      "fix_seconds": 30
+    },
+    {
+      "question_id": "q19",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q20",
+      "mode": "rg",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    },
+    {
+      "question_id": "q20",
+      "mode": "workbench",
+      "correct": false,
+      "critical": false,
+      "search_seconds": 40,
+      "review_seconds": 20,
+      "fix_seconds": 30
+    },
+    {
+      "question_id": "q20",
+      "mode": "regsorm",
+      "correct": true,
+      "critical": false,
+      "search_seconds": 30,
+      "review_seconds": 10,
+      "fix_seconds": 0
+    }
+  ]
+}

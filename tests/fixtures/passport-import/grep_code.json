@@ -1,0 +1,29 @@
+{
+  "result": {
+    "files": {
+      "Documents/ПриходТовара/Ext/ObjectModule.bsl": [
+        "14: Движения.ОстаткиТоваров.Записывать = Истина;",
+        "15: Движение = Движения.ОстаткиТоваров.Добавить();",
+        "это не координата"
+      ],
+      "extensions/Расш_Склад/Documents/ПриходТовара/Ext/ObjectModule.bsl": [
+        "9: Движение = Движения.ОстаткиТоваров.ДобавитьПриход();",
+        "10: Движение.Количество = КоличествоРасширения;"
+      ],
+      "CommonModules/Чужой/Ext/Module.bsl": [
+        "3: Сообщить(\"вне профиля\");"
+      ]
+    },
+    "shown": 5,
+    "limit": 100,
+    "truncated": false
+  },
+  "_meta": {
+    "dependent_files": [
+      "CommonModules/Чужой/Ext/Module.bsl",
+      "Documents/ПриходТовара/Ext/ObjectModule.bsl",
+      "extensions/Расш_Склад/Documents/ПриходТовара/Ext/ObjectModule.bsl"
+    ],
+    "file_mtimes": {}
+  }
+}

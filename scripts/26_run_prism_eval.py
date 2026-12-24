@@ -68,53 +68,90 @@ def symbol_result(binary: Path, repo: Path, name: str) -> dict[str, Any]:
     return matches[0]
 
 
+def normalized_path(path: str) -> str:
+    return path.replace(chr(92), "/")
+
+
+def check_observed_citation(repo: Path, expected: dict[str, Any], observed: dict[str, Any]) -> dict[str, Any]:
+    coordinates = ("path", "line_start", "line_end")
+    if any(observed[key] != expected[key] for key in coordinates):
+        raise AssertionError(f"Observed citation {observed!r} differs from expected {expected!r}")
+    return assert_citation(repo, {**observed, "must_contain": expected["must_contain"]})
+
+
 def evaluate_case(binary: Path, repo: Path, case: dict[str, Any]) -> dict[str, Any]:
     kind = case["kind"]
-    if kind in {"symbol", "body"}:
-        match = symbol_result(binary, repo, case["query"])
-        if match.get("name") != case["expected_symbol"]:
-            raise AssertionError(f"Symbol mismatch for {case['id']}")
-        if kind == "body" and case["body_must_contain"] not in match.get("body", ""):
-            raise AssertionError(f"Body evidence missing for {case['id']}")
-    elif kind == "call_graph":
-        with closing(sqlite3.connect(repo / ".code-index/index.db")) as connection:
-            columns = [row[1] for row in connection.execute("PRAGMA table_info(proc_call_graph)")]
-            rows = [dict(zip(columns, row, strict=True)) for row in connection.execute("SELECT * FROM proc_call_graph")]
-        caller = case["caller"].casefold()
-        callee = case["callee"].casefold()
-        if not any(
-            caller in " ".join(str(value) for value in row.values()).casefold()
-            and callee in " ".join(str(value) for value in row.values()).casefold()
-            for row in rows
-        ):
-            raise AssertionError(f"Call graph edge missing: {case['caller']} -> {case['callee']}")
-    elif kind == "manifest":
-        with closing(sqlite3.connect(repo / ".code-index/index.db")) as connection:
-            row = connection.execute(
-                "SELECT config_version FROM config_manifest WHERE full_name=?",
-                (case["full_name"],),
-            ).fetchone()
-        if row != (case["config_version"],):
-            raise AssertionError(f"Manifest evidence mismatch for {case['full_name']}: {row}")
-    else:
-        raise AssertionError(f"Unsupported evaluation case kind: {kind}")
+    expected = case["citation"]
+    with closing(sqlite3.connect(repo / ".code-index/index.db")) as connection:
+        if kind in {"symbol", "body"}:
+            match = symbol_result(binary, repo, case["query"])
+            if match.get("name") != case["expected_symbol"]:
+                raise AssertionError(f"Symbol mismatch for {case['id']}")
+            if kind == "body" and case["body_must_contain"] not in match.get("body", ""):
+                raise AssertionError(f"Body evidence missing for {case['id']}")
+            row = connection.execute("SELECT path FROM files WHERE id = ?", (match.get("file_id"),)).fetchone()
+            if row is None or type(match.get("line_start")) is not int or type(match.get("line_end")) is not int:
+                raise AssertionError(f"Missing symbol coordinates for {case['id']}")
+            observed = {
+                "path": normalized_path(row[0]),
+                "line_start": match["line_start"],
+                "line_end": match["line_end"],
+            }
+            citation = check_observed_citation(repo, expected, observed)
+            origin = "indexer-symbol"
+        elif kind == "call_graph":
+            # The BSL graph deduplicates edges and has no line number. Cross-check it
+            # against the raw indexed call in the same module, not against a token
+            # somewhere in a dump of all graph rows.
+            rows = connection.execute(
+                "SELECT caller_proc_key FROM proc_call_graph " "WHERE lower(call_type) = 'direct' AND callee_proc_name = ?",
+                (case["callee"],),
+            )
+            keys = {normalized_path(key) for (key,) in rows}
+            calls = {
+                (normalized_path(path), line)
+                for path, line in connection.execute(
+                    "SELECT files.path, calls.line FROM calls JOIN files ON files.id = calls.file_id "
+                    "WHERE calls.caller = ? AND calls.callee = ?",
+                    (case["caller"], case["callee"]),
+                )
+                if f"{normalized_path(path)}::{case['caller']}" in keys
+            }
+            if len(calls) != 1:
+                raise AssertionError(f"Expected one located call for {case['id']}, got {len(calls)}")
+            path, line = calls.pop()
+            citation = check_observed_citation(repo, expected, {"path": path, "line_start": line, "line_end": line})
+            origin = "indexer-call"
+        elif kind == "manifest":
+            rows = connection.execute(
+                "SELECT config_version FROM config_manifest WHERE full_name=?", (case["full_name"],)
+            ).fetchall()
+            if rows != [(case["config_version"],)]:
+                raise AssertionError(f"Manifest evidence mismatch for {case['full_name']}: {rows}")
+            # Manifest records contain no source coordinates. This is fixture
+            # evidence for the indexed value, not a verified indexer location.
+            citation = assert_citation(repo, expected)
+            origin = "fixture-only"
+        else:
+            raise AssertionError(f"Unsupported evaluation case kind: {kind}")
 
-    citation = assert_citation(repo, case["citation"])
     return {
         "id": case["id"],
         "kind": kind,
         "score": 1,
         "citation": citation,
+        "citation_origin": origin,
         "verdict": "PASS",
     }
 
 
 def render_markdown(report: dict[str, Any]) -> str:
-    rows = ["| Case | Kind | Score | Citation |", "|---|---|---:|---|"]
+    rows = ["| Case | Kind | Score | Citation | Origin |", "|---|---|---:|---|---|"]
     for case in report["cases"]:
         citation = case["citation"]
         rows.append(
-            f"| {case['id']} | {case['kind']} | {case['score']} | " f"`{citation['path']}:{citation['line_start']}` |"
+            f"| {case['id']} | {case['kind']} | {case['score']} | "
+            f"`{citation['path']}:{citation['line_start']}` | {case['citation_origin']} |"
         )
     return (
         "# PRISM-like 1C provider-free evaluation\n\n"
