@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns:v8="http://v8.1c.ru/8.3/data/core">
+  <EventSubscription uuid="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaa108">
+    <Properties>
+      <Name>ПроверкаПрямогоДокумента</Name>
+      <Source>
+        <Type><v8:Type>cfg:DocumentObject.ЦелевойДокумент</v8:Type></Type>
+      </Source>
+      <Event>OnWrite</Event>
+      <Handler>ПрямыеПодписки.ПрямойОбработчик</Handler>
+    </Properties>
+  </EventSubscription>
+</MetaDataObject>

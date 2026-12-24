@@ -1,0 +1,141 @@
+{
+  "schema": "1c-document-passport-findings",
+  "schema_version": 1,
+  "provenance": "operator-reviewed-findings",
+  "snapshot": {
+    "id": "synthetic-prihod-2026-12-20",
+    "reviewed_on": "2026-12-20"
+  },
+  "object": {
+    "full_name": "Document.ПриходТовара",
+    "synonym": "Приход товара"
+  },
+  "declared_registers": [
+    {
+      "name": "AccumulationRegister.ОстаткиТоваров",
+      "owner": "base"
+    },
+    {
+      "name": "InformationRegister.ЦеныПоставщиков",
+      "owner": "base"
+    }
+  ],
+  "extensions": ["Расш_Склад"],
+  "findings": [
+    {
+      "id": "syn-base-write",
+      "kind": "direct_write",
+      "status": "confirmed",
+      "owner": "base",
+      "extension_name": "",
+      "module": "ObjectModule",
+      "procedure": "ОбработкаПроведения",
+      "path": "Documents/ПриходТовара/Ext/ObjectModule.bsl",
+      "line_start": 14,
+      "line_end": 17,
+      "register": "AccumulationRegister.ОстаткиТоваров",
+      "quote": "Движения.ОстаткиТоваров.Записывать = Истина;\nДвижение = Движения.ОстаткиТоваров.Добавить();\nДвижение.Период = Дата;\nДвижения.ОстаткиТоваров.Записать();"
+    },
+    {
+      "id": "syn-ext-write",
+      "kind": "direct_write",
+      "status": "confirmed",
+      "owner": "extension",
+      "extension_name": "Расш_Склад",
+      "module": "ObjectModule",
+      "procedure": "ОбработкаПроведения",
+      "path": "extensions/Расш_Склад/Documents/ПриходТовара/Ext/ObjectModule.bsl",
+      "line_start": 9,
+      "line_end": 12,
+      "register": "AccumulationRegister.ОстаткиТоваров",
+      "quote": "Движения.ОстаткиТоваров.Записывать = Истина;\nДвижение = Движения.ОстаткиТоваров.ДобавитьПриход();\nДвижение.Количество = КоличествоРасширения;\nДвижения.ОстаткиТоваров.Записать();"
+    },
+    {
+      "id": "syn-register-declared",
+      "kind": "register_declaration",
+      "status": "confirmed",
+      "owner": "base",
+      "extension_name": "",
+      "module": "метаданные документа",
+      "path": "Documents/ПриходТовара.xml",
+      "line_start": 40,
+      "line_end": 42,
+      "register": "AccumulationRegister.ОстаткиТоваров",
+      "quote": "<RegisterRecords>\n  <xr:Item xsi:type=\"xr:MDObjectRef\">AccumulationRegister.ОстаткиТоваров</xr:Item>\n</RegisterRecords>"
+    },
+    {
+      "id": "syn-unconfirmed-branch",
+      "kind": "dynamic_call",
+      "status": "unconfirmed",
+      "owner": "base",
+      "extension_name": "",
+      "module": "ObjectModule",
+      "procedure": "ОбработкаПроведения",
+      "path": "Documents/ПриходТовара/Ext/ObjectModule.bsl",
+      "line_start": 24,
+      "line_end": 24,
+      "register": "AccumulationRegister.ОстаткиТоваров",
+      "quote": "Выполнить(ИмяПроцедуры);"
+    },
+    {
+      "id": "syn-missing-path",
+      "kind": "direct_write",
+      "status": "confirmed",
+      "owner": "base",
+      "extension_name": "",
+      "module": "ObjectModule",
+      "procedure": "ОбработкаПроведения",
+      "line_start": 30,
+      "line_end": 30,
+      "register": "AccumulationRegister.РезервыТоваров",
+      "quote": "Движения.РезервыТоваров.Записать();"
+    },
+    {
+      "id": "syn-bad-range",
+      "kind": "direct_write",
+      "status": "confirmed",
+      "owner": "base",
+      "extension_name": "",
+      "module": "ObjectModule",
+      "procedure": "ОбработкаПроведения",
+      "path": "Documents/ПриходТовара/Ext/ObjectModule.bsl",
+      "line_start": 30,
+      "line_end": 10,
+      "register": "AccumulationRegister.СвободныеОстатки",
+      "quote": "Движения.СвободныеОстатки.Записать();"
+    }
+  ],
+  "limits": {
+    "dynamic_calls": [
+      {
+        "owner": "base",
+        "extension_name": "",
+        "module": "ObjectModule",
+        "procedure": "ОбработкаПроведения",
+        "path": "Documents/ПриходТовара/Ext/ObjectModule.bsl",
+        "line_start": 24,
+        "line_end": 24,
+        "quote": "Выполнить(ИмяПроцедуры);",
+        "note": "Имя процедуры в тексте не задано литералом. Оператор цель вызова не подтвердил."
+      }
+    ],
+    "closed_modules": [
+      {
+        "module": "FormModule",
+        "path": "Documents/ПриходТовара/Forms/ФормаДокумента/Ext/Form/Module.bsl",
+        "note": "Модуль формы поставщика закрыт, текст оператору недоступен."
+      }
+    ],
+    "source_gaps": [
+      {
+        "what": "модуль менеджера документа",
+        "note": "В просмотренном срезе индекса модуль менеджера не встретился. Это не является утверждением, что модуля нет в конфигурации."
+      }
+    ],
+    "configurator_steps": [
+      "Открыть копию конфигурации в Конфигураторе и документ ПриходТовара.",
+      "Сравнить ОбработкаПроведения в модуле объекта базы и в расширении Расш_Склад: это один и тот же метод в двух владельцах.",
+      "В точке Выполнить(ИмяПроцедуры) выяснить фактическое имя до любой правки; по срезу ветка не подтверждена."
+    ]
+  }
+}

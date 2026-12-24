@@ -34,6 +34,9 @@ pub struct FormHandler {
     pub event: String,
     /// Имя процедуры в модуле формы, на которую назначен обработчик.
     pub handler: String,
+    /// Строка декларации `<Event ...>` в Form.xml (1-based).
+    pub declaration_start_line: usize,
+    pub declaration_end_line: usize,
 }
 
 /// Распарсить XML-описание формы.
@@ -44,6 +47,7 @@ pub fn parse_form_xml(content: &str) -> Result<Vec<FormHandler>> {
     let mut out = Vec::new();
     let mut buf = Vec::new();
     let mut current_event_name: Option<String> = None;
+    let mut current_event_line: usize = 1;
     let mut tag_stack: Vec<String> = Vec::new();
 
     loop {
@@ -51,6 +55,11 @@ pub fn parse_form_xml(content: &str) -> Result<Vec<FormHandler>> {
             Ok(Event::Start(e)) => {
                 let local = local_name(e.name().as_ref());
                 if local == "Event" {
+                    current_event_line = content
+                        [..(reader.buffer_position() as usize).min(content.len())]
+                        .matches('\n')
+                        .count()
+                        + 1;
                     // Имя события приходит атрибутом `name="..."`.
                     let mut name_value: Option<String> = None;
                     for attr in e.attributes().with_checks(false) {
@@ -89,12 +98,19 @@ pub fn parse_form_xml(content: &str) -> Result<Vec<FormHandler>> {
                             out.push(FormHandler {
                                 event: event_name.clone(),
                                 handler: handler_name,
+                                declaration_start_line: current_event_line,
+                                declaration_end_line: current_event_line,
                             });
                         }
                     }
                 }
             }
-            Ok(Event::Eof) => break,
+            Ok(Event::Eof) => {
+                if !tag_stack.is_empty() {
+                    anyhow::bail!("Form XML: незакрытые элементы");
+                }
+                break;
+            }
             Err(e) => {
                 return Err(anyhow::anyhow!(
                     "Form XML: ошибка парсинга на позиции {}: {}",

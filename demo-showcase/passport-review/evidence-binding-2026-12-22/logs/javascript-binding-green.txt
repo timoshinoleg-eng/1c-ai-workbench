@@ -1,0 +1,33 @@
+
+> workbench-desktop-offline-review@0.0.0 test
+> node --test tests/review-core.test.js
+
+✔ imports the published normal findings and link-check artifacts (19.5297ms)
+✔ a legacy report imports only as unverified assertions (1.7384ms)
+✔ keeps quote match separate from operator review (0.6655ms)
+✔ an ambiguous owner requires review even when text and operator status match (0.8714ms)
+✔ rejects empty and malformed JSON with a readable error (1.6906ms)
+✔ rejects unsupported findings and report versions (1.3677ms)
+✔ rejects wrong schemas and invalid roots (0.9275ms)
+✔ joins only a complete exact id set without duplicates (0.9791ms)
+✔ refuses a report from another snapshot or provenance (0.7669ms)
+✔ refuses a report row whose path does not match its finding (0.8594ms)
+✔ does not create links for arbitrary protocols, absolute paths or traversal (0.3882ms)
+✔ normalizes safe Windows separators without opening the path (0.1291ms)
+✔ a missing report never confirms a citation (0.3133ms)
+✔ public invalid references remain visible but cannot produce a link (0.565ms)
+✔ altered quote, lines and owner cannot keep positive statuses on a hash mismatch (11.187ms)
+✔ reordered or reserialized JSON rows have a different byte binding (1.7646ms)
+✔ mixing two runs cannot establish a content binding (1.0984ms)
+✔ a present invalid findings hash is rejected (0.6695ms)
+✔ unavailable local SHA-256 is explicit and never counts as a match (0.4281ms)
+✔ UTF-8 and LF versus CRLF are hashed as exact bytes (4.0443ms)
+✔ a draft subscription without a quote never completes review (2.9165ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 295.251

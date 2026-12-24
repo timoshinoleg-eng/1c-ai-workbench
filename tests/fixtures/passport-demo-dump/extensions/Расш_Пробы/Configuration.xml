@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject>
+  <Configuration uuid="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2">
+    <Properties>
+      <Name>Расш_Пробы</Name>
+      <Synonym>Расширение пробы</Synonym>
+    </Properties>
+    <ChildObjects>
+      <Document>ПеремещениеПроб</Document>
+    </ChildObjects>
+  </Configuration>
+</MetaDataObject>
