@@ -1,0 +1,52 @@
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"result\":{\"complete\":true,\"count\":2,\"limit\":50,\"subscriptions\":[{\"event\":\"ОбработкаПроведения\",\"handler_module\":\"ЧужойОбработчик\",\"handler_proc\":\"ЧужойОбработчикОбработкаПроведения\",\"matched_source\":\"cfg:DocumentObject.ДругойДокумент\",\"matched_via\":\"exact\",\"matches_source\":false,\"name\":\"ЧужаяПодписка\",\"owner\":\"\",\"sources_count\":1},{\"event\":\"ОбработкаПроведения\",\"handler_module\":\"ПроведениеПоПодписке\",\"handler_proc\":\"ПроведениеПоПодпискеОбработкаПроведения\",\"matched_source\":\"cfg:DocumentObject.ПеремещениеПроб\",\"matched_via\":\"exact\",\"matches_source\":true,\"name\":\"ПроведениеПоПодписке\",\"owner\":\"\",\"sources_count\":1}],\"subscriptions_has_more\":false,\"subscriptions_offset\":0,\"subscriptions_shown\":2,\"subscriptions_total\":2,\"total\":2,\"truncated\":false,\"warnings\":[],\"warnings_count\":0}}"
+      }
+    ],
+    "structuredContent": {
+      "result": {
+        "complete": true,
+        "count": 2,
+        "limit": 50,
+        "subscriptions": [
+          {
+            "event": "ОбработкаПроведения",
+            "handler_module": "ЧужойОбработчик",
+            "handler_proc": "ЧужойОбработчикОбработкаПроведения",
+            "matched_source": "cfg:DocumentObject.ДругойДокумент",
+            "matched_via": "exact",
+            "matches_source": false,
+            "name": "ЧужаяПодписка",
+            "owner": "",
+            "sources_count": 1
+          },
+          {
+            "event": "ОбработкаПроведения",
+            "handler_module": "ПроведениеПоПодписке",
+            "handler_proc": "ПроведениеПоПодпискеОбработкаПроведения",
+            "matched_source": "cfg:DocumentObject.ПеремещениеПроб",
+            "matched_via": "exact",
+            "matches_source": true,
+            "name": "ПроведениеПоПодписке",
+            "owner": "",
+            "sources_count": 1
+          }
+        ],
+        "subscriptions_has_more": false,
+        "subscriptions_offset": 0,
+        "subscriptions_shown": 2,
+        "subscriptions_total": 2,
+        "total": 2,
+        "truncated": false,
+        "warnings": [],
+        "warnings_count": 0
+      }
+    },
+    "isError": false
+  }
+}

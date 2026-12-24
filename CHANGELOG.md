@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - Public open-core release.
+- Local command renders a Markdown document passport from operator-reviewed findings, without MCP, network, or a live infobase. `--output` refuses the input path and any existing file.
+- A second local command imports `get_object_profile` and `grep_code` JSON into an unconfirmed findings draft. It never sets operator confirmation.
+- The importer accepts the tool JSON a user can save from MCP stdio (`content[0].text`, or `structuredContent` for `get_object_profile`). A synthetic stdio capture checks line coordinates, does not mix base with extension, and leaves the confirmed section empty.
 - Builds and releases `bsl-indexer.exe` as the primary public asset.
 - MCP server surface: code-index, skills-bridge, prompt-gallery, help-index, ibcmd-bridge.
 - Healthcheck and E2E smoke pipeline.
