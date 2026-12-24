@@ -260,6 +260,25 @@ fn assemble_profile(
         Value::Null
     };
 
+    // Верхний complete не может противоречить неполным вложенным доказательствам.
+    if !found {
+        warnings.push("заголовок объекта не найден: профиль неполон".to_string());
+    } else if want_structure && structure.is_null() && warnings.is_empty() {
+        warnings.push("структура объекта не доказана".to_string());
+    }
+    if want_forms
+        && forms.as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|entry| entry["complete"].as_bool() != Some(true))
+        })
+    {
+        warnings.push("одна или несколько форм имеют неполные доказательства".to_string());
+    }
+    if want_links && data_links["complete"].as_bool() == Some(false) {
+        warnings.push("принадлежность связей данных не доказана".to_string());
+    }
+
     // Сборка: заголовок всегда; секции — только запрошенные (омитим ключ, а не
     // null, чтобы агент видел, что секция не запрашивалась, и мог дозапросить).
     let mut obj = serde_json::Map::new();
@@ -429,6 +448,7 @@ fn query_data_links(conn: &rusqlite::Connection, object: &str) -> rusqlite::Resu
         "written_by_documents": written_by,
         "incoming_refs_count": in_count,
         // Как find_data_path: рёбра без владельца не сертифицируются.
+        "complete": false,
         "warnings": ["data_links не хранит владельца: принадлежность рёбер не доказана"],
     }))
 }
@@ -555,6 +575,7 @@ mod tests {
         assert!(!o.contains_key("modules"));
         assert!(!o.contains_key("data_links"));
         assert_eq!(o["sections_returned"], json!(["structure"]));
+        assert_eq!(o["complete"], json!(true));
 
         // пустой список → все секции, без sections_returned (обратная совместимость)
         let full =
@@ -595,16 +616,26 @@ mod tests {
         assert_eq!(form["owner"], json!(null));
         assert_eq!(form["complete"], json!(false));
         assert!(
-            form["warnings"]
-                .as_array()
-                .is_some_and(|w| w.iter().any(|x| x.as_str().is_some_and(|s| s.contains("owner=null")))),
+            form["warnings"].as_array().is_some_and(|w| w
+                .iter()
+                .any(|x| x.as_str().is_some_and(|s| s.contains("owner=null")))),
             "ownerless-предупреждение формы не должно теряться в profile: {form}"
         );
+        assert_eq!(
+            profile["complete"],
+            json!(false),
+            "top-level profile must not certify incomplete nested evidence: {profile}"
+        );
         let dl = &profile["data_links"];
+        assert_eq!(
+            dl["complete"],
+            json!(false),
+            "ownerless links remain incomplete"
+        );
         assert!(
-            dl["warnings"]
-                .as_array()
-                .is_some_and(|w| w.iter().any(|x| x.as_str().is_some_and(|s| s.contains("не хранит владельца")))),
+            dl["warnings"].as_array().is_some_and(|w| w.iter().any(|x| x
+                .as_str()
+                .is_some_and(|s| s.contains("не хранит владельца")))),
             "data_links без владельца рёбер: предупреждение как в find_data_path: {dl}"
         );
     }
@@ -613,7 +644,9 @@ mod tests {
     fn freeze67_corrupt_structure_and_section_error_not_silent() {
         use rusqlite::Connection;
         let conn = Connection::open_in_memory().unwrap();
-        for ddl in crate::schema::SCHEMA_EXTENSIONS { conn.execute_batch(ddl).unwrap(); }
+        for ddl in crate::schema::SCHEMA_EXTENSIONS {
+            conn.execute_batch(ddl).unwrap();
+        }
         conn.execute("INSERT INTO metadata_objects (repo, full_name, meta_type, name, attributes_json) VALUES ('default','Document.Реализация','Document','Реализация','{битый json')", []).unwrap();
         conn.execute("INSERT INTO metadata_modules (repo, full_name, object_name, module_type, object_id, property_id, code_path, extension_name) VALUES ('default','Documents.Реализация.ObjectModule','Реализация','ObjectModule','u1','u2','x.bsl','')", []).unwrap();
         // Секция forms падает: таблицы нет (повреждённый/старый индекс).
@@ -621,8 +654,19 @@ mod tests {
         let profile = assemble_profile(&conn, "Document.Реализация", "Document", "Реализация", &[])
             .expect("ошибка одной секции не должна ронять весь паспорт");
         assert_eq!(profile["found"], json!(true));
-        assert_eq!(profile["complete"], json!(false), "битый attributes_json + упавшая секция: {profile}");
-        assert!(profile["warnings"].as_array().is_some_and(|w| w.len() >= 2), "{profile}");
-        assert_eq!(profile["modules"].as_array().unwrap().len(), 1, "находки других секций сохранены");
+        assert_eq!(
+            profile["complete"],
+            json!(false),
+            "битый attributes_json + упавшая секция: {profile}"
+        );
+        assert!(
+            profile["warnings"].as_array().is_some_and(|w| w.len() >= 2),
+            "{profile}"
+        );
+        assert_eq!(
+            profile["modules"].as_array().unwrap().len(),
+            1,
+            "находки других секций сохранены"
+        );
     }
 }

@@ -1177,6 +1177,12 @@ async fn find_data_path_multi_owner_not_complete() {
     assert_eq!(res["found"], true, "{res}");
     assert_eq!(res["complete"], false, "путь без владельца не complete: {res}");
     assert!(res["warnings"].as_array().is_some_and(|w| !w.is_empty()), "{res}");
+    let missing = run_tool(&FindDataPathTool, &storage, serde_json::json!({
+        "repo": REPO, "from": "Subsystem.S", "to": "Document.Missing"
+    })).await;
+    assert_eq!(missing["found"], false, "{missing}");
+    assert_eq!(missing["complete"], false, "отсутствие пути не доказано: {missing}");
+    assert!(missing["warnings"].as_array().is_some_and(|w| !w.is_empty()), "{missing}");
 }
 
 #[tokio::test]
