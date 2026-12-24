@@ -1,0 +1,39 @@
+name: Muse EDT patch independent verification
+on:
+  push:
+    branches: [verification/muse-edt52-review-2026-12-24]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          ref: 5164ad313f3269f01b303cdfbb96b2a2270575ac
+          persist-credentials: false
+      - name: Verify exact source tree and run locked tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "5164ad313f3269f01b303cdfbb96b2a2270575ac"
+          test "$(git rev-parse 'HEAD^{tree}')" = "98fdceb5f864a0e2f6a936119c24181dfd5f87d2"
+          rustc --version
+          cd tools/code-index-mcp
+          cargo test --locked --workspace --all-features --no-fail-fast
+          cargo build --locked --release -p bsl-indexer
+          cd ../..
+          mkdir -p output
+          cp tools/code-index-mcp/target/release/bsl-indexer output/
+          ./output/bsl-indexer --version
+          cd output
+          sha256sum bsl-indexer > SHA256SUMS
+          printf '%s\n' '5164ad313f3269f01b303cdfbb96b2a2270575ac' > HEAD
+          printf '%s\n' '98fdceb5f864a0e2f6a936119c24181dfd5f87d2' > TREE
+          rustc --version > RUST_VERSION
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: muse-edt52-review-linux
+          path: output/
+          retention-days: 3
