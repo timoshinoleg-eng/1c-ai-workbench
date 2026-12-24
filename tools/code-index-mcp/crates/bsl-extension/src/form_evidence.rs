@@ -1,6 +1,9 @@
 // Shared evidence contract for form handlers stored in metadata_forms.
 // A syntactically valid JSON row and a "found" marker are not, by themselves,
 // proof of a definition (and no static row proves runtime execution).
+// Paths must belong to the same owner/object/form as the row: evidence
+// borrowed from another owner, object or form is refused (unknown), never
+// silently promoted.
 use serde_json::{json, Value};
 
 pub(crate) struct FormEvidence {
@@ -29,14 +32,100 @@ fn positive_range(value: &Value) -> bool {
     )
 }
 
-fn evidence_status(owner: Option<&str>, h: &Value) -> Option<&'static str> {
-    if !known_owner(owner)
-        || h["owner"].as_str() != owner
+/// Owner prefix encoded in a form path: segments before
+/// `<Folder>/<Object>/Forms/<Form>/`, with a trailing EDT `src` stripped.
+/// Returns the prefix and the form directory (up to `Forms/<Form>`).
+fn path_identity<'a>(
+    path: &'a str,
+    folder: &str,
+    object: &str,
+    form: &str,
+) -> Option<(String, Vec<&'a str>)> {
+    let segs: Vec<&str> = path.split('/').collect();
+    // owner_full_name may carry the singular type (Catalog.X) while the
+    // path carries the dump folder (Catalogs/X).
+    let folder_matches = |seg: &str| {
+        seg == folder
+            || seg.strip_suffix('s') == Some(folder)
+            || folder.strip_suffix('s') == Some(seg)
+    };
+    let idx = segs
+        .windows(4)
+        .position(|w| folder_matches(w[0]) && w[1] == object && w[2] == "Forms" && w[3] == form)?;
+    let mut prefix: Vec<&str> = segs[..idx].to_vec();
+    if prefix.last() == Some(&"src") {
+        prefix.pop();
+    }
+    Some((prefix.join("/"), segs[..idx + 4].to_vec()))
+}
+
+/// The path prefix must prove the row owner. Base layouts encode the owner
+/// as `` or `base`; every other owner must appear verbatim. An ambiguous
+/// prefix (e.g. a separate EDT root whose owner is a configuration name
+/// absent from the path) is refused, not guessed.
+fn prefix_proves_owner(prefix: &str, owner: &str) -> bool {
+    if owner.is_empty() {
+        prefix.is_empty() || prefix == "base"
+    } else {
+        prefix == owner
+    }
+}
+
+fn paths_belong(
+    owner: &str,
+    owner_full_name: &str,
+    form_name: &str,
+    h: &Value,
+    need_module: bool,
+) -> bool {
+    let Some((folder, object)) = owner_full_name.split_once('.') else {
+        return false;
+    };
+    let Some(source) = h["source_path"].as_str() else {
+        return false;
+    };
+    if !matches!(
+        source.rsplit('/').next(),
+        Some("Form.form") | Some("Form.xml")
+    ) {
+        return false;
+    }
+    let Some((prefix, form_dir)) = path_identity(source, folder, object, form_name) else {
+        return false;
+    };
+    if !prefix_proves_owner(&prefix, owner) {
+        return false;
+    }
+    if !need_module {
+        return true;
+    }
+    let Some(module) = h["module_path"].as_str() else {
+        return false;
+    };
+    if module.rsplit('/').next() != Some("Module.bsl") {
+        return false;
+    }
+    let Some((mprefix, mform_dir)) = path_identity(module, folder, object, form_name) else {
+        return false;
+    };
+    // Declaration and body must come from the same form directory.
+    mprefix == prefix && mform_dir == form_dir
+}
+
+fn evidence_status(
+    owner: Option<&str>,
+    owner_full_name: &str,
+    form_name: &str,
+    h: &Value,
+) -> Option<&'static str> {
+    let owner = owner.filter(|_| known_owner(owner))?;
+    if h["owner"].as_str() != Some(owner)
         || !["event", "handler"]
             .iter()
             .all(|key| h[*key].as_str().is_some_and(|s| !s.trim().is_empty()))
         || !relative_path(&h["source_path"])
         || !positive_range(&h["declaration_range"])
+        || !paths_belong(owner, owner_full_name, form_name, h, false)
     {
         return None;
     }
@@ -45,7 +134,8 @@ fn evidence_status(owner: Option<&str>, h: &Value) -> Option<&'static str> {
             if h["body_coverage"] == "complete"
                 && h["definition_proven"] == true
                 && relative_path(&h["module_path"])
-                && positive_range(&h["body_range"]) =>
+                && positive_range(&h["body_range"])
+                && paths_belong(owner, owner_full_name, form_name, h, true) =>
         {
             Some("found")
         }
@@ -53,7 +143,8 @@ fn evidence_status(owner: Option<&str>, h: &Value) -> Option<&'static str> {
             if h["body_coverage"] == "complete"
                 && h["definition_proven"] == false
                 && relative_path(&h["module_path"])
-                && h.get("body_range").is_some_and(Value::is_null) =>
+                && h.get("body_range").is_some_and(Value::is_null)
+                && paths_belong(owner, owner_full_name, form_name, h, true) =>
         {
             Some("absent")
         }
@@ -62,11 +153,21 @@ fn evidence_status(owner: Option<&str>, h: &Value) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn definition_proven(owner: Option<&str>, h: &Value) -> bool {
-    evidence_status(owner, h) == Some("found")
+pub(crate) fn definition_proven(
+    owner: Option<&str>,
+    owner_full_name: &str,
+    form_name: &str,
+    h: &Value,
+) -> bool {
+    evidence_status(owner, owner_full_name, form_name, h) == Some("found")
 }
 
-pub(crate) fn normalize_handlers(owner: Option<&str>, raw: Option<&str>) -> FormEvidence {
+pub(crate) fn normalize_handlers(
+    owner: Option<&str>,
+    owner_full_name: &str,
+    form_name: &str,
+    raw: Option<&str>,
+) -> FormEvidence {
     let Some(items) = raw.and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok()) else {
         return FormEvidence {
             handlers: Vec::new(),
@@ -80,7 +181,7 @@ pub(crate) fn normalize_handlers(owner: Option<&str>, raw: Option<&str>) -> Form
         corrupt: false,
     };
     for mut item in items {
-        let status = evidence_status(owner, &item);
+        let status = evidence_status(owner, owner_full_name, form_name, &item);
         let owner_matches = known_owner(owner) && item["owner"].as_str() == owner;
         let Some(obj) = item.as_object_mut() else {
             out.corrupt = true;

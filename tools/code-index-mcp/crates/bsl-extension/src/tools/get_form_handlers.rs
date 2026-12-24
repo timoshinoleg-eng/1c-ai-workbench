@@ -154,6 +154,8 @@ impl IndexTool for GetFormHandlersTool {
                         .map(|(owner, handlers_json)| {
                             let evidence = crate::form_evidence::normalize_handlers(
                                 owner.as_deref(),
+                                &matched_owner,
+                                &form_name,
                                 handlers_json.as_deref(),
                             );
                             corrupt |= evidence.corrupt;

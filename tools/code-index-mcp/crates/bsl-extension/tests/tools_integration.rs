@@ -17,7 +17,7 @@ use std::sync::Arc;
 use bsl_extension::{
     schema::SCHEMA_EXTENSIONS,
     tools::{
-        FindPathBslTool, GetEventSubscriptionsTool, GetFormHandlersTool, GetObjectProfileTool,
+        FindDataPathTool, FindPathBslTool, GetEventSubscriptionsTool, GetFormHandlersTool, GetObjectProfileTool,
         GetObjectStructureTool, SearchTermsTool,
     },
 };
@@ -362,6 +362,27 @@ async fn independent_form_tools_do_not_promote_incomplete_evidence() {
         .as_object_mut()
         .unwrap()
         .remove("source_path");
+    let mut wrong_path_owner = full.clone();
+    wrong_path_owner["source_path"] =
+        serde_json::json!("extensions/ExtB/Documents/X/Forms/F/Form.form");
+    wrong_path_owner["module_path"] =
+        serde_json::json!("extensions/ExtB/Documents/X/Forms/F/Module.bsl");
+    let mut wrong_path_object = full.clone();
+    wrong_path_object["source_path"] =
+        serde_json::json!("extensions/ExtA/Documents/Y/Forms/F/Form.form");
+    wrong_path_object["module_path"] =
+        serde_json::json!("extensions/ExtA/Documents/Y/Forms/F/Module.bsl");
+    let mut wrong_path_form = full.clone();
+    wrong_path_form["source_path"] =
+        serde_json::json!("extensions/ExtA/Documents/X/Forms/G/Form.form");
+    wrong_path_form["module_path"] =
+        serde_json::json!("extensions/ExtA/Documents/X/Forms/G/Module.bsl");
+    let mut split_paths = full.clone();
+    split_paths["module_path"] =
+        serde_json::json!("extensions/ExtB/Documents/X/Forms/F/Module.bsl");
+    let mut arbitrary_paths = full.clone();
+    arbitrary_paths["source_path"] = serde_json::json!("elsewhere");
+    arbitrary_paths["module_path"] = serde_json::json!("other");
     let mut invalid_declaration = full.clone();
     invalid_declaration["declaration_range"]["start_line"] = serde_json::json!(0);
     let cases = [
@@ -399,6 +420,36 @@ async fn independent_form_tools_do_not_promote_incomplete_evidence() {
             false,
         ),
         ("owner", Some("extensions/ExtA"), vec![wrong_owner], false),
+        (
+            "wrong_path_owner",
+            Some("extensions/ExtA"),
+            vec![wrong_path_owner],
+            false,
+        ),
+        (
+            "wrong_path_object",
+            Some("extensions/ExtA"),
+            vec![wrong_path_object],
+            false,
+        ),
+        (
+            "wrong_path_form",
+            Some("extensions/ExtA"),
+            vec![wrong_path_form],
+            false,
+        ),
+        (
+            "split_paths",
+            Some("extensions/ExtA"),
+            vec![split_paths],
+            false,
+        ),
+        (
+            "arbitrary_paths",
+            Some("extensions/ExtA"),
+            vec![arbitrary_paths],
+            false,
+        ),
         ("legacy", None, vec![full.clone()], false),
         ("legacy_empty", None, vec![], false),
         ("known_empty", Some("extensions/ExtA"), vec![], true),
@@ -1094,4 +1145,60 @@ async fn search_terms_respects_limit() {
     .await;
     let results = res["results"].as_array().unwrap();
     assert_eq!(results.len(), 2);
+}
+
+#[tokio::test]
+async fn find_data_path_multi_owner_not_complete() {
+    // data_links не хранит владельца: при нескольких владельцах в индексе
+    // путь может склеить рёбра разных расширений — не complete.
+    let (_tmp, storage) = fresh_storage();
+    {
+        let st = storage.get().await.unwrap();
+        let conn = st.conn();
+        for (from, path, to) in [
+            ("Subsystem.S", "content", "DefinedType.T"),
+            ("DefinedType.T", "type", "Document.BDoc"),
+        ] {
+            conn.execute(
+                "INSERT INTO data_links (repo, from_object, from_path, to_object, link_kind) VALUES (?,?,?,?,?)",
+                params![REPO, from, path, to, "attr"],
+            ).unwrap();
+        }
+        for owner in ["extensions/ExtA", "extensions/ExtB"] {
+            conn.execute(
+                "INSERT INTO metadata_forms (repo, owner, owner_full_name, form_name, handlers_json) VALUES (?,?, 'Documents.X', 'F', '[]')",
+                params![REPO, owner],
+            ).unwrap();
+        }
+    }
+    let res = run_tool(&FindDataPathTool, &storage, serde_json::json!({
+        "repo": REPO, "from": "Subsystem.S", "to": "Document.BDoc"
+    })).await;
+    assert_eq!(res["found"], true, "{res}");
+    assert_eq!(res["complete"], false, "путь без владельца не complete: {res}");
+    assert!(res["warnings"].as_array().is_some_and(|w| !w.is_empty()), "{res}");
+}
+
+#[tokio::test]
+async fn intake_ownerless_data_path_is_incomplete_with_single_extension() {
+    let (_tmp, storage) = fresh_storage();
+    {
+        let st = storage.get().await.unwrap();
+        let conn = st.conn();
+        conn.execute(
+            "INSERT INTO data_links (repo, from_object, from_path, to_object, link_kind) VALUES (?, 'Document.D', 'attr', 'Catalog.C', 'attr')",
+            params![REPO],
+        ).unwrap();
+        for owner in ["", "extensions/ExtA"] {
+            conn.execute(
+                "INSERT INTO metadata_forms (repo, owner, owner_full_name, form_name, handlers_json) VALUES (?,?, 'Documents.X', 'F', '[]')",
+                params![REPO, owner],
+            ).unwrap();
+        }
+    }
+    let res = run_tool(&FindDataPathTool, &storage, serde_json::json!({
+        "repo": REPO, "from": "Document.D", "to": "Catalog.C"
+    })).await;
+    assert_eq!(res["found"], true, "{res}");
+    assert_eq!(res["complete"], false, "ownerless edge: {res}");
 }

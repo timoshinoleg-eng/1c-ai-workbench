@@ -105,7 +105,12 @@ pub fn parse_form_xml(content: &str) -> Result<Vec<FormHandler>> {
                     }
                 }
             }
-            Ok(Event::Eof) => break,
+            Ok(Event::Eof) => {
+                if !tag_stack.is_empty() {
+                    anyhow::bail!("Form XML: незакрытые элементы");
+                }
+                break;
+            }
             Err(e) => {
                 return Err(anyhow::anyhow!(
                     "Form XML: ошибка парсинга на позиции {}: {}",

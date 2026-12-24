@@ -241,7 +241,9 @@ impl<'a> DefinedTypeLookup<'a> {
                 }
             }
             None => {
-                if cands.len() == 1 {
+                // Неизвестный владелец: видно только базовое определение.
+                // Тип одного расширения не доказывает видимость подписки.
+                if cands.len() == 1 && cands[0].owner.as_deref() == Some("") {
                     warnings.push(format!("owner_unknown_defined_type:{}", name));
                     Some(cands[0])
                 } else {
@@ -732,8 +734,7 @@ impl IndexTool for GetEventSubscriptionsTool {
                                     }
                                     if !sources_valid {
                                         m.complete = false;
-                                        m.warnings
-                                            .push(format!("invalid_sources_json:{}", name));
+                                        m.warnings.push(format!("invalid_sources_json:{}", name));
                                     }
                                     m.warnings.sort();
                                     m.warnings.dedup();
@@ -745,7 +746,8 @@ impl IndexTool for GetEventSubscriptionsTool {
                                         row_warnings.push(format!("invalid_sources_json:{}", name));
                                     }
                                     if owner_unknown {
-                                        row_warnings.push(format!("owner_unknown_subscription:{}", name));
+                                        row_warnings
+                                            .push(format!("owner_unknown_subscription:{}", name));
                                     }
                                     if !row_warnings.is_empty() {
                                         all_complete = false;
@@ -1061,29 +1063,82 @@ mod tests {
         assert!(!u.matches && !u.complete);
     }
 
+    #[test]
+    fn unknown_owner_does_not_match_extension_only_defined_type() {
+        // Подписка с неизвестным владельцем не должна матчиться на тип,
+        // определённый только в расширении: видимость недоказуема.
+        let defs = vec![def(
+            Some("extensions/ExtB"),
+            "ТолькоРасширение",
+            vec![entry("cfg:DocumentObject.Чужой", false)],
+        )];
+        let m = resolve(
+            vec![entry("cfg:DefinedType.ТолькоРасширение", true)],
+            None,
+            "Document.Чужой",
+            &defs,
+        );
+        assert!(!m.matches && !m.complete, "{:?}", m.warnings);
+        // Базовое определение видно всем — матч допустим, но не complete.
+        let defs = vec![def(
+            Some(""),
+            "БазовыйТип",
+            vec![entry("cfg:DocumentObject.Свой", false)],
+        )];
+        let m = resolve(
+            vec![entry("cfg:DefinedType.БазовыйТип", true)],
+            None,
+            "Document.Свой",
+            &defs,
+        );
+        assert!(m.matches && !m.complete, "{:?}", m.warnings);
+    }
 
     #[test]
     fn p2_nested_defined_type_queried_by_name_matches() {
         let defs = vec![
-            def(Some(""), "Внешний", vec![entry("cfg:DefinedType.Внутренний", true)]),
-            def(Some(""), "Внутренний", vec![entry("cfg:CatalogObject.Контрагенты", false)]),
+            def(
+                Some(""),
+                "Внешний",
+                vec![entry("cfg:DefinedType.Внутренний", true)],
+            ),
+            def(
+                Some(""),
+                "Внутренний",
+                vec![entry("cfg:CatalogObject.Контрагенты", false)],
+            ),
         ];
         let m = resolve(
             vec![entry("cfg:DefinedType.Внешний", true)],
-            Some(""), "DefinedType.Внутренний", &defs);
-        assert!(m.matches, "запрос по имени вложенного DefinedType не должен быть тихим false negative");
+            Some(""),
+            "DefinedType.Внутренний",
+            &defs,
+        );
+        assert!(
+            m.matches,
+            "запрос по имени вложенного DefinedType не должен быть тихим false negative"
+        );
         assert!(m.complete, "{:?}", m.warnings);
     }
 
     #[test]
     fn p2_cyrillic_case_defined_type_name_resolves() {
         let defs = vec![def(
-            Some(""), "ДокументыПродажи",
-            vec![entry("cfg:DocumentObject.ЗаказКлиента", false)])];
+            Some(""),
+            "ДокументыПродажи",
+            vec![entry("cfg:DocumentObject.ЗаказКлиента", false)],
+        )];
         let m = resolve(
             vec![entry("cfg:DefinedType.документыпродажи", true)],
-            Some(""), "Document.ЗаказКлиента", &defs);
-        assert!(m.matches, "кириллический регистр имени DefinedType должен разрешаться: {:?}", m.warnings);
+            Some(""),
+            "Document.ЗаказКлиента",
+            &defs,
+        );
+        assert!(
+            m.matches,
+            "кириллический регистр имени DefinedType должен разрешаться: {:?}",
+            m.warnings
+        );
         assert!(m.complete, "{:?}", m.warnings);
     }
 
@@ -1096,20 +1151,34 @@ mod tests {
                 entry("cfg:DocumentObject.ЗаказКлиента", false),
                 entry("cfg:DefinedType.НетТакого", true),
             ],
-            Some(""), "Document.ЗаказКлиента", &[]);
+            Some(""),
+            "Document.ЗаказКлиента",
+            &[],
+        );
         assert!(m.matches);
-        assert!(!m.complete, "неразрешённый источник обязан понижать complete независимо от порядка");
-        assert!(m.warnings.iter().any(|w| w.starts_with("unresolved_defined_type")));
+        assert!(
+            !m.complete,
+            "неразрешённый источник обязан понижать complete независимо от порядка"
+        );
+        assert!(m
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("unresolved_defined_type")));
     }
 
     #[test]
     fn p2_direct_defined_type_by_name_fields_and_broken_def() {
         let defs = vec![def(
-            Some(""), "Внешний",
-            vec![entry("cfg:CatalogObject.Контрагенты", false)])];
+            Some(""),
+            "Внешний",
+            vec![entry("cfg:CatalogObject.Контрагенты", false)],
+        )];
         let m = resolve(
             vec![entry("cfg:DefinedType.Внешний", true)],
-            Some(""), "DefinedType.Внешний", &defs);
+            Some(""),
+            "DefinedType.Внешний",
+            &defs,
+        );
         assert!(m.matches && m.complete, "{:?}", m.warnings);
         assert_eq!(m.defined_type.as_deref(), Some("Внешний"));
         assert_eq!(m.matched_source.as_deref(), Some("cfg:DefinedType.Внешний"));
@@ -1119,12 +1188,18 @@ mod tests {
         broken.members_valid = false;
         let m2 = resolve(
             vec![entry("cfg:DefinedType.Внешний", true)],
-            Some(""), "DefinedType.Внешний", &[broken]);
+            Some(""),
+            "DefinedType.Внешний",
+            &[broken],
+        );
         assert!(m2.matches && !m2.complete, "{:?}", m2.warnings);
         // Отсутствующее определение — тоже не complete.
         let m3 = resolve(
             vec![entry("cfg:DefinedType.Внешний", true)],
-            Some(""), "DefinedType.Внешний", &[]);
+            Some(""),
+            "DefinedType.Внешний",
+            &[],
+        );
         assert!(m3.matches && !m3.complete, "{:?}", m3.warnings);
     }
 
@@ -1141,9 +1216,15 @@ mod tests {
         broken.members_valid = false;
         let m = resolve(
             vec![entry("cfg:DefinedType.Битый", true)],
-            Some(""), "Document.ЗаказКлиента", &[broken]);
+            Some(""),
+            "Document.ЗаказКлиента",
+            &[broken],
+        );
         assert!(!m.matches && !m.complete);
-        assert!(m.warnings.iter().any(|w| w.starts_with("invalid_defined_type_members_json")));
+        assert!(m
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("invalid_defined_type_members_json")));
     }
 
     #[test]
