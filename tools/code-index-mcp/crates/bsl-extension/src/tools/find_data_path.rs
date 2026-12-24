@@ -203,8 +203,12 @@ impl IndexTool for FindDataPathTool {
                         "complete": false,
                         "warnings": ["data_links не хранит владельца: принадлежность рёбер не доказана"] })
             } else {
+                // Отсутствие пути на неполном/устаревшем индексе не сертифицируется:
+                // та же честность, что в ветке found=true.
                 json!({
                     "from": from, "to": to, "found": false, "path": [], "max_depth": max_depth,
+                    "complete": false,
+                    "warnings": ["data_links не хранит владельца: отсутствие пути не доказано"],
                 })
             };
             crate::tools::wrap_with_meta("find_data_path", result_value, Vec::new())

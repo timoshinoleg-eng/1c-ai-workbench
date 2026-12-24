@@ -187,12 +187,24 @@ fn assemble_profile(
         },
     );
 
+    let mut warnings: Vec<String> = Vec::new();
     let (found, db_meta_type, db_name, synonym, structure) = match header {
         Ok((mt, nm, syn, attrs)) => {
-            let structure = attrs
-                .as_deref()
-                .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                .unwrap_or(Value::Null);
+            // Битый attributes_json не должен выглядеть пустой структурой:
+            // неполнота явная, а не тихий null при found=true.
+            let structure = match attrs.as_deref() {
+                Some(raw) => match serde_json::from_str::<Value>(raw) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        warnings.push(
+                            "attributes_json повреждён: структура не доказана, нужна переиндексация"
+                                .to_string(),
+                        );
+                        Value::Null
+                    }
+                },
+                None => Value::Null,
+            };
             (true, mt, nm, syn, structure)
         }
         // Объект может не иметь записи в metadata_objects (тип вне OBJECT_FOLDERS —
@@ -209,26 +221,41 @@ fn assemble_profile(
     };
 
     // ── Формы / модули (plural folder key) ── только если запрошены ────────
+    // Ошибка одной секции не роняет паспорт и не теряет находки остальных:
+    // секция пуста, неполнота явная (complete=false + warning).
+    let mut section = |name: &str, r: rusqlite::Result<Value>| -> Value {
+        match r {
+            Ok(v) => v,
+            Err(e) => {
+                warnings.push(format!("секция {name} недоступна: {e}"));
+                Value::Null
+            }
+        }
+    };
     let forms = if want_forms {
         match folder.as_deref() {
-            Some(fld) => query_forms(conn, &format!("{}.{}", fld, name))?,
-            None => Vec::new(),
+            Some(fld) => section(
+                "forms",
+                query_forms(conn, &format!("{}.{}", fld, name)).map(|v| json!(v)),
+            ),
+            None => json!([]),
         }
     } else {
-        Vec::new()
+        Value::Null
     };
     let modules = if want_modules {
         match folder.as_deref() {
-            Some(fld) => query_modules(conn, &format!("{}.{}.", fld, name))?,
-            None => Vec::new(),
+            Some(fld) => section(
+                "modules",
+                query_modules(conn, &format!("{}.{}.", fld, name)).map(|v| json!(v)),
+            ),
+            None => json!([]),
         }
     } else {
-        Vec::new()
+        Value::Null
     };
-
-    // ── Связи данных (data_links, singular key) ── только если запрошены ───
     let data_links = if want_links {
-        query_data_links(conn, full_name)?
+        section("data_links", query_data_links(conn, full_name))
     } else {
         Value::Null
     };
@@ -245,13 +272,17 @@ fn assemble_profile(
         obj.insert("structure".into(), structure);
     }
     if want_forms {
-        obj.insert("forms".into(), json!(forms));
+        obj.insert("forms".into(), forms);
     }
     if want_modules {
-        obj.insert("modules".into(), json!(modules));
+        obj.insert("modules".into(), modules);
     }
     if want_links {
         obj.insert("data_links".into(), data_links);
+    }
+    obj.insert("complete".into(), json!(warnings.is_empty()));
+    if !warnings.is_empty() {
+        obj.insert("warnings".into(), json!(warnings));
     }
     if !all {
         obj.insert("sections_returned".into(), json!(sections));
@@ -576,5 +607,22 @@ mod tests {
                 .is_some_and(|w| w.iter().any(|x| x.as_str().is_some_and(|s| s.contains("не хранит владельца")))),
             "data_links без владельца рёбер: предупреждение как в find_data_path: {dl}"
         );
+    }
+
+    #[test]
+    fn freeze67_corrupt_structure_and_section_error_not_silent() {
+        use rusqlite::Connection;
+        let conn = Connection::open_in_memory().unwrap();
+        for ddl in crate::schema::SCHEMA_EXTENSIONS { conn.execute_batch(ddl).unwrap(); }
+        conn.execute("INSERT INTO metadata_objects (repo, full_name, meta_type, name, attributes_json) VALUES ('default','Document.Реализация','Document','Реализация','{битый json')", []).unwrap();
+        conn.execute("INSERT INTO metadata_modules (repo, full_name, object_name, module_type, object_id, property_id, code_path, extension_name) VALUES ('default','Documents.Реализация.ObjectModule','Реализация','ObjectModule','u1','u2','x.bsl','')", []).unwrap();
+        // Секция forms падает: таблицы нет (повреждённый/старый индекс).
+        conn.execute_batch("DROP TABLE metadata_forms").unwrap();
+        let profile = assemble_profile(&conn, "Document.Реализация", "Document", "Реализация", &[])
+            .expect("ошибка одной секции не должна ронять весь паспорт");
+        assert_eq!(profile["found"], json!(true));
+        assert_eq!(profile["complete"], json!(false), "битый attributes_json + упавшая секция: {profile}");
+        assert!(profile["warnings"].as_array().is_some_and(|w| w.len() >= 2), "{profile}");
+        assert_eq!(profile["modules"].as_array().unwrap().len(), 1, "находки других секций сохранены");
     }
 }
