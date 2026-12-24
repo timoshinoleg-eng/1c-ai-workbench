@@ -8,17 +8,18 @@ Updated 2026-12-24 evening: #56/#57 added; disconnected Windows run remains bloc
 
 | Scope | Pinned head | Source |
 |---|---|---|
-| New provisional integrated candidate; CI acceptance pending | `2585dc2cae1f183adfbf212c6506a12cb17ef8ca`, tree `4f6f84ceaa1d1c242a22ff5b7c36a064511f8720` | [#62](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/62) |
+| Integrated #62; exact CI/CodeQL 15/15 success | `2585dc2cae1f183adfbf212c6506a12cb17ef8ca`, tree `4f6f84ceaa1d1c242a22ff5b7c36a064511f8720` | [#62](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/62) |
 | Frozen #52 integrated prior candidate | `e0d76cfe6bc338231e7a0590c8edbd2e2c907515`, tree `105316e5fecaaa14711533f0ac611540333a188f` | [#52](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/52) |
 | Frozen prior integration | `c677f23568cf79e7dbdf5cfca97e306916ba3d3a` | [#47](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/47) |
 | Test-only CodeQL corrections, stacked on #52 | `4988e67ea254f3bf5a54958663c223a519bc4dd0` | [#53](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/53) |
 | Conservative Export classification, stacked on #52 | `6e443bca3466397109e98f48e92826fafe9367b2`, tree `c385e5f3b5b8f9187726fa5c571f21d51c480641` | [#54](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/54) |
 | Python long Windows paths, stacked on #53 | `11b28b311bea6c8e689dfd331955a1e003ec3123`, tree `0c32643bc1a46b444dd8e59ae764b2c347c64588` | [#57](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/57) |
-| EDT owner/Number/form-handler review, stacked on #52 | `b252719af4f9659d057c8196a5b4770959dbc836`, tree `78f8576c0c288f5077814d29606177fd2517d7c2` | [#56](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/56) |
+| EDT owner/Number/form-handler review, stacked on #52 | `c0b2d39af252db0f128967a5f6d45471e60424f8`, tree `1a007bfb369ee31ecad245e4329ed898929e7836` | [#56](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/56) |
 | Regsorm MIT attribution in installer, stacked on #52 | `52a5aa112804e25559ecbcf0b413cc91b7a8c851`, tree `173981123dca640eb571ac1d80db7fd47d6004a1` | [#58](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/58) |
 | register_declaration qualified XML evidence | `9afd3745e836ea1c937e5fac28ca1efb15bffed4`, tree `2eb730d8143ccc35fae608efbcc519a7dfafd314` | [#59](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/59) |
 | Standalone license asset verification, stacked on #58 | `aa9c98aaa5325289ea98592eca602740f14c154c`, tree `0847642db69a10c1ffea9b16f2e5dedfa65c6105` | [#60](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/60) |
 | Collector bounded live waits and timing | `031e900cf233a1992f344650f70137a09467ddc7`, tree `4c33caff1d65d042f69b89b22c45baf1bf4bb2d6` | [#61](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/61) |
+| Owned temporary mirror cleanup, stacked on #62 | `4de14df8c423180ebe72cc3b96864ae051cb20a3`, tree `ec6382ad9a47c74aad40cc929894c9fb7e6cfdd4` | [#63](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/63) |
 | KUI design reference, not an implemented UI | `3db205eacd29d153f5a0a05c048e5c3baa035f91` | [#44](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/44) |
 
 #52 integrates the accepted work on passport evidence, preflight, operator decisions, subscription/DefinedType handling, audit-intercepts, Windows runtime/installer safety, provider fail-closed contracts and Cockpit/offline review. Read the actual tree and its ancestry; older drafts (#41–#51) are provenance, not necessarily current implementation. #53/#54/#56/#57/#58/#59/#60/#61 are **not** in the #52 tree. The default branch has not been updated for these drafts.
@@ -58,3 +59,9 @@ A further independent code check identified a broken acceptance contract for reg
 ## Provisional integrated candidate (#62)
 
 New [#62](https://github.com/timoshinoleg-eng/1c-ai-workbench/pull/62) combines #53/#54/#57/#58/#59/#60/#61 without merging main; #52 frozen, #56 excluded pending fail-closed EDT. Exact combined tree confirmed independently; 322 top-level Python PASS /21 Windows/environment skips, 39 JS PASS, 26+3 targeted Rust PASS. [CI 51626126639](https://github.com/timoshinoleg-eng/1c-ai-workbench/actions/runs/51626126639) and [CodeQL 51626126640](https://github.com/timoshinoleg-eng/1c-ai-workbench/actions/runs/51626126640) started, not accepted. PS 5.1/live indexer long paths, independent offline Windows product installation, qualified real benchmark and signed release remain outstanding. Earlier #52 results do not automatically transfer.
+
+## 2026-12-24 20:05 MSK verified update
+
+#62 exact [CI](https://github.com/timoshinoleg-eng/1c-ai-workbench/actions/runs/51626126639) and [CodeQL](https://github.com/timoshinoleg-eng/1c-ai-workbench/runs/159575348141) now 15/15 SUCCESS. Full Rust 637 PASS, CI Python Windows 251/6 and Ubuntu 254/3, browser, PowerShell, CI product installer/upgrade/uninstall successful. Checkout logs confirm exact tree. The CI subset does not include all new test files; add explicit regression selection in next candidate. New unsigned test-only artifact [17785952294](https://github.com/timoshinoleg-eng/1c-ai-workbench/actions/runs/51626126639/artifacts/17785952294), metadata SHA-256 212e24dd80ea2b71751161b5154d8e0766b997135d623690794701d96d064498, expires 2026-12-27 16:55:18 UTC; not downloaded/verified locally or for host execution. Independent disconnected VM and real 1C remain NOT_RUN.
+
+#56 updated to exact tree 1a007bfb369ee31ecad245e4329ed898929e7836, combines Muse followup and independent three RED→GREEN shape/proof regressions. Full bsl-extension lib 234+integration27 PASS per independent reviewer, coordinator six additional targets PASS. No actual Windows or runtime proof. #63 independently 40 tests PASS/2 Windows skips; safe owned temporary cleanup preserves primary error. Both distinct from green #62. Preparing a separate local union and explicit CI coverage; final acceptance must run again. No merge or release.
