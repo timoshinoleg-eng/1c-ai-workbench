@@ -32,8 +32,10 @@ from types import ModuleType
 from typing import Any
 
 try:
+    import register_declaration_evidence as declaration_evidence
     from export_safety import UnsafeExportPath, copy_verified_snapshot, read_verified_file, safe_existing_path, safe_new_path
 except ModuleNotFoundError:
+    from scripts import register_declaration_evidence as declaration_evidence
     from scripts.export_safety import (
         UnsafeExportPath,
         copy_verified_snapshot,
@@ -608,6 +610,8 @@ def render_review(draft: dict[str, Any], link_report: dict[str, Any]) -> str:
             else:
                 state = "код записи в полученной выдаче не найден; это не доказательство его отсутствия"
             lines.append(f"- `{_md(register)}` — объявление состава движений; {state}.")
+            if declaration.get("evidence_kind") == declaration_evidence.EVIDENCE_KIND:
+                lines.append(_citation_line(declaration))
     else:
         lines.append("- Объявленные регистры в полученном профиле не показаны; индекс мог быть недоступен.")
     lines.extend(["", "## Кандидаты на код записи", ""])
@@ -1252,6 +1256,18 @@ def main(argv: list[str] | None = None) -> int:
             current_files, scan_issues = preflight.scan_snapshot(export_root)
             if scan_issues or current_files != manifest_files:
                 raise ReviewCollectionError("Выгрузка изменилась во время анализа; findings и паспорт не сформированы.")
+        if args.preflight is not None and profile is not None and grep_code is not None:
+            capture_bytes = read_verified_file(args.preflight)
+            if hashlib.sha256(capture_bytes).hexdigest() != capture_sha256:
+                raise ReviewCollectionError("Предварительно проверенный capture изменился во время анализа.")
+            try:
+                metadata = declaration_evidence.evidence_for_document(
+                    export_root, draft["object"]["full_name"], json.loads(capture_bytes)
+                )
+            except (declaration_evidence.DeclarationEvidenceError, UnsafeExportPath) as exc:
+                draft["limits"]["source_gaps"].append(_gap("XML RegisterRecords", str(exc)))
+            else:
+                declaration_evidence.attach(draft, metadata)
         findings_path = output / "findings.json"
         _write_json(findings_path, draft)
         module_map = module_mapper.build_module_map(profile) if profile is not None else {"modules": []}
