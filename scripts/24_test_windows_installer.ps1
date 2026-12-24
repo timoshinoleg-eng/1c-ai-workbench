@@ -101,13 +101,23 @@ function Assert-Signature([string]$Path) {
 function Invoke-OfflineSetup {
   param([string]$ExpectedSha256)
   if (-not $SkipOfflineSetup) {
-    $wheelhouse = Join-Path $installDir "offline-wheelhouse"
-    if (-not (Test-Path -LiteralPath $wheelhouse -PathType Container)) {
-      throw "Offline setup requested but installer has no wheelhouse: $wheelhouse"
+    $requestPath = Join-Path $installDir "offline-payload-request.json"
+    $request = Get-Content -LiteralPath $requestPath -Raw | ConvertFrom-Json
+    if ($request.generation -isnot [string] -or $request.generation -cnotmatch '^[0-9a-f]{64}\z') {
+      throw "Offline setup requested but installer has no valid versioned wheelhouse selection."
+    }
+    $generationRoot = Join-Path (Join-Path $installDir "offline-payloads") $request.generation
+    if (-not (Test-Path -LiteralPath (Join-Path $generationRoot "wheelhouse") -PathType Container)) {
+      throw "Installed offline payload missing: $generationRoot"
     }
     Write-Host "[INFO] Creating runtime from bundled wheels with --no-index" -ForegroundColor Cyan
     & (Join-Path $installDir "scripts\setup.ps1") -WorkbenchRoot $installDir -Offline -SkipBinaryDownload -IndexerSha256 $ExpectedSha256
     if ($LASTEXITCODE -ne 0) { throw "Offline setup failed with exit code $LASTEXITCODE" }
+    $active = Get-Content -LiteralPath (Join-Path $installDir ".setup-runtime-active.json") -Raw | ConvertFrom-Json
+    if ($active.mode -cne "offline-versioned" -or $active.generation -cne $request.generation -or
+        $active.lock_sha256 -ne $request.production_lock_sha256) {
+      throw "Offline setup did not commit the requested generation."
+    }
   }
 }
 

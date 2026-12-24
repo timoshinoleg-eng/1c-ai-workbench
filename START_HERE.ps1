@@ -5,7 +5,71 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$WorkbenchRoot = [System.IO.Path]::GetFullPath($WorkbenchRoot).TrimEnd('\')
+. (Join-Path $PSScriptRoot "scripts\local_path_safety.ps1")
+$WorkbenchRoot = Resolve-WorkbenchLocalPath $WorkbenchRoot
+$DumpPath = Resolve-WorkbenchLocalPath $DumpPath
+Assert-WorkbenchLocalDirectory $WorkbenchRoot -MustExist
+Assert-WorkbenchLocalDirectory $DumpPath
+# First launch itself is read-only. Reject unsafe managed parents before the
+# user can select a menu action that writes there.
+foreach ($managed in @("generated", "logs")) {
+  Assert-WorkbenchLocalDirectory (Join-Path $WorkbenchRoot $managed)
+}
+# This gate protects this launcher only. External MCP clients can invoke paths
+# directly and must remain closed while setup is running or pending recovery.
+function Assert-LauncherRuntimeSettled {
+  $pending = Join-Path $WorkbenchRoot ".setup-runtime.pending.json"
+  if ($null -ne (Get-WorkbenchLocalAttributes $pending)) {
+    throw "Unfinished or ambiguous runtime transaction: $pending. Close Workbench clients and inspect the retained runtime paths before explicit recovery. Do not run the runtime or delete the journal blindly."
+  }
+}
+# The previous .venv may have been restored after an unsuccessful install of
+# a newer payload. Its retained active record is not approval to use it with
+# the changed application. Setup/recovery choices must remain reachable.
+function Assert-LauncherActiveSelection {
+  $requestPath = Join-Path $WorkbenchRoot "offline-payload-request.json"
+  $activePath = Join-Path $WorkbenchRoot ".setup-runtime-active.json"
+  $requestExists = $null -ne (Get-WorkbenchLocalAttributes $requestPath)
+  $activeExists = $null -ne (Get-WorkbenchLocalAttributes $activePath)
+  if (-not $requestExists -and -not $activeExists) { return } # legacy source checkout
+  $message = "Installed payload and active runtime do not match, or no committed runtime for this request. Run approved setup (item 1 or 12); do not launch clients against a restored/older runtime."
+  $active = $null
+  if ($activeExists) {
+    Assert-WorkbenchLocalFile $activePath -MustExist -Writable
+    $active = Get-Content -LiteralPath $activePath -Raw | ConvertFrom-Json
+  }
+  if (-not $requestExists) {
+    if ($null -ne $active -and -not [string]::IsNullOrEmpty([string]$active.installer_request_sha256)) { throw $message }
+    return # source checkout with its own explicit setup or no installer selector
+  }
+  Assert-WorkbenchLocalFile $requestPath -MustExist -Writable
+  $request = Get-Content -LiteralPath $requestPath -Raw | ConvertFrom-Json
+  $rootLock = Join-Path $WorkbenchRoot "requirements-production.lock"
+  Assert-WorkbenchLocalFile $rootLock -MustExist -Writable
+  $rootSha = (Get-FileHash -LiteralPath $rootLock -Algorithm SHA256).Hash.ToLowerInvariant()
+  $requestSha = (Get-FileHash -LiteralPath $requestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($null -eq $active -or $request.kind -cne "1c-workbench-offline-payload-request" -or
+      $request.schema_version -ne 1 -or $request.production_lock_sha256 -cne $rootSha -or
+      ($null -ne $request.generation -and ($request.generation -isnot [string] -or $request.generation -cnotmatch '^[0-9a-f]{64}\z')) -or
+      $active.kind -cne "1c-workbench-active-runtime" -or $active.schema_version -ne 1 -or
+      $active.installer_request_sha256 -cne $requestSha -or
+      $active.installed_root_lock_sha256 -cne $rootSha -or $active.lock_sha256 -cne $rootSha) {
+    throw $message
+  }
+  if ($active.mode -ceq "offline-versioned") {
+    if ($null -eq $request.generation -or $active.generation -cne $request.generation -or
+        $active.wheelhouse_manifest_sha256 -cne $request.generation) { throw $message }
+  } elseif ($active.mode -cnotin @("online", "offline-explicit") -or $null -ne $active.generation) {
+    throw $message
+  }
+  if ($active.committed_journal -isnot [string] -or
+      $active.committed_journal -cnotmatch '^\.setup-runtime-[0-9a-f]{32}-committed\.json\z') { throw $message }
+  $historyPath = Join-Path $WorkbenchRoot $active.committed_journal
+  Assert-WorkbenchLocalFile $historyPath -MustExist -Writable
+  Assert-WorkbenchLocalFile (Join-Path $WorkbenchRoot ".venv\Scripts\python.exe") -MustExist
+}
+
+Assert-LauncherRuntimeSettled
 Set-Location -LiteralPath $WorkbenchRoot
 
 function Write-Info([string]$Message) { Write-Host $Message -ForegroundColor Cyan }
@@ -18,6 +82,7 @@ function Resolve-WorkbenchPath([string]$RelativePath) {
 }
 
 function Invoke-WorkbenchCommand([string]$Title, [scriptblock]$Command) {
+  Assert-LauncherRuntimeSettled
   Write-Host ""
   Write-Info $Title
   $global:LASTEXITCODE = 0
@@ -41,6 +106,10 @@ function Update-OpencodeConfig {
 
   $generatedDir = Resolve-WorkbenchPath "generated\configs"
   $generatedPath = Join-Path $generatedDir "opencode.jsonc"
+  Assert-WorkbenchDisjoint $DumpPath $generatedDir
+  Assert-WorkbenchLocalFile $templatePath -MustExist
+  Assert-WorkbenchLocalDirectory $generatedDir
+  Assert-WorkbenchLocalFile $generatedPath -Writable
   New-Item -ItemType Directory -Force -Path $generatedDir | Out-Null
 
   $jsonRoot = $WorkbenchRoot.Replace('\', '\\')
@@ -51,7 +120,11 @@ function Update-OpencodeConfig {
 }
 
 function Show-DumpFolder {
-  $fullDumpPath = [System.IO.Path]::GetFullPath($DumpPath)
+  $fullDumpPath = Resolve-WorkbenchLocalPath $DumpPath
+  foreach ($mutableRoot in @("generated", "logs")) {
+    Assert-WorkbenchDisjoint $fullDumpPath (Resolve-WorkbenchPath $mutableRoot)
+  }
+  Assert-WorkbenchLocalDirectory $fullDumpPath
   New-Item -ItemType Directory -Force -Path $fullDumpPath | Out-Null
   Write-Info "1C dump folder: $fullDumpPath"
   Write-Host "Export the 1C configuration files into this folder, then run menu item 4."
@@ -75,7 +148,7 @@ function Show-Menu {
   Write-Host "Root: $WorkbenchRoot"
   Write-Host "Dump: $DumpPath"
   Write-Host ""
-  Write-Host "1. Run setup (may use network)"
+  Write-Host "1. Run online setup (approved indexer SHA-256; may use network)"
   Write-Host "2. Run bridge smoke checks"
   Write-Host "3. Show/create dump folder"
   Write-Host "4. Index 1C dump"
@@ -91,16 +164,22 @@ function Show-Menu {
   Write-Host ""
 }
 
-Update-OpencodeConfig
-
 while ($true) {
   Show-Menu
   $choice = Read-Host "Choose item"
   try {
+    # Recheck because setup may have started while the menu was idle.
+    if ($choice -notin @("0", "q", "Q")) { Assert-LauncherRuntimeSettled }
+    if ($choice -in @("2", "3", "4", "5", "6", "7", "10")) { Assert-LauncherActiveSelection }
     switch ($choice) {
       "1" {
+        $approvedSha256 = (Read-Host "Enter the indexer SHA-256 from your verified build manifest").Trim()
+        if ($approvedSha256 -notmatch '^[0-9a-fA-F]{64}\z') {
+          throw "An approved 64-character SHA-256 is required. No setup started."
+        }
+        $releaseTag = (Read-Host "Approved release tag (leave empty for an already staged indexer)").Trim()
         Invoke-WorkbenchCommand "setup.ps1" {
-          & (Resolve-WorkbenchPath "scripts\setup.ps1")
+          & (Resolve-WorkbenchPath "scripts\setup.ps1") -WorkbenchRoot $WorkbenchRoot -IndexerSha256 $approvedSha256 -ReleaseTag $releaseTag
         }
         Wait-Menu
       }
@@ -157,6 +236,7 @@ while ($true) {
         Wait-Menu
       }
       "10" {
+        Update-OpencodeConfig
         Open-WorkbenchPath "docs\MCP_SETUP_ASSISTANT.md"
         Wait-Menu
       }
@@ -184,7 +264,7 @@ while ($true) {
     }
   } catch {
     Write-Bad $_.Exception.Message
-    Write-Warn "Run item 5 for diagnostics or inspect logs under: $(Resolve-WorkbenchPath 'logs')"
+    Write-Warn "Resolve any pending setup before menu diagnostics; inspect logs under: $(Resolve-WorkbenchPath 'logs')"
     Wait-Menu
   }
 }

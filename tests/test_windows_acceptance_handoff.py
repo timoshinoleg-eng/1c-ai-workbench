@@ -52,6 +52,40 @@ class AcceptanceHandoffTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 handoff.check_fixture(root, manifest)
 
+    def test_installed_generation_requires_committed_matching_runtime(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            lock = b"synthetic lock"
+            manifest = b"synthetic manifest"
+            (root / "lock.tmp").write_bytes(lock)
+            (root / "manifest.tmp").write_bytes(manifest)
+            lock_sha = handoff.sha256(root / "lock.tmp")
+            generation = handoff.sha256(root / "manifest.tmp")
+            payload = root / "offline-payloads" / generation
+            (payload / "wheelhouse").mkdir(parents=True)
+            (payload / "wheelhouse/SHA256SUMS.txt").write_bytes(manifest)
+            (payload / "requirements-production.lock").write_bytes(lock)
+            (root / "requirements-production.lock").write_bytes(lock)
+            request = {
+                "schema_version": 1, "kind": "1c-workbench-offline-payload-request",
+                "generation": generation, "production_lock_sha256": lock_sha,
+            }
+            active = {
+                "schema_version": 1, "kind": "1c-workbench-active-runtime",
+                "mode": "offline-versioned", "generation": generation,
+                "lock_sha256": lock_sha, "wheelhouse_manifest_sha256": generation,
+            }
+            (root / "offline-payload-request.json").write_text(json.dumps(request))
+            active["installed_root_lock_sha256"] = lock_sha
+            active["installer_request_sha256"] = handoff.sha256(root / "offline-payload-request.json")
+            (root / ".setup-runtime-active.json").write_text(json.dumps(active))
+            evidence = {"wheelhouse_manifest_sha256": generation, "production_lock_sha256": lock_sha}
+            handoff.verify_installed_wheelhouse_generation(root, evidence)
+            active["generation"] = "f" * 64
+            (root / ".setup-runtime-active.json").write_text(json.dumps(active))
+            with self.assertRaises(ValueError):
+                handoff.verify_installed_wheelhouse_generation(root, evidence)
+
     def test_stage_and_verify_binds_exact_git_blobs_and_package_bytes(self):
         with tempfile.TemporaryDirectory() as d:
             work = Path(d)

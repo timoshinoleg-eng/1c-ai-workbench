@@ -6,12 +6,16 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$root = (Resolve-Path -LiteralPath $WorkbenchRoot).Path
+. (Join-Path $PSScriptRoot "local_path_safety.ps1")
+$root = Resolve-WorkbenchLocalPath $WorkbenchRoot
+Assert-WorkbenchLocalDirectory $root -MustExist
 $distRoot = [System.IO.Path]::GetFullPath((Join-Path $root "dist"))
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
   $OutputDir = Join-Path $distRoot "offline-wheelhouse"
 }
-$OutputDir = [System.IO.Path]::GetFullPath($OutputDir)
+$OutputDir = Resolve-WorkbenchLocalPath $OutputDir
+Assert-WorkbenchLocalDirectory $distRoot
+Assert-WorkbenchLocalFile (Join-Path $root "requirements-production.lock") -MustExist -Writable
 $lockPath = Join-Path $root "requirements-production.lock"
 
 if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) {
@@ -31,8 +35,8 @@ if ($metadata.major_minor -ne "3.11" -or $metadata.bits -ne 64 -or $metadata.pla
   throw "Offline wheelhouse must be built with 64-bit CPython 3.11 on Windows; got $($metadata.version), $($metadata.bits)-bit, $($metadata.platform)."
 }
 
-if (Test-Path -LiteralPath $OutputDir) {
-  Remove-Item -LiteralPath $OutputDir -Recurse -Force
+if ($null -ne (Get-WorkbenchLocalAttributes $OutputDir)) {
+  throw "Wheelhouse output already exists. Preserve it and choose a new -OutputDir under dist: $OutputDir"
 }
 New-Item -ItemType Directory -Path $OutputDir | Out-Null
 

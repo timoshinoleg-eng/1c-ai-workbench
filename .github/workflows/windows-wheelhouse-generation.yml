@@ -1,0 +1,84 @@
+name: Windows immutable wheelhouse acceptance (WIP)
+on:
+  push:
+    branches:
+      - 'wip/windows-pilot-hardening-*'
+    paths:
+      - 'installer/**'
+      - 'scripts/setup.ps1'
+      - 'scripts/19_build_windows_installer.ps1'
+      - 'scripts/23_prepare_offline_wheelhouse.ps1'
+      - 'scripts/24_test_windows_installer.ps1'
+      - 'START_HERE.ps1'
+      - 'tests/windows_setup_upgrade_probe.py'
+      - 'tests/windows_wheelhouse_generation_probe.py'
+      - 'tests/test_wheelhouse_generation_contract.py'
+      - '.github/workflows/windows-wheelhouse-generation.yml'
+permissions:
+  contents: read
+jobs:
+  generation-model:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+      - name: Record exact source and confirm hosted context
+        shell: pwsh
+        run: |
+          git rev-parse HEAD
+          git rev-parse 'HEAD^{tree}'
+          python --version
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Requires fresh GitHub-hosted runner' }
+      - name: Static contract and actual setup with modeled installer staging
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -p test_wheelhouse_generation_contract.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Static generation contract failed' }
+          python tests/windows_wheelhouse_generation_probe.py --mode model
+          if ($LASTEXITCODE -ne 0) { throw 'Generation setup model failed' }
+  generation-real-inno:
+    runs-on: windows-2025
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+      - name: Record exact source and confirm hosted context
+        shell: pwsh
+        run: |
+          git rev-parse HEAD
+          git rev-parse 'HEAD^{tree}'
+          python --version
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Requires fresh GitHub-hosted runner' }
+      - name: Provision independently pinned Inno compiler
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.3.exe'
+          $installRoot = Join-Path $env:RUNNER_TEMP 'inno-setup-6.7.3'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $installer
+          $actual = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') { throw "Inno archive checksum mismatch: $actual" }
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Pyrsys B\.V\.') { throw "Inno Authenticode verification failed: $($signature.Status)" }
+          $p = Start-Process $installer -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER',"/DIR=`"$installRoot`"") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno install failed: $($p.ExitCode)" }
+          $compiler = (Resolve-Path (Join-Path $installRoot 'ISCC.exe')).Path
+          $pin = (Get-FileHash $compiler -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "VERIFIED_INNO_COMPILER_SHA256 $pin"
+          "INNO_COMPILER=$compiler" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "INNO_COMPILER_SHA256=$pin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Real Inno A B C installation with public synthetic wheel sets
+        shell: pwsh
+        run: |
+          python tests/windows_wheelhouse_generation_probe.py --mode inno --inno-compiler $env:INNO_COMPILER --inno-sha256 $env:INNO_COMPILER_SHA256
+          if ($LASTEXITCODE -ne 0) { throw 'Real Inno generation acceptance failed' }

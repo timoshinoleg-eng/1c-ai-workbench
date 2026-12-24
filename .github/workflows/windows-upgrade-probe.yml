@@ -1,0 +1,51 @@
+name: Windows transactional runtime validation (WIP)
+on:
+  push:
+    branches:
+      - 'wip/windows-pilot-hardening-*'
+    paths:
+      - 'tests/windows_setup_upgrade_probe.py'
+      - 'tests/test_installer_offline_contract.py'
+      - 'tests/test_setup_runtime_transaction.py'
+      - 'START_HERE.ps1'
+      - 'scripts/local_path_safety.ps1'
+      - '.gitignore'
+      - 'scripts/setup.ps1'
+      - '.github/workflows/windows-upgrade-probe.yml'
+permissions:
+  contents: read
+jobs:
+  transactional-venv:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+      - name: Record source and verify fresh hosted context
+        shell: pwsh
+        run: |
+          git rev-parse HEAD
+          git rev-parse 'HEAD^{tree}'
+          python --version
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+            throw 'Only fresh GitHub-hosted CI is allowed'
+          }
+      - name: Verify fresh runtime and rollback using synthetic local wheels
+        shell: pwsh
+        run: |
+          python tests/windows_setup_upgrade_probe.py --fixture-self-check
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture preparation failed' }
+          python tests/windows_setup_upgrade_probe.py --mode fixed
+          if ($LASTEXITCODE -ne 0) { throw 'Fixed transaction acceptance failed; inspect logs' }
+      - name: Verify launcher refuses pending transaction
+        shell: powershell
+        run: |
+          python -m unittest discover -s tests -p test_installer_offline_contract.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher or installer contract failed' }
+          python -m unittest discover -s tests -p test_setup_runtime_transaction.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime static transaction contract failed' }
