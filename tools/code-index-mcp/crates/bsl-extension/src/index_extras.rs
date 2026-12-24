@@ -940,9 +940,6 @@ fn rebuild_call_graph_subscription(conn: &rusqlite::Connection) -> Result<()> {
     Ok(())
 }
 
-/// Пересобрать слой `form_event` графа вызовов из таблицы `metadata_forms`.
-/// Идентично form_event-части `build_call_graph`.
-
 /// Ребро form_event: владелец расширения в ключе (одинаковые формы не
 /// сливаются); только found — form_event, absent/unknown — отдельная
 /// XML-декларация form_event_declared, не исполняемая связь.
@@ -968,6 +965,8 @@ fn form_event_edge(
     Some((caller, callee, call_type))
 }
 
+/// Пересобрать слой `form_event` графа вызовов из таблицы `metadata_forms`.
+/// Идентично form_event-части `build_call_graph`.
 fn rebuild_call_graph_form_event(conn: &rusqlite::Connection) -> Result<()> {
     let _ = conn.execute("ROLLBACK", []);
     conn.execute("BEGIN", [])?;
