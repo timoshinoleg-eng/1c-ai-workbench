@@ -4,6 +4,7 @@
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -185,3 +186,26 @@ def test_release_signer_identity_is_repo_policy_independent_of_manifest() -> Non
     assert "sign_release_executable.ps1" in candidate
     assert "Sign standalone release indexer" in candidate
     assert "$indexersignature" in publish.lower()
+
+
+def test_release_hash_inputs_preserve_frozen_blob_bytes_with_autocrlf(tmp_path: Path) -> None:
+    """Windows producer and installer must hash identical tracked bytes."""
+    repo = tmp_path / "release-inputs"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / ".gitattributes").write_bytes((ROOT / ".gitattributes").read_bytes())
+    inputs = (
+        "tools/code-index-mcp/Cargo.lock",
+        "requirements-production.lock",
+        "configs/offline-mvp-release.json",
+    )
+    data = b"first line\nsecond line\n"
+    blob = subprocess.check_output(["git", "-C", str(repo), "hash-object", "-w", "--stdin"], input=data).decode().strip()
+    for name in inputs:
+        subprocess.run(
+            ["git", "-C", str(repo), "update-index", "--add", "--cacheinfo", f"100644,{blob},{name}"],
+            check=True,
+        )
+    subprocess.run(["git", "-C", str(repo), "-c", "core.autocrlf=true", "checkout-index", "--all"], check=True)
+    for name in inputs:
+        assert (repo / name).read_bytes() == data, f"{name} differs from the frozen Git blob on Windows checkout"
