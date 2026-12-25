@@ -842,6 +842,126 @@ def _attach_live_procedures(draft: dict[str, Any], captured: dict[str, Any]) -> 
                 continue
 
 
+def _attach_saved_procedures(
+    draft: dict[str, Any], directory: Path, export_root: Path, manifest_files: list[dict[str, Any]]
+) -> None:
+    """Replay only exact, bound file summaries on a qualified unchanged snapshot.
+
+    Request hashes bind the bytes, not authenticity. Confirm the procedure
+    boundaries against the local source as well; leave ambiguous maps as draft
+    candidates without a procedure. No source, response, or status is rewritten.
+    """
+    try:
+        manifest = json.loads(read_verified_file(directory / REQUESTS_NAME))
+        if (
+            manifest["schema"] != REQUESTS_SCHEMA
+            or type(manifest["schema_version"]) is not int
+            or manifest["schema_version"] != 1
+            or manifest["origin"] not in {"live-stdio", "synthetic-fixture"}
+            or not isinstance(manifest["responses"], dict)
+        ):
+            return
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError, UnsafeExportPath):
+        return
+    by_path: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for name, record in manifest["responses"].items():
+        try:
+            request = record["request"]
+            if request["params"]["name"] != "get_file_summary":
+                continue
+            path = _candidate_path(request["params"]["arguments"]["path"])
+            if path is not None:
+                by_path.setdefault(path, []).append((name, record))
+        except (KeyError, TypeError, AttributeError):
+            continue
+    hashes = {row["path"]: row["sha256"] for row in manifest_files}
+    records: dict[str, Any] = {}
+    responses: dict[str, Any] = {}
+    declaration = re.compile(r"^\s*(Процедура|Procedure|Функция|Function)\s+([^\W\d]\w*)\s*\(", re.I)
+    for path, summaries in by_path.items():
+        if len(summaries) != 1 or path not in hashes:
+            continue
+        name, record = summaries[0]
+        try:
+            request = record["request"]
+            args = request["params"]["arguments"]
+            if (
+                not re.fullmatch(r"file-summary-\d+\.stdio\.json", name)
+                or request["jsonrpc"] != "2.0"
+                or request["method"] != "tools/call"
+                or args != {"repo": "onec", "path": path}
+                or type(request["id"]) not in (str, int)
+            ):
+                continue
+            raw = read_verified_file(directory / name)
+            if hashlib.sha256(raw).hexdigest() != record["response_sha256"]:
+                continue
+            response = json.loads(raw)
+            if (
+                response.get("jsonrpc") != "2.0"
+                or type(response.get("id")) is not type(request["id"])
+                or response.get("id") != request["id"]
+            ):
+                continue
+            result = _normalized_tool_result(response, "get_file_summary")
+            meta = result.get("file")
+            functions = result.get("functions")
+            relative = link_checker._relative_path(path)
+            source = link_checker._resolve_inside(export_root, relative)
+            if source is None or not isinstance(meta, dict) or not isinstance(functions, list):
+                continue
+            blob = read_verified_file(source)
+            lines = blob.decode("utf-8-sig").splitlines()
+            if (
+                hashlib.sha256(blob).hexdigest() != hashes[path]
+                or _candidate_path(meta.get("path")) != path
+                or meta.get("language") != "bsl"
+                or meta.get("file_size") != len(blob)
+                or meta.get("lines_total") != len(lines)
+                or result.get("complete") is False
+                or result.get("truncated")
+                or result.get("functions_truncated")
+                or result.get("functions_total") != len(functions)
+            ):
+                continue
+            valid = True
+            for function in functions:
+                if not isinstance(function, dict):
+                    valid = False
+                    break
+                start, end = function.get("line_start"), function.get("line_end")
+                method = function.get("name")
+                if (
+                    type(start) is not int
+                    or type(end) is not int
+                    or not 0 < start < end <= len(lines)
+                    or not isinstance(method, str)
+                ):
+                    valid = False
+                    break
+                match = declaration.match(lines[start - 1])
+                if match is None or match[2].casefold() != method.casefold():
+                    valid = False
+                    break
+                end_pattern = (
+                    r"^\s*(КонецПроцедуры|EndProcedure)\b"
+                    if match[1].casefold() in {"процедура", "procedure"}
+                    else r"^\s*(КонецФункции|EndFunction)\b"
+                )
+                if not re.match(end_pattern, lines[end - 1], re.I) or any(
+                    declaration.match(line) for line in lines[start : end - 1]
+                ):
+                    valid = False
+                    break
+            if not valid:
+                continue
+            records[name] = record
+            responses[name] = response
+        except (OSError, UnicodeError, ValueError, KeyError, TypeError, AttributeError, UnsafeExportPath):
+            continue
+    _attach_live_procedures(draft, {"request_records": records, "responses": responses})
+
+
 def _manifest(
     draft: dict[str, Any], export_root: Path, manifest_files: list[dict[str, Any]] | None = None
 ) -> dict[str, str]:
@@ -1367,7 +1487,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
             except ReviewCollectionError as exc:
                 _write_json(output / "raw" / "live-stdio-error.json", {"tool": "local-stdio", "error": str(exc)})
-                gaps.append(_gap("index", str(exc)))
+                # The raw diagnostic is retained verbatim; the passport contract
+                # requires a single-line note even if the daemon emits a trace.
+                gaps.append(_gap("index", " ".join(str(exc).splitlines())))
             else:
                 for name, raw_response in captured["raw_responses"].items():
                     link_checker._create_new_file(responses / name, raw_response)
@@ -1424,6 +1546,8 @@ def main(argv: list[str] | None = None) -> int:
             draft["limits"]["source_gaps"].extend(gaps)
             if captured is not None:
                 _attach_live_procedures(draft, captured)
+            elif manifest_files is not None:
+                _attach_saved_procedures(draft, responses, export_root, manifest_files)
         else:
             if not any(item["what"] == "get_event_subscriptions" for item in gaps):
                 gaps.append(

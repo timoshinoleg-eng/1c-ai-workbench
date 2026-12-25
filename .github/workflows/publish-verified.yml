@@ -31,6 +31,9 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.0.0
+        with:
+          python-version: "3.11"
 
       - name: Validate publication inputs and candidate run
         id: run
@@ -153,7 +156,16 @@ jobs:
             'prism-1c-eval.md',
             "1c-ai-workbench-setup-$version.exe",
             'candidate-manifest.json'
-          ) + @($attributionAssets.Keys)
+          ) + @($attributionAssets.Keys) + @(
+            'THIRD_PARTY_RUST.json',
+            'THIRD_PARTY_RUST.txt',
+            'RELEASE_SBOM.cdx.json',
+            'RELEASE_SBOM.cdx.json.sha256',
+            'THIRD_PARTY_PYTHON.json',
+            'THIRD_PARTY_NOTICES.txt',
+            'SHA256SUMS.txt',
+            'wheelhouse-metadata.json'
+          )
           $expectedAssets = $required + @('checksums.txt')
           if ($entries.Count -ne $expectedAssets.Count) { throw "Unexpected candidate asset count." }
           foreach ($entry in $entries) {
@@ -190,15 +202,65 @@ jobs:
             }
           }
 
+          $sbomPath = Join-Path $dir 'RELEASE_SBOM.cdx.json'
+          $sbomSidecar = Join-Path $dir 'RELEASE_SBOM.cdx.json.sha256'
+          $sbomSidecarText = (Get-Content -LiteralPath $sbomSidecar -Raw).Trim()
+          if ($sbomSidecarText -notmatch '^(?<hash>[0-9a-f]{64})  RELEASE_SBOM\.cdx\.json$') {
+            throw "Invalid SBOM sidecar."
+          }
+          $actualSbom = (Get-FileHash -LiteralPath $sbomPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSbom -ne $Matches.hash -or $manifest.release_sbom_sha256 -ne $actualSbom) {
+            throw "Release SBOM SHA-256 mismatch."
+          }
+          $sbom = Get-Content -LiteralPath $sbomPath -Raw | ConvertFrom-Json
+          $profile = Get-Content -LiteralPath (Join-Path $PWD 'configs\offline-mvp-release.json') -Raw | ConvertFrom-Json
+          $features = @($profile.indexer_features)
+          $featureText = if ($features.Count -eq 0) { 'none' } else { $features -join ',' }
+          $sbomProperties = @{}
+          foreach ($property in $sbom.metadata.properties) {
+            $sbomProperties[[string]$property.name] = [string]$property.value
+          }
+          if ($sbom.bomFormat -ne 'CycloneDX' -or $sbom.specVersion -ne '1.5' -or
+              $manifest.release_profile -ne $profile.name -or
+              $sbomProperties['1c-ai-workbench:release_profile'] -ne $profile.name -or
+              $sbomProperties['1c-ai-workbench:indexer_features'] -ne $featureText -or
+              $sbomProperties['1c-ai-workbench:target'] -ne $profile.target -or
+              $sbomProperties['1c-ai-workbench:source_commit'] -ne $manifest.commit_sha) {
+            throw "Release SBOM does not match the frozen release profile."
+          }
+
           $installer = Join-Path $dir "1c-ai-workbench-setup-$version.exe"
-          $signature = Get-AuthenticodeSignature -LiteralPath $installer
-          if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) {
+          $installerSignature = Get-AuthenticodeSignature -LiteralPath $installer
+          if ($installerSignature.Status -ne 'Valid' -or -not $installerSignature.TimeStamperCertificate) {
             throw "Verified candidate has an invalid signature or missing RFC 3161 timestamp."
           }
-          if ($signature.SignerCertificate.Thumbprint -ne $manifest.signer_thumbprint -or
-              $signature.SignerCertificate.Subject -ne $manifest.signer_subject) {
+          if ($installerSignature.SignerCertificate.Thumbprint -ne $manifest.signer_thumbprint -or
+              $installerSignature.SignerCertificate.Subject -ne $manifest.signer_subject) {
             throw "Candidate signer does not match the signed manifest."
           }
+          $indexerPath = Join-Path $dir 'bsl-indexer.exe'
+          $indexerSignature = Get-AuthenticodeSignature -LiteralPath $indexerPath
+          if ($indexerSignature.Status -ne 'Valid' -or -not $indexerSignature.TimeStamperCertificate) {
+            throw "Standalone bsl-indexer.exe has an invalid signature or missing RFC 3161 timestamp."
+          }
+          if ($indexerSignature.SignerCertificate.Thumbprint -ne $manifest.indexer_signer_thumbprint -or
+              $indexerSignature.SignerCertificate.Subject -ne $manifest.indexer_signer_subject -or
+              $indexerSignature.TimeStamperCertificate.Subject -ne $manifest.indexer_timestamp_subject) {
+            throw "Standalone indexer signer does not match the signed manifest."
+          }
+          if ($manifest.indexer_sha256 -ne (Get-FileHash -LiteralPath $indexerPath -Algorithm SHA256).Hash.ToLowerInvariant()) {
+            throw "Standalone indexer SHA-256 does not match the signed manifest."
+          }
+          $policyJson = (git show "$($manifest.commit_sha):release/allowed-signers.json") -join "`n"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Release signer policy is missing at the candidate commit."
+          }
+          $policyFile = Join-Path $env:RUNNER_TEMP ("allowed-signers-" + [guid]::NewGuid().ToString("N") + ".json")
+          [System.IO.File]::WriteAllText($policyFile, $policyJson + "`n", [System.Text.UTF8Encoding]::new($false))
+          . .\scripts\release_signer_policy.ps1
+          $allowedPolicy = Read-ReleaseSignerPolicy -Path $policyFile
+          $null = Assert-ReleaseSigner -Signature $installerSignature -Policy $allowedPolicy -Label 'installer'
+          $null = Assert-ReleaseSigner -Signature $indexerSignature -Policy $allowedPolicy -Label 'bsl-indexer.exe'
 
           git fetch --no-tags origin main
           if ($LASTEXITCODE -ne 0) { throw "Unable to fetch origin/main." }
@@ -208,6 +270,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "Candidate commit is not an ancestor of current origin/main."
           }
+          python scripts/verify_release_evidence.py --candidate-dir $dir --repo-root . --commit $manifest.commit_sha
+          if ($LASTEXITCODE -ne 0) {
+            throw "Release SBOM/evidence hashes do not match candidate artifacts or frozen blobs."
+          }
+
+          # Historical policy is not enough: the current protected main policy
+          # must still allow both actual signatures at publication time.
+          $currentPolicyJson = (git show "origin/main:release/allowed-signers.json") -join "`n"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Current release signer policy is missing at origin/main."
+          }
+          $currentPolicyFile = Join-Path $env:RUNNER_TEMP ("allowed-signers-current-" + [guid]::NewGuid().ToString("N") + ".json")
+          [System.IO.File]::WriteAllText($currentPolicyFile, $currentPolicyJson + "`n", [System.Text.UTF8Encoding]::new($false))
+          $currentPolicy = Read-ReleaseSignerPolicy -Path $currentPolicyFile
+          $null = Assert-ReleaseSigner -Signature $installerSignature -Policy $currentPolicy -Label 'installer (current policy)'
+          $null = Assert-ReleaseSigner -Signature $indexerSignature -Policy $currentPolicy -Label 'bsl-indexer.exe (current policy)'
 
           # The downloaded notice bytes must be the exact tracked blobs from
           # the producer commit, not substituted files with recomputed hashes.

@@ -1,0 +1,159 @@
+{
+  "schema": "1c-passport-mcp-requests",
+  "schema_version": 1,
+  "origin": "live-stdio",
+  "responses": {
+    "initialize.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "initialize",
+        "params": {
+          "protocolVersion": "2024-11-05",
+          "capabilities": {},
+          "clientInfo": {
+            "name": "passport-review-collector",
+            "version": "1"
+          }
+        },
+        "id": 1
+      },
+      "response_sha256": "24b3f9445be199992db1ac4361a4e4b47a11cb8dc672ec8865c2f2a079955363"
+    },
+    "tools-list.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "tools/list",
+        "params": {},
+        "id": 2
+      },
+      "response_sha256": "3c5fbcf34066f6040af333287519e7f36ae2f08cee210611ae561708c8bd268b"
+    },
+    "get_object_profile.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "name": "get_object_profile",
+          "arguments": {
+            "repo": "onec",
+            "full_name": "Document.ПеремещениеПроб"
+          }
+        },
+        "id": 3
+      },
+      "response_sha256": "372e37ef156b3321dca4b375c6a221c5e60649c1768e742aecac6a6a7701be71"
+    },
+    "get_event_subscriptions.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "name": "get_event_subscriptions",
+          "arguments": {
+            "repo": "onec",
+            "source": "Document.ПеремещениеПроб",
+            "limit": 50
+          }
+        },
+        "id": 4
+      },
+      "response_sha256": "2ca2a30773a5e9c0574e060aa0b029a9fefb02c2f936b0f12ee03af3c85164b5"
+    },
+    "grep_code.target-001.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "name": "grep_code",
+          "arguments": {
+            "repo": "onec",
+            "regex": "Движения|Регистры|Выполнить|Вычислить",
+            "limit": 100,
+            "path_glob": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"
+          }
+        },
+        "id": 10
+      },
+      "response_sha256": "a1fcc65954dea65b42ee7d81a8ae80f5d73ff9be8603b8f30876a93154c41dbe"
+    },
+    "grep_code.target-002.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "name": "grep_code",
+          "arguments": {
+            "repo": "onec",
+            "regex": "Движения|Регистры|Выполнить|Вычислить",
+            "limit": 100,
+            "path_glob": "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"
+          }
+        },
+        "id": 11
+      },
+      "response_sha256": "bb3e2549b9c4dd091a9aceeb5adf1ea11734344cbc4ec692348b00f8104b4790"
+    },
+    "grep_code.target-003.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "name": "grep_code",
+          "arguments": {
+            "repo": "onec",
+            "regex": "Движения|Регистры|Выполнить|Вычислить",
+            "limit": 100,
+            "path_glob": "CommonModules/ПроведениеПоПодписке/Ext/Module.bsl"
+          }
+        },
+        "id": 12
+      },
+      "response_sha256": "3757bec493d09a17948b005e8470ba424124704d0c687e263baa61a5e14de801"
+    },
+    "file-summary-1000.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "name": "get_file_summary",
+          "arguments": {
+            "repo": "onec",
+            "path": "CommonModules/ПроведениеПоПодписке/Ext/Module.bsl"
+          }
+        },
+        "id": 1000
+      },
+      "response_sha256": "ad97a7f157a10a04db0c28a452ee65f1e88d8c60f7a71cdf2ae6669d8a4067f9"
+    },
+    "file-summary-1001.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "name": "get_file_summary",
+          "arguments": {
+            "repo": "onec",
+            "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"
+          }
+        },
+        "id": 1001
+      },
+      "response_sha256": "7ca5756b2071889c721bf198aa72bd7f59ab6ac42f9497b65e8d5129334ade35"
+    },
+    "file-summary-1002.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "name": "get_file_summary",
+          "arguments": {
+            "repo": "onec",
+            "path": "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"
+          }
+        },
+        "id": 1002
+      },
+      "response_sha256": "6d27f3fd28aa4bd3fbb75aca972b090d564db8541952620c8827cb00f5071cd7"
+    }
+  }
+}

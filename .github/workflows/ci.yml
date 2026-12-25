@@ -113,6 +113,10 @@ jobs:
           tests/test_mirror_safety_contract.py
           tests/test_setup_runtime_transaction.py
           tests/test_wheelhouse_generation_contract.py
+          tests/test_wheel_notices.py
+          tests/test_release_workflow_contract.py
+          tests/test_release_evidence.py
+          tests/test_release_signer_policy.py
 
   review-ui:
     name: Offline review UI and browser regressions
@@ -168,7 +172,19 @@ jobs:
       - name: Build release indexer
         if: success()
         working-directory: tools/code-index-mcp
-        run: cargo build --release -p bsl-indexer
+        run: cargo build --release --locked -p bsl-indexer --no-default-features
+      - name: Generate Rust third-party notices
+        shell: pwsh
+        run: |
+          python scripts/generate_rust_notices.py `
+            --root . `
+            --profile configs\offline-mvp-release.json `
+            --cargo-manifest tools\code-index-mcp\Cargo.toml `
+            --cargo-lock tools\code-index-mcp\Cargo.lock `
+            --binary tools\code-index-mcp\target\release\bsl-indexer.exe `
+            --output-dir tools\code-index-mcp\target\release `
+            --allow-incomplete-license-text
+          if ($LASTEXITCODE -ne 0) { throw 'Rust third-party notice generation failed.' }
       - name: Golden index and incremental parity contract
         shell: pwsh
         run: >-
@@ -226,6 +242,8 @@ jobs:
             tools/code-index-mcp/target/release/code-index-045-contract.json
             tools/code-index-mcp/target/release/prism-1c-eval.json
             tools/code-index-mcp/target/release/prism-1c-eval.md
+            tools/code-index-mcp/target/release/THIRD_PARTY_RUST.json
+            tools/code-index-mcp/target/release/THIRD_PARTY_RUST.txt
           if-no-files-found: error
 
   powershell-smoke:
@@ -357,6 +375,30 @@ jobs:
       - name: Prepare verified offline wheelhouse
         shell: pwsh
         run: .\scripts\23_prepare_offline_wheelhouse.ps1
+      - name: Generate release SBOM and verify its hash
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = '.\dist\release-evidence'
+          if (Test-Path -LiteralPath $evidence) { throw 'Release evidence directory already exists.' }
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          Copy-Item -LiteralPath '.\tools\code-index-mcp\target\release\THIRD_PARTY_RUST.json' -Destination $evidence
+          Copy-Item -LiteralPath '.\tools\code-index-mcp\target\release\THIRD_PARTY_RUST.txt' -Destination $evidence
+          python scripts/generate_release_sbom.py `
+            --root . `
+            --profile configs\offline-mvp-release.json `
+            --wheelhouse .\dist\offline-wheelhouse `
+            --rust-inventory "$evidence\THIRD_PARTY_RUST.json" `
+            --cargo-lock .\tools\code-index-mcp\Cargo.lock `
+            --indexer .\tools\code-index-mcp\target\release\bsl-indexer.exe `
+            --output "$evidence\RELEASE_SBOM.cdx.json" `
+            --allow-incomplete-license-text
+          if ($LASTEXITCODE -ne 0) { throw 'Release SBOM generation failed.' }
+          python scripts/generate_release_sbom.py --verify-only `
+            --profile configs\offline-mvp-release.json `
+            --output "$evidence\RELEASE_SBOM.cdx.json" `
+            --allow-incomplete-license-text
+          if ($LASTEXITCODE -ne 0) { throw 'Release SBOM verification failed.' }
       - name: Build isolated upgrade pair
         shell: pwsh
         run: |
@@ -366,6 +408,8 @@ jobs:
             InnoCompiler = $env:INNO_COMPILER
             OfflineWheelhouse = '.\dist\offline-wheelhouse'
             RequireOfflineWheelhouse = $true
+            ReleaseEvidenceDir = '.\dist\release-evidence'
+            RequireReleaseEvidence = $true
           }
           .\scripts\19_build_windows_installer.ps1 @common -AppVersion '0.9.0.1' -OutputDir '.\dist\installer-ci1'
           .\scripts\19_build_windows_installer.ps1 @common -AppVersion '0.9.0.2' -OutputDir '.\dist\installer-ci2'
@@ -387,6 +431,8 @@ jobs:
           -UpgradeInstallerPath '.\dist\installer-ci2\1c-ai-workbench-setup-0.9.0.2.exe'
           -IndexerSha256 $env:APPROVED_INDEXER_SHA256
           -UpgradeIndexerSha256 $env:APPROVED_INDEXER_SHA256
+          -ReleaseEvidenceDir '.\dist\release-evidence'
+          -RequireReleaseEvidence
 
       - name: Record source and require hosted Windows for synthetic upgrades
         shell: pwsh
@@ -441,6 +487,21 @@ jobs:
           }
           Copy-Item -LiteralPath "$wheelRoot\wheelhouse-metadata.json" -Destination $handoff
           Copy-Item -LiteralPath "$wheelRoot\SHA256SUMS.txt" -Destination (Join-Path $handoff 'wheelhouse-SHA256SUMS.txt')
+          $releaseEvidence = '.\dist\release-evidence'
+          $releaseEvidenceNames = @(
+            'THIRD_PARTY_RUST.json',
+            'THIRD_PARTY_RUST.txt',
+            'RELEASE_SBOM.cdx.json',
+            'RELEASE_SBOM.cdx.json.sha256'
+          )
+          $releaseEvidenceHashes = [ordered]@{}
+          New-Item -ItemType Directory -Path (Join-Path $handoff 'release-evidence') | Out-Null
+          foreach ($name in $releaseEvidenceNames) {
+            $sourceFamily = Join-Path $releaseEvidence $name
+            if (-not (Test-Path -LiteralPath $sourceFamily -PathType Leaf)) { throw "Release evidence missing: $name" }
+            Copy-Item -LiteralPath $sourceFamily -Destination (Join-Path $handoff "release-evidence\$name")
+            $releaseEvidenceHashes[$name] = (Get-FileHash -LiteralPath $sourceFamily -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
           [ordered]@{
             schema_version = 1
             purpose = 'unsigned-test-only-not-production'
@@ -456,6 +517,7 @@ jobs:
             production_lock_sha256 = $wheelMeta.lock_sha256
             wheelhouse_manifest_sha256 = (Get-FileHash -LiteralPath "$wheelRoot\SHA256SUMS.txt" -Algorithm SHA256).Hash.ToLowerInvariant()
             indexer_sha256 = $env:APPROVED_INDEXER_SHA256
+            release_evidence = $releaseEvidenceHashes
             packages = $packages
             runner_install_upgrade_uninstall_pass = $true
             independent_disconnected_install = 'NOT_RUN'

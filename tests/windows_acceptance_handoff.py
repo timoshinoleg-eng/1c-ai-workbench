@@ -39,6 +39,12 @@ PACKAGE_NAMES = (
     "1c-ai-workbench-setup-0.9.0.1.exe",
     "1c-ai-workbench-setup-0.9.0.2.exe",
 )
+RELEASE_EVIDENCE = (
+    "THIRD_PARTY_RUST.json",
+    "THIRD_PARTY_RUST.txt",
+    "RELEASE_SBOM.cdx.json",
+    "RELEASE_SBOM.cdx.json.sha256",
+)
 OBJECT = "Document.ПеремещениеПроб"
 
 
@@ -71,6 +77,15 @@ def check_fixture(root: Path, manifest: dict) -> None:
         raise ValueError("Fixture file set mismatch")
     for rel in actual:
         check_identity(root / rel, manifest[rel])
+
+
+def check_release_evidence(root: Path, manifest: object) -> None:
+    if not isinstance(manifest, dict) or set(manifest) != set(RELEASE_EVIDENCE):
+        raise ValueError("Incomplete or unexpected release evidence manifest")
+    for name in RELEASE_EVIDENCE:
+        path = root / name
+        if not path.is_file() or sha256(path) != manifest[name]:
+            raise ValueError(f"Release evidence mismatch: {name}")
 
 
 def git(repo: Path, *args: str) -> bytes:
@@ -163,6 +178,8 @@ def verify(handoff: Path, head: str, tree: str, run_id: str) -> dict:
         raise ValueError("Unexpected acceptance input source")
     check_identity(handoff / "acceptance" / Path(SOURCE_HARNESS).name, section["harness"])
     check_fixture(handoff / "acceptance" / "fixture", section["fixture"])
+    if "release_evidence" in evidence:
+        check_release_evidence(handoff / "release-evidence", evidence["release_evidence"])
     return evidence
 
 

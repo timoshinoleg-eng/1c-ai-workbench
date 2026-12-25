@@ -5,6 +5,8 @@ param(
   [string]$UpgradeIndexerSha256,
   [string]$UpgradeInstallerPath,
   [string]$TestRoot,
+  [string]$ReleaseEvidenceDir,
+  [switch]$RequireReleaseEvidence,
   [switch]$SkipOfflineSetup,
   [switch]$RequireSignature,
   [switch]$KeepArtifacts
@@ -14,6 +16,23 @@ $ErrorActionPreference = "Stop"
 if ($IndexerSha256 -notmatch '^[0-9a-fA-F]{64}$') { throw "Provide the approved build SHA256 as -IndexerSha256." }
 if (-not [string]::IsNullOrWhiteSpace($UpgradeInstallerPath) -and $UpgradeIndexerSha256 -notmatch '^[0-9a-fA-F]{64}$') {
   throw "Provide the approved upgrade build SHA256 as -UpgradeIndexerSha256."
+}
+$releaseEvidenceNames = @(
+  "THIRD_PARTY_RUST.json",
+  "THIRD_PARTY_RUST.txt",
+  "RELEASE_SBOM.cdx.json",
+  "RELEASE_SBOM.cdx.json.sha256"
+)
+if ($RequireReleaseEvidence) {
+  if ([string]::IsNullOrWhiteSpace($ReleaseEvidenceDir)) {
+    throw "RequireReleaseEvidence requires -ReleaseEvidenceDir."
+  }
+  $ReleaseEvidenceDir = (Resolve-Path -LiteralPath $ReleaseEvidenceDir).Path
+  foreach ($name in $releaseEvidenceNames) {
+    if (-not (Test-Path -LiteralPath (Join-Path $ReleaseEvidenceDir $name) -PathType Leaf)) {
+      throw "Release evidence missing: $name"
+    }
+  }
 }
 $InstallerPath = (Resolve-Path -LiteralPath $InstallerPath).Path
 if (-not [string]::IsNullOrWhiteSpace($UpgradeInstallerPath)) {
@@ -59,6 +78,7 @@ $requiredPayload = @(
     "AUTHORS.md",
     "LICENSE",
     "NOTICE",
+    "tools\cc-1c-skills\LICENSE",
     "tools\code-index-mcp\LICENSE",
     "START_HERE.ps1",
     "requirements-production.lock",
@@ -73,6 +93,9 @@ $requiredPayload = @(
     "prototypes\workbench-desktop\decision-core.js",
     "prototypes\workbench-desktop\review.js"
   )
+if ($RequireReleaseEvidence) {
+  $requiredPayload += $releaseEvidenceNames | ForEach-Object { "release-evidence\$_" }
+}
 
 function Assert-InstalledPayload {
   param([string]$ExpectedSha256)
@@ -87,6 +110,11 @@ function Assert-InstalledPayload {
   $sourceLicenseSha256 = (Get-FileHash -LiteralPath $sourceLicensePath -Algorithm SHA256).Hash
   $installedLicenseSha256 = (Get-FileHash -LiteralPath $installedLicensePath -Algorithm SHA256).Hash
   if ($installedLicenseSha256 -ne $sourceLicenseSha256) { throw "Installed code-index-mcp LICENSE differs from source." }
+  $sourceCcLicensePath = Join-Path $PSScriptRoot "..\tools\cc-1c-skills\LICENSE"
+  $installedCcLicensePath = Join-Path $installDir "tools\cc-1c-skills\LICENSE"
+  $sourceCcLicenseSha256 = (Get-FileHash -LiteralPath $sourceCcLicensePath -Algorithm SHA256).Hash
+  $installedCcLicenseSha256 = (Get-FileHash -LiteralPath $installedCcLicensePath -Algorithm SHA256).Hash
+  if ($installedCcLicenseSha256 -ne $sourceCcLicenseSha256) { throw "Installed cc-1c-skills LICENSE differs from source." }
   $sourceLicense = [IO.File]::ReadAllText($sourceLicensePath).Replace("`r`n", "`n")
   $installedNotice = [IO.File]::ReadAllText((Join-Path $installDir "NOTICE")).Replace("`r`n", "`n")
   if (-not $installedNotice.Contains($sourceLicense)) { throw "Installed NOTICE lacks the complete code-index-mcp license." }
@@ -101,6 +129,20 @@ function Assert-InstalledPayload {
   $indexerVersion = (& $indexer --version 2>$null | Out-String).Trim()
   if ($LASTEXITCODE -ne 0 -or $indexerVersion -ne "code-index 0.45.0") {
     throw "Installed indexer version mismatch. Expected 'code-index 0.45.0', got '$indexerVersion'."
+  }
+  if ($RequireReleaseEvidence) {
+    foreach ($name in $releaseEvidenceNames) {
+      $installedEvidence = Join-Path $installDir "release-evidence\$name"
+      $sourceEvidence = Join-Path $ReleaseEvidenceDir $name
+      if (-not (Test-Path -LiteralPath $installedEvidence -PathType Leaf)) {
+        throw "Installed release evidence missing: $name"
+      }
+      $installedEvidenceSha256 = (Get-FileHash -LiteralPath $installedEvidence -Algorithm SHA256).Hash.ToLowerInvariant()
+      $sourceEvidenceSha256 = (Get-FileHash -LiteralPath $sourceEvidence -Algorithm SHA256).Hash.ToLowerInvariant()
+      if ($installedEvidenceSha256 -ne $sourceEvidenceSha256) {
+        throw "Installed release evidence differs from source: $name"
+      }
+    }
   }
 }
 

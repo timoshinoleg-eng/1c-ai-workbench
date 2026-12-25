@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":10,"result":{"content":[{"type":"text","text":"{\"result\":{\"files\":{\"Documents/ПеремещениеПроб/Ext/ObjectModule.bsl\":[\"2:     Движения.ОстаткиПроб.Записывать = Истина;\",\"3:     Движение = Движения.ОстаткиПроб.Добавить();\",\"5:     Выполнить(ИмяМетода);\"]},\"limit\":100,\"shown\":3,\"truncated\":false}}"}],"isError":false}}

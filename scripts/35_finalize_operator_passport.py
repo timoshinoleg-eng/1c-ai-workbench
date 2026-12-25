@@ -1052,6 +1052,12 @@ def main(argv: list[str] | None = None) -> int:
     if not result.verified:
         print("ЧЕРНОВИК: паспорт создан, но требует локальной сверки; итоговое подтверждение не выдано.", file=sys.stderr)
         return 2
+    status = "FINAL" if result.accepted_ids else "VERIFIED_NO_ACCEPTED"
+    print(
+        f"STATUS={status} PASSPORT={args.output_passport} JOURNAL={args.output_journal} "
+        f"ACCEPTED={len(result.accepted_ids)} REJECTED={len(result.rejected_ids)} "
+        f"UNRESOLVED={len(result.unresolved_ids)}"
+    )
     return 0
 
 

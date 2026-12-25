@@ -79,6 +79,45 @@ class InstallerOfflineContract(unittest.TestCase):
         self.assertIn("$installedLicenseSha256 -ne $sourceLicenseSha256", smoke)
         self.assertIn("$installedNotice.Contains($sourceLicense)", smoke)
 
+    def test_cc_skills_license_is_exact_and_packaged(self):
+        license_text = read("tools/cc-1c-skills/LICENSE")
+        self.assertIn("Copyright (c) 2025-2026 Nick Shirokov", license_text)
+        self.assertIn("Permission is hereby granted", license_text)
+        iss = read("installer/1c-ai-workbench.iss")
+        self.assertIn(
+            r'Source: "{#SourceRoot}\tools\cc-1c-skills\LICENSE"; DestDir: "{app}\tools\cc-1c-skills"; Flags: ignoreversion',
+            iss,
+        )
+        for script in ("19_build_windows_installer.ps1", "24_test_windows_installer.ps1"):
+            text = read(f"scripts/{script}")
+            self.assertIn(r'"tools\cc-1c-skills\LICENSE"', text)
+        smoke = read("scripts/24_test_windows_installer.ps1")
+        self.assertIn("$installedCcLicenseSha256 -ne $sourceCcLicenseSha256", smoke)
+
+    def test_release_evidence_is_required_and_verified(self):
+        iss = read("installer/1c-ai-workbench.iss")
+        self.assertIn('GetEnv("RELEASE_EVIDENCE_DIR")', iss)
+        names = (
+            "THIRD_PARTY_RUST.json",
+            "THIRD_PARTY_RUST.txt",
+            "RELEASE_SBOM.cdx.json",
+            "RELEASE_SBOM.cdx.json.sha256",
+        )
+        for name in names:
+            self.assertIn(
+                f'Source: "{{#ReleaseEvidenceDir}}\\{name}"; DestDir: "{{app}}\\release-evidence"; Flags: ignoreversion',
+                iss,
+            )
+        for script in ("19_build_windows_installer.ps1", "24_test_windows_installer.ps1"):
+            text = read(f"scripts/{script}")
+            self.assertIn("$RequireReleaseEvidence", text)
+            self.assertIn("$ReleaseEvidenceDir", text)
+            self.assertIn("RELEASE_SBOM.cdx.json.sha256", text)
+        build = read("scripts/19_build_windows_installer.ps1")
+        self.assertIn("RequireReleaseEvidence requires -ReleaseEvidenceDir", build)
+        smoke = read("scripts/24_test_windows_installer.ps1")
+        self.assertIn("$installedEvidenceSha256 -ne $sourceEvidenceSha256", smoke)
+
     def test_offline_sha_verified_before_executing_binary(self):
         setup = read("scripts/setup.ps1")
         pin = setup.split("function Assert-IndexerPin", 1)[1].split("function ", 1)[0]

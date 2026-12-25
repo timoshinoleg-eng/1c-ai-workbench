@@ -144,6 +144,17 @@
                 <p id="decision-accept-hint" class="decision-hint"></p>
                 <label for="decision-note">Обязательный комментарий эксперта</label>
                 <textarea id="decision-note" rows="2" maxlength="4096"></textarea>
+                <div id="decision-evidence" class="decision-evidence" role="group" aria-label="Доказательства выбранной находки">
+                  <p class="de-head"><span id="de-id" class="mono"></span><span id="de-kind" class="kind"></span></p>
+                  <p id="de-path" class="de-path mono"></p>
+                  <p id="de-owner" class="de-owner"></p>
+                  <p class="de-statuses">
+                    <span id="de-text-status" class="status"></span>
+                    <span id="de-files-status" class="status"></span>
+                    <span id="de-owner-status" class="status"></span>
+                  </p>
+                  <pre id="de-quote" class="de-quote"></pre>
+                </div>
                 <button id="record-decision" type="button">Добавить решение</button>
                 <p id="decision-latest"></p>
                 <button id="import-decisions" type="button">Продолжить сохранённый журнал</button>

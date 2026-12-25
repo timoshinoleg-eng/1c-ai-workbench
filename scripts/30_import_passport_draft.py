@@ -198,7 +198,8 @@ def build_draft(profile: dict[str, Any], grep_code: dict[str, Any], snapshot_id:
             "closed_modules": [],
             "source_gaps": gaps,
             "configurator_steps": [
-                "Сверьте черновые цитаты с модулем в Конфигураторе и только затем поставьте status confirmed у полной находки.",
+                "Сверьте черновые цитаты с модулем в Конфигураторе.",
+                "Не изменяйте findings.json: решение эксперта фиксируется только в журнале решений на странице review.html (принять, отклонить или оставить неразрешённой).",
             ],
         },
     }

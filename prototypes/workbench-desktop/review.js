@@ -306,6 +306,21 @@
     text('subscription-review-note', subscriptionValue(finding.review_note));
   }
 
+  function renderDecisionEvidence(row, finding) {
+    text('de-id', finding.id + (finding.procedure ? ' · ' + finding.procedure : ''));
+    text('de-kind', finding.kind || 'kind не указан');
+    const range = Number.isInteger(finding.line_start) ? ' · строки ' + finding.line_start + '–' + String(finding.line_end) : '';
+    text('de-path', row.path + range);
+    const owner = finding.owner === 'base'
+      ? 'база'
+      : (finding.owner === 'extension' ? 'расширение ' + subscriptionValue(finding.extension_name) : 'не указан — ручная сверка');
+    text('de-owner', 'Владелец в findings.json: ' + owner);
+    text('de-quote', typeof finding.quote === 'string' && finding.quote ? finding.quote : 'Цитата отсутствует; требуется ручная сверка.');
+    evidenceStatus('de-text-status', 'Текст', 'text', row);
+    evidenceStatus('de-files-status', 'Файл', 'files', row);
+    evidenceStatus('de-owner-status', 'Владелец', 'owner', row);
+  }
+
   function renderDetail() {
     const row = state.rows.find((item) => item.id === state.selectedId);
     if (!row) return;
@@ -338,6 +353,7 @@
       attention.append(item);
     });
 
+    renderDecisionEvidence(row, finding);
     renderSubscription(finding);
     $('source-link').value = row.link || '';
     $('source-link').placeholder = row.link ? '' : 'Ссылка недоступна: проверьте путь и диапазон строк';

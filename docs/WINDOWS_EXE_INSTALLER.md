@@ -143,6 +143,16 @@ The build uses SHA-256 for the file digest, RFC 3161 timestamping, and validates
 the resulting Authenticode signature before returning success. No placeholder
 certificate or self-signed production substitute is accepted.
 
+The signed-candidate workflow signs standalone `bsl-indexer.exe` before
+packaging the installer and signs the installer afterwards. Both signatures
+must be valid with RFC 3161 timestamps and must match the non-empty
+repository allow-list `release/allowed-signers.json`; the check uses the actual
+certificate subject, issuer and thumbprint rather than values copied from the
+candidate manifest. The selected Windows-store certificate is checked against
+that policy **before** either `signtool` invocation, and the publisher also
+requires the current `origin/main` policy to allow both actual signatures.
+See `docs/RELEASE_SIGNING_AND_REVOCATION.md`.
+
 The GitHub release workflow additionally requires encrypted repository secrets
 `WINDOWS_SIGNING_CERT_PFX_BASE64` and
 `WINDOWS_SIGNING_CERT_PFX_PASSWORD`. It imports the certificate only on the
@@ -189,6 +199,14 @@ approved digests. The test checks silent install, offline dependency installatio
 presence (including UI assets), verified indexer digest, upgrade preservation, default downgrade rejection, runtime cleanup,
 user-data preservation, and silent uninstall. CI also proves that
 `-RequireSignature` rejects missing certificate material.
+
+Release builds also pass `-ReleaseEvidenceDir <dir> -RequireReleaseEvidence`.
+The directory contains `THIRD_PARTY_RUST.json`, `THIRD_PARTY_RUST.txt`,
+`RELEASE_SBOM.cdx.json`, and `RELEASE_SBOM.cdx.json.sha256`; the installer
+places them under `release-evidence/`. `-RequireReleaseEvidence` checks their
+presence and the SBOM sidecar, and the smoke test compares installed bytes with
+the source evidence. The installer also carries the exact
+`tools/cc-1c-skills/LICENSE` alongside the existing upstream notices.
 
 ## External production prerequisite
 

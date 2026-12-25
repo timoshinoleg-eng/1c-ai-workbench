@@ -311,7 +311,21 @@ def _qualified_capture(root: Path, path: Path) -> tuple[dict[str, str], dict[str
     except (ValueError, OSError) as exc:
         raise LinkCheckError(f"Не удалось проверить capture: {exc}") from exc
     if checked.get("status") != "unchanged" or checked.get("completeness_confirmed") is not True:
-        raise LinkCheckError("Исходный квалифицированный срез изменился или не подтверждён.")
+        changes = checked.get("changes", {})
+        details = []
+        for category in ("added", "removed", "modified"):
+            paths = changes.get(category, []) if isinstance(changes, dict) else []
+            if isinstance(paths, list) and paths:
+                shown = [json.dumps(item, ensure_ascii=False) for item in paths[:5] if isinstance(item, str)]
+                details.append(f"{category}={len(paths)}: {', '.join(shown)}")
+        suffix = " " + "; ".join(details) + "." if details else ""
+        raise LinkCheckError(
+            "Исходный квалифицированный срез изменился или не подтверждён."
+            + suffix
+            + " Запустите 35_export_preflight.py verify --export-root <выгрузка> "
+            "--baseline <исходный capture> --output <новый verify.json>; "
+            "при изменениях нужен новый срез и журнал решений."
+        )
     if read_verified_file(path) != before:
         raise LinkCheckError("Capture изменился во время проверки.")
     return {

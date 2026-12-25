@@ -48,7 +48,7 @@ $wheels = @(Get-ChildItem -LiteralPath $OutputDir -Filter "*.whl" -File | Sort-O
 if ($wheels.Count -eq 0) { throw "No wheels were downloaded to $OutputDir" }
 
 Write-Host "[INFO] Verifying bundled dependency licenses" -ForegroundColor Cyan
-& $PythonExe (Join-Path $root "scripts\generate_python_wheel_notices.py") $OutputDir
+& $PythonExe (Join-Path $root "scripts\generate_python_wheel_notices.py") $OutputDir --lock $lockPath
 if ($LASTEXITCODE -ne 0) { throw "Python wheel license verification failed" }
 
 [ordered]@{

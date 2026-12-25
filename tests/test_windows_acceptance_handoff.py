@@ -52,6 +52,18 @@ class AcceptanceHandoffTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 handoff.check_fixture(root, manifest)
 
+    def test_release_evidence_if_present_is_checked_by_name_and_hash(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            manifest = {}
+            for name in handoff.RELEASE_EVIDENCE:
+                root.joinpath(name).write_bytes(name.encode("utf-8"))
+                manifest[name] = handoff.sha256(root / name)
+            handoff.check_release_evidence(root, manifest)
+            root.joinpath(handoff.RELEASE_EVIDENCE[0]).write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                handoff.check_release_evidence(root, manifest)
+
     def test_installed_generation_requires_committed_matching_runtime(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

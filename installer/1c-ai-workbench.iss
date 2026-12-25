@@ -23,6 +23,7 @@
 #define OfflineWheelhouseGeneration GetEnv("OFFLINE_WHEELHOUSE_GENERATION")
 #define OfflinePayloadLockSHA256 GetEnv("OFFLINE_PAYLOAD_LOCK_SHA256")
 #define OfflinePayloadRequest GetEnv("OFFLINE_PAYLOAD_REQUEST")
+#define ReleaseEvidenceDir GetEnv("RELEASE_EVIDENCE_DIR")
 #if OfflinePayloadRequest == ""
   #error "Use scripts/19_build_windows_installer.ps1 to build the verified payload request."
 #endif
@@ -94,6 +95,7 @@ Source: "{#SourceRoot}\docs\*"; DestDir: "{app}\docs"; Flags: recursesubdirs cre
 Source: "{#SourceRoot}\prompts\*"; DestDir: "{app}\prompts"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs"
 Source: "{#SourceRoot}\rules\*"; DestDir: "{app}\rules"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs"
 Source: "{#SourceRoot}\scripts\*"; DestDir: "{app}\scripts"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,.env.*,*.env,*.db,*.sqlite,*.sqlite3,__pycache__,*.pyc,*.log,tmp_*,dist,generated,logs,test_*.ps1"
+Source: "{#SourceRoot}\tools\cc-1c-skills\LICENSE"; DestDir: "{app}\tools\cc-1c-skills"; Flags: ignoreversion
 Source: "{#SourceRoot}\tools\code-index-mcp\LICENSE"; DestDir: "{app}\tools\code-index-mcp"; Flags: ignoreversion
 Source: "{#SourceRoot}\tools\code-index-mcp\target\release\bsl-indexer.exe"; DestDir: "{app}\tools\code-index-mcp\target\release"; Flags: ignoreversion
 Source: "{#SourceRoot}\tools\ibcmd-bridge\*"; DestDir: "{app}\tools\ibcmd-bridge"; Flags: recursesubdirs createallsubdirs ignoreversion; Excludes: ".git,.env,*.env,*.db,__pycache__,*.pyc,*.log,tmp_*,.venv"
@@ -106,6 +108,12 @@ Source: "{#SourceRoot}\tools\cc-1c-skills\.claude\skills\form-validate\*"; DestD
 Source: "{#SourceRoot}\tools\cc-1c-skills\.claude\skills\meta-validate\*"; DestDir: "{app}\tools\cc-1c-skills\.claude\skills\meta-validate"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "{#SourceRoot}\tools\cc-1c-skills\.claude\skills\mxl-info\*"; DestDir: "{app}\tools\cc-1c-skills\.claude\skills\mxl-info"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "{#SourceRoot}\tools\cc-1c-skills\.claude\skills\subsystem-info\*"; DestDir: "{app}\tools\cc-1c-skills\.claude\skills\subsystem-info"; Flags: recursesubdirs createallsubdirs ignoreversion
+#if ReleaseEvidenceDir != ""
+Source: "{#ReleaseEvidenceDir}\THIRD_PARTY_RUST.json"; DestDir: "{app}\release-evidence"; Flags: ignoreversion
+Source: "{#ReleaseEvidenceDir}\THIRD_PARTY_RUST.txt"; DestDir: "{app}\release-evidence"; Flags: ignoreversion
+Source: "{#ReleaseEvidenceDir}\RELEASE_SBOM.cdx.json"; DestDir: "{app}\release-evidence"; Flags: ignoreversion
+Source: "{#ReleaseEvidenceDir}\RELEASE_SBOM.cdx.json.sha256"; DestDir: "{app}\release-evidence"; Flags: ignoreversion
+#endif
 #if OfflineWheelhouse != ""
 ; The generation dir is content-addressed by SHA256 of the manifest, which
 ; binds the lock via metadata. Never overlay different generations.

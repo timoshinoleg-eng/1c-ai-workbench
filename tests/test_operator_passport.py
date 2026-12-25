@@ -213,6 +213,9 @@ def test_cli_end_to_end_keeps_inputs_and_raw_mcp_byte_identical(tmp_path: Path) 
 
     assert completed.returncode == 0, completed.stderr
     assert completed.stderr == ""
+    assert "STATUS=FINAL" in completed.stdout
+    assert "ACCEPTED=1 REJECTED=2 UNRESOLVED=11" in completed.stdout
+    assert "passport.md" in completed.stdout and "application-journal.md" in completed.stdout
     assert passport_path.read_bytes() == EXPECTED_PASSPORT.read_bytes()
     assert journal_path.read_bytes() == EXPECTED_APPLICATION_JOURNAL.read_bytes()
     assert {path: path.read_bytes() for path in watched_files} == before
@@ -536,6 +539,8 @@ def test_changed_source_file_fails_closed_without_outputs(tmp_path: Path) -> Non
 
     assert completed.returncode == 1
     assert "квалифицированный срез изменился" in completed.stderr
+    assert "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl" in completed.stderr
+    assert "35_export_preflight.py verify" in completed.stderr
     assert not passport_path.exists()
     assert not journal_path.exists()
     assert (EXPORT / "Documents" / "ПеремещениеПроб" / "Ext" / "ObjectModule.bsl").read_bytes() != original + b"\n"
@@ -590,6 +595,8 @@ def test_cli_zero_accepted_reports_no_confirmed_findings(tmp_path: Path, status:
     # Technical re-verification remains successful, even without a current acceptance.
     assert completed.returncode == 0, completed.stderr
     assert completed.stderr == ""
+    assert "STATUS=VERIFIED_NO_ACCEPTED" in completed.stdout
+    assert "STATUS=FINAL" not in completed.stdout
     for path in (passport_path, journal_path):
         markdown = path.read_text(encoding="utf-8")
         assert "Статус: **Подтверждённых находок нет; " + decision_summary + "**." in markdown

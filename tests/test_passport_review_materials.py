@@ -192,6 +192,31 @@ def test_missing_live_binary_becomes_visible_unconfirmed_report(tmp_path: Path) 
     assert run["mode"] == "live-stdio" and run["automatic_confirmations"] == 0
 
 
+def test_multiline_daemon_failure_remains_renderable_and_unconfirmed(tmp_path: Path, monkeypatch) -> None:
+    output = tmp_path / "live-materials"
+    args = saved_args(output)
+    value_index = args.index(str(RESPONSES))
+    args[value_index - 1] = "--binary"
+    args[value_index] = str(tmp_path / "synthetic-indexer.exe")
+    error = "индекс недоступен: демон не готов; код 3221226505;\nsynthetic allocation failed\r\nworker aborted"
+
+    def fail_daemon(*args, **kwargs):
+        raise collector.ReviewCollectionError(error)
+
+    monkeypatch.setattr(collector, "run_live_stdio", fail_daemon)
+    assert collector.main(args) == 2
+    raw = json.loads((output / "raw" / "live-stdio-error.json").read_text(encoding="utf-8"))
+    assert raw["error"] == error
+    findings = json.loads((output / "findings.json").read_text(encoding="utf-8"))
+    assert findings["findings"] == []
+    notes = " ".join(item["note"] for item in findings["limits"]["source_gaps"])
+    assert "synthetic allocation failed" in notes and "worker aborted" in notes
+    assert "\n" not in notes and "\r" not in notes
+    assert (output / "passport.md").is_file() and (output / "review.md").is_file()
+    run = json.loads((output / "run.json").read_text(encoding="utf-8"))
+    assert run["automatic_confirmations"] == 0 and run["whole_export_verified"] is False
+
+
 def test_grep_plan_prioritizes_document_and_subscription_modules() -> None:
     profile = {
         "result": {
@@ -791,3 +816,63 @@ def test_procedure_is_not_inferred_from_incomplete_or_ambiguous_file_map() -> No
         }
         collector._attach_live_procedures({"findings": [finding]}, captured)
         assert finding.get("procedure") == expected
+
+
+def test_replay_uses_bound_live_file_maps_without_confirming_findings(tmp_path: Path) -> None:
+    fixture = ROOT / "tests" / "fixtures" / "passport-review-live-replay-67"
+    output = tmp_path / "review"
+    args = [*saved_args(output, fixture / "raw"), "--preflight", str(fixture / "capture.json")]
+    assert collector.main(args) == 0
+    draft = json.loads((output / "findings.json").read_text(encoding="utf-8"))
+    direct = [f for f in draft["findings"] if f["kind"] == "direct_write_candidate"]
+    proven = [f for f in direct if f.get("owner") in {"base", "extension"}]
+    assert len(proven) == 2
+    assert all(f.get("procedure") == "ОбработкаПроведения" for f in proven)
+    assert all(f["status"] == "draft" for f in draft["findings"])
+    for source in (fixture / "raw").glob("*.json"):
+        assert (output / "raw" / source.name).read_bytes() == source.read_bytes()
+
+
+def test_replay_refuses_unbound_stale_or_ambiguous_file_maps(tmp_path: Path) -> None:
+    fixture = ROOT / "tests" / "fixtures" / "passport-review-live-replay-67"
+    summary = "file-summary-1001.stdio.json"
+    for case in ("changed_bytes", "wrong_id", "wrong_repo", "wrong_name", "duplicate", "no_capture"):
+        raw = tmp_path / case / "raw"
+        shutil.copytree(fixture / "raw", raw)
+        path = raw / summary
+        binding = raw / "mcp-requests.json"
+        manifest = json.loads(binding.read_text(encoding="utf-8"))
+        response = json.loads(path.read_text(encoding="utf-8"))
+        if case == "changed_bytes":
+            path.write_bytes(path.read_bytes() + b"\n")
+        elif case == "wrong_id":
+            response["id"] = 999
+        elif case == "wrong_repo":
+            manifest["responses"][summary]["request"]["params"]["arguments"]["repo"] = "another"
+        elif case == "wrong_name":
+            payload = json.loads(response["result"]["content"][0]["text"])
+            payload["result"]["functions"][0]["name"] = "ЧужаяПроцедура"
+            response["result"]["content"][0]["text"] = json.dumps(payload, ensure_ascii=False)
+        elif case == "duplicate":
+            duplicate = "file-summary-9999.stdio.json"
+            (raw / duplicate).write_bytes(path.read_bytes())
+            manifest["responses"][duplicate] = manifest["responses"][summary]
+        if case in {"wrong_id", "wrong_name"}:
+            path.write_text(json.dumps(response, ensure_ascii=False), encoding="utf-8")
+            manifest["responses"][summary]["response_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        binding.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        output = tmp_path / case / "review"
+        args = saved_args(output, raw)
+        if case != "no_capture":
+            args += ["--preflight", str(fixture / "capture.json")]
+        assert collector.main(args) == 0
+        draft = json.loads((output / "findings.json").read_text(encoding="utf-8"))
+        direct = [f for f in draft["findings"] if f["kind"] == "direct_write_candidate"]
+        base = next(f for f in direct if f.get("owner") == "base")
+        extension = next(f for f in direct if f.get("owner") == "extension")
+        assert "procedure" not in base, case
+        if case != "no_capture":
+            assert extension.get("procedure") == "ОбработкаПроведения", case
+        else:
+            assert "procedure" not in extension, case
+        assert all(f["status"] == "draft" for f in draft["findings"])

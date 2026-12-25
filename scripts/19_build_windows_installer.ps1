@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
   [string]$WorkbenchRoot = $(if ($PSScriptRoot) { Split-Path -Parent $PSScriptRoot } else { $PWD.Path }),
   [string]$AppVersion = "0.1.0",
@@ -7,7 +7,10 @@ param(
   [string]$InnoCompiler,
   [string]$OfflineWheelhouse,
   [switch]$RequireOfflineWheelhouse,
+  [string]$ReleaseEvidenceDir,
+  [switch]$RequireReleaseEvidence,
   [string]$SignCertificateThumbprint,
+  [string]$SignerPolicyPath,
   [string]$SignToolPath,
   [string]$TimestampUrl = "http://timestamp.digicert.com",
   [switch]$RequireSignature
@@ -132,11 +135,18 @@ $startHere = Join-Path $WorkbenchRoot "START_HERE.ps1"
 $packsJson = Join-Path $WorkbenchRoot "configs\integration-packs.json"
 $productionLock = Join-Path $WorkbenchRoot "requirements-production.lock"
 $bslIndexer = Join-Path $WorkbenchRoot "tools\code-index-mcp\target\release\bsl-indexer.exe"
+$releaseEvidenceNames = @(
+  "THIRD_PARTY_RUST.json",
+  "THIRD_PARTY_RUST.txt",
+  "RELEASE_SBOM.cdx.json",
+  "RELEASE_SBOM.cdx.json.sha256"
+)
 $requiredInstallerFiles = @(
   "README.md",
   "AUTHORS.md",
   "LICENSE",
   "NOTICE",
+  "tools\cc-1c-skills\LICENSE",
   "tools\code-index-mcp\LICENSE",
   "requirements-production.in",
   "requirements-production.lock",
@@ -171,6 +181,34 @@ if (-not (Test-Path -LiteralPath $packsJson)) { throw "Integration packs config 
 if (-not (Test-Path -LiteralPath $bslIndexer)) { throw "Required bsl-indexer.exe not found: $bslIndexer. Run scripts\03_build_bsl_indexer.ps1 first." }
 if ($RequireSignature -and [string]::IsNullOrWhiteSpace($SignCertificateThumbprint)) {
   throw "-RequireSignature requires -SignCertificateThumbprint for a real Authenticode certificate."
+}
+if ($RequireSignature -and [string]::IsNullOrWhiteSpace($SignerPolicyPath)) {
+  throw "-RequireSignature requires -SignerPolicyPath for the allowed release signer policy."
+}
+if ($RequireReleaseEvidence -and [string]::IsNullOrWhiteSpace($ReleaseEvidenceDir)) {
+  throw "RequireReleaseEvidence requires -ReleaseEvidenceDir."
+}
+if ([string]::IsNullOrWhiteSpace($ReleaseEvidenceDir)) {
+  $env:RELEASE_EVIDENCE_DIR = ""
+} else {
+  $ReleaseEvidenceDir = Resolve-WorkbenchLocalPath $ReleaseEvidenceDir
+  Assert-WorkbenchLocalDirectory $ReleaseEvidenceDir -MustExist
+  foreach ($name in $releaseEvidenceNames) {
+    if (-not (Test-Path -LiteralPath (Join-Path $ReleaseEvidenceDir $name) -PathType Leaf)) {
+      throw "Release evidence missing: $name"
+    }
+  }
+  $sbomPath = Join-Path $ReleaseEvidenceDir "RELEASE_SBOM.cdx.json"
+  $sidecarPath = Join-Path $ReleaseEvidenceDir "RELEASE_SBOM.cdx.json.sha256"
+  $sidecar = (Get-Content -LiteralPath $sidecarPath -Raw).Trim()
+  if ($sidecar -notmatch '^(?<hash>[0-9a-f]{64})  RELEASE_SBOM\.cdx\.json$') {
+    throw "Invalid SBOM sidecar: $sidecarPath"
+  }
+  $actualSbom = (Get-FileHash -LiteralPath $sbomPath -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($actualSbom -ne $Matches.hash) {
+    throw "SBOM sidecar SHA-256 mismatch: $sbomPath"
+  }
+  $env:RELEASE_EVIDENCE_DIR = $ReleaseEvidenceDir
 }
 
 foreach ($relativePath in $requiredInstallerFiles) {
@@ -261,12 +299,30 @@ if ([string]::IsNullOrWhiteSpace($SignCertificateThumbprint)) {
 } else {
   $thumbprint = ($SignCertificateThumbprint -replace '\s', '').ToUpperInvariant()
   if ($thumbprint -notmatch '^[0-9A-F]{40}$') { throw "Authenticode certificate thumbprint must be 40 hexadecimal characters." }
+  $signerPolicy = $null
+  if (-not [string]::IsNullOrWhiteSpace($SignerPolicyPath)) {
+    . (Join-Path $PSScriptRoot 'release_signer_policy.ps1')
+    $signerPolicy = Read-ReleaseSignerPolicy -Path $SignerPolicyPath
+    $certificate = Get-Item -LiteralPath ("Cert:\CurrentUser\My\$thumbprint") -ErrorAction SilentlyContinue
+    if ($null -eq $certificate -or $certificate.Thumbprint -ine $thumbprint) {
+      throw "Signing certificate $thumbprint is not present in the current-user certificate store."
+    }
+    if (-not $certificate.HasPrivateKey) {
+      throw "Signing certificate $thumbprint has no private key."
+    }
+    $null = Assert-ReleaseCertificate -Certificate $certificate -Policy $signerPolicy -Label 'installer signing certificate'
+  }
   $signTool = Resolve-SignTool $SignToolPath
   Write-Step "Signing installer with certificate from the Windows certificate store"
   & $signTool sign /sha1 $thumbprint /fd SHA256 /tr $TimestampUrl /td SHA256 $installerPath
   if ($LASTEXITCODE -ne 0) { throw "signtool failed with exit code $LASTEXITCODE" }
   $signature = Get-AuthenticodeSignature -LiteralPath $installerPath
-  if ($signature.Status -ne "Valid") { throw "Authenticode verification failed: $($signature.Status) $($signature.StatusMessage)" }
+  if ($signature.Status -ne "Valid" -or -not $signature.TimeStamperCertificate) {
+    throw "Authenticode verification failed: $($signature.Status) $($signature.StatusMessage)"
+  }
+  if ($null -ne $signerPolicy) {
+    $null = Assert-ReleaseSigner -Signature $signature -Policy $signerPolicy -Label 'installer'
+  }
   Write-Ok "Authenticode signature and timestamp verified"
 }
 

@@ -90,7 +90,7 @@ jobs:
         working-directory: tools/code-index-mcp
         shell: pwsh
         run: |
-          cargo build --release -p bsl-indexer --features enrichment
+          cargo build --release --locked -p bsl-indexer --no-default-features
           if ($LASTEXITCODE -ne 0) { throw "Release indexer build failed." }
           $exe = 'target\release\bsl-indexer.exe'
           if (-not (Test-Path $exe)) { throw "bsl-indexer.exe missing after build." }
@@ -163,6 +163,47 @@ jobs:
           "SIGNING_THUMBPRINT=$($certificate.Thumbprint)" |
             Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+      - name: Sign standalone release indexer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = '.\tools\code-index-mcp\target\release\bsl-indexer.exe'
+          .\scripts\sign_release_executable.ps1 `
+            -Path $exe `
+            -SignCertificateThumbprint $env:SIGNING_THUMBPRINT `
+            -PolicyPath '.\release\allowed-signers.json'
+          $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "APPROVED_INDEXER_SHA256=$digest" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Generate signed-release notices and SBOM
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = '.\dist\release-evidence'
+          if (Test-Path -LiteralPath $evidence) { throw 'Release evidence directory already exists.' }
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          python scripts/generate_rust_notices.py `
+            --root . `
+            --profile configs\offline-mvp-release.json `
+            --cargo-manifest tools\code-index-mcp\Cargo.toml `
+            --cargo-lock tools\code-index-mcp\Cargo.lock `
+            --binary tools\code-index-mcp\target\release\bsl-indexer.exe `
+            --output-dir $evidence
+          if ($LASTEXITCODE -ne 0) { throw 'Rust third-party notice generation failed.' }
+          python scripts/generate_release_sbom.py `
+            --root . `
+            --profile configs\offline-mvp-release.json `
+            --wheelhouse .\dist\offline-wheelhouse `
+            --rust-inventory "$evidence\THIRD_PARTY_RUST.json" `
+            --cargo-lock .\tools\code-index-mcp\Cargo.lock `
+            --indexer .\tools\code-index-mcp\target\release\bsl-indexer.exe `
+            --output "$evidence\RELEASE_SBOM.cdx.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Release SBOM generation failed.' }
+          python scripts/generate_release_sbom.py --verify-only `
+            --profile configs\offline-mvp-release.json `
+            --output "$evidence\RELEASE_SBOM.cdx.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Release SBOM verification failed.' }
+
       - name: Build signed offline installer
         shell: pwsh
         run: |
@@ -170,8 +211,11 @@ jobs:
             -AppVersion $env:CANDIDATE_VERSION `
             -OfflineWheelhouse '.\dist\offline-wheelhouse' `
             -RequireOfflineWheelhouse `
+            -ReleaseEvidenceDir '.\dist\release-evidence' `
+            -RequireReleaseEvidence `
             -InnoCompiler $env:INNO_COMPILER `
             -SignCertificateThumbprint $env:SIGNING_THUMBPRINT `
+            -SignerPolicyPath '.\release\allowed-signers.json' `
             -RequireSignature
 
       - name: Exercise signed installer offline and uninstall
@@ -181,6 +225,8 @@ jobs:
           .\scripts\24_test_windows_installer.ps1 `
             -InstallerPath $installer `
             -IndexerSha256 $env:APPROVED_INDEXER_SHA256 `
+            -ReleaseEvidenceDir '.\dist\release-evidence' `
+            -RequireReleaseEvidence `
             -RequireSignature
 
       - name: Assemble immutable candidate artifact
@@ -198,6 +244,10 @@ jobs:
             '.\tools\code-index-mcp\target\release\code-index-045-contract.json',
             '.\tools\code-index-mcp\target\release\prism-1c-eval.json',
             '.\tools\code-index-mcp\target\release\prism-1c-eval.md',
+            '.\dist\offline-wheelhouse\THIRD_PARTY_PYTHON.json',
+            '.\dist\offline-wheelhouse\THIRD_PARTY_NOTICES.txt',
+            '.\dist\offline-wheelhouse\SHA256SUMS.txt',
+            '.\dist\offline-wheelhouse\wheelhouse-metadata.json',
             ".\dist\installer\1c-ai-workbench-setup-$env:CANDIDATE_VERSION.exe"
           )
           foreach ($source in $sourceFiles) {
@@ -205,6 +255,20 @@ jobs:
               throw "Candidate file is missing: $source"
             }
             Copy-Item -LiteralPath $source -Destination $candidateDir
+          }
+          $releaseEvidence = '.\dist\release-evidence'
+          $releaseEvidenceNames = @(
+            'THIRD_PARTY_RUST.json',
+            'THIRD_PARTY_RUST.txt',
+            'RELEASE_SBOM.cdx.json',
+            'RELEASE_SBOM.cdx.json.sha256'
+          )
+          foreach ($name in $releaseEvidenceNames) {
+            $sourcePath = Join-Path $releaseEvidence $name
+            if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
+              throw "Release evidence missing: $name"
+            }
+            Copy-Item -LiteralPath $sourcePath -Destination $candidateDir
           }
 
           # The standalone indexer ships with the original upstream license,
@@ -242,6 +306,15 @@ jobs:
           if ($signature.SignerCertificate.Thumbprint -ne $env:SIGNING_THUMBPRINT) {
             throw "Candidate signer thumbprint does not match the imported production certificate."
           }
+          . .\scripts\release_signer_policy.ps1
+          $signerPolicy = Read-ReleaseSignerPolicy -Path '.\release\allowed-signers.json'
+          $null = Assert-ReleaseSigner -Signature $signature -Policy $signerPolicy -Label 'installer'
+          $indexerSignature = Get-AuthenticodeSignature -LiteralPath (Join-Path $candidateDir 'bsl-indexer.exe')
+          if ($indexerSignature.Status -ne 'Valid' -or -not $indexerSignature.TimeStamperCertificate) {
+            throw "Standalone bsl-indexer.exe must have a valid Authenticode signature and RFC 3161 timestamp."
+          }
+          $null = Assert-ReleaseSigner -Signature $indexerSignature -Policy $signerPolicy -Label 'bsl-indexer.exe'
+          $sbomSha256 = (Get-FileHash -LiteralPath (Join-Path $candidateDir 'RELEASE_SBOM.cdx.json') -Algorithm SHA256).Hash.ToLowerInvariant()
 
           $manifest = [ordered]@{
             schema_version = 1
@@ -255,6 +328,12 @@ jobs:
             signer_thumbprint = $signature.SignerCertificate.Thumbprint
             signer_not_after_utc = $signature.SignerCertificate.NotAfter.ToUniversalTime().ToString('o')
             timestamp_subject = $signature.TimeStamperCertificate.Subject
+            indexer_sha256 = $env:APPROVED_INDEXER_SHA256
+            indexer_signer_subject = $indexerSignature.SignerCertificate.Subject
+            indexer_signer_thumbprint = $indexerSignature.SignerCertificate.Thumbprint
+            indexer_timestamp_subject = $indexerSignature.TimeStamperCertificate.Subject
+            release_profile = 'offline-mvp'
+            release_sbom_sha256 = $sbomSha256
           }
           $manifest |
             ConvertTo-Json -Depth 4 |
@@ -267,7 +346,12 @@ jobs:
             'prism-1c-eval.md',
             "1c-ai-workbench-setup-$env:CANDIDATE_VERSION.exe",
             'candidate-manifest.json'
-          ) + @($attributionAssets.Keys)
+          ) + @($attributionAssets.Keys) + $releaseEvidenceNames + @(
+            'THIRD_PARTY_PYTHON.json',
+            'THIRD_PARTY_NOTICES.txt',
+            'SHA256SUMS.txt',
+            'wheelhouse-metadata.json'
+          )
           $entries = @(Get-ChildItem -LiteralPath $candidateDir -Force)
           if ($entries.Count -ne $expectedAssets.Count) { throw "Unexpected candidate asset count." }
           foreach ($entry in $entries) {
