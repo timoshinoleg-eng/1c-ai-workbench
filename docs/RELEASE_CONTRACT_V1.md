@@ -55,12 +55,26 @@ It then:
 1. parses all PowerShell entrypoints;
 2. builds and tests the Rust indexer;
 3. runs the golden index and provider-free evaluation contracts;
-4. creates a verified offline wheelhouse;
+4. creates a verified offline wheelhouse and a Rust license inventory bound to
+   the `cargo tree -p bsl-indexer --edges normal,build` selection; packages
+   present only in the wider non-dev metadata closure are listed separately as
+   metadata-only, not as selected notices;
 5. imports the environment-protected signing certificate;
-6. builds and tests the signed installer;
-7. emits one `release-candidate-*` artifact with:
-   - the signed installer;
-   - `bsl-indexer.exe`;
+6. checks the actual signing certificate against the allowed signer policy
+   before `signtool`, signs the standalone indexer, and generates the
+   CycloneDX SBOM;
+7. builds and tests the signed installer;
+8. emits one `release-candidate-*` artifact with:
+   - the signed installer and the signed standalone `bsl-indexer.exe` with its
+     accompanying `NOTICE.txt`,
+     `CODE-INDEX-MCP-LICENSE.txt`, and `WORKBENCH-LICENSE.txt`, extracted from
+     the frozen source commit (respectively `NOTICE`, `tools/code-index-mcp/LICENSE`,
+     and `LICENSE`); keep these files together when redistributing the binary;
+   - `THIRD_PARTY_RUST.json`, `THIRD_PARTY_RUST.txt`;
+   - `THIRD_PARTY_PYTHON.json`, `THIRD_PARTY_NOTICES.txt`,
+     `SHA256SUMS.txt`, and `wheelhouse-metadata.json` for the evidence
+     binding;
+   - `RELEASE_SBOM.cdx.json` and its `RELEASE_SBOM.cdx.json.sha256` sidecar;
    - evaluation reports;
    - `candidate-manifest.json`;
    - `checksums.txt`.
@@ -77,7 +91,11 @@ or prior workbench installations.
 Record:
 
 - candidate workflow run ID, commit, version, and SHA-256;
-- `signtool verify /pa /v` output and timestamp result;
+- `signtool verify /pa /v /all` output and timestamp result for **both** the
+  installer and standalone `bsl-indexer.exe`;
+- allowed-signer policy check for both executables;
+- SBOM SHA-256 sidecar result and `release_profile=offline-mvp` with
+  `indexer_features=none`;
 - SmartScreen result with screenshot and text;
 - install and launch result without an elevation prompt;
 - `START_HERE.ps1` launch;
@@ -106,13 +124,72 @@ The workflow:
 
 1. proves the run was produced by `build-candidate.yml` in this repository;
 2. downloads its only non-expired release-candidate artifact;
-3. validates the candidate manifest, every SHA-256, Authenticode signer, and
-   RFC 3161 timestamp;
-4. proves the frozen commit is in `main`;
+3. validates the candidate manifest, exact asset and checksum-entry sets,
+   every SHA-256, both Authenticode signers, their RFC 3161 timestamps, the
+   repository-allowed signer policy at the candidate commit and at current
+   `origin/main`, the SBOM sidecar, and the SBOM indexer/lock/notice hashes
+   against the downloaded artifacts and the frozen blobs at the candidate
+   commit;
+4. proves the frozen commit is in `main` and checks that each downloaded
+   attribution file matches the exact corresponding Git blob at that commit;
 5. creates an annotated tag without force-updating an existing tag;
-6. publishes the exact downloaded files without compiling or signing again.
+6. publishes the exact downloaded files without compiling, generating
+   evidence, or signing again.
 
-Existing GitHub Releases are never overwritten by this workflow.
+Existing GitHub Releases are never overwritten by this workflow. Earlier
+candidate artifacts that lack any of the three named attribution files cannot
+be published by this contract; build and verify a new candidate instead.
+
+## Allowed signer identity and standalone executable
+
+`release/allowed-signers.json` is the repository-controlled list of expected
+`subject`, `issuer`, and `thumbprint` values. It starts empty and therefore
+fails closed; it is populated only from the maintainer-approved real
+code-signing certificate. It is deliberately separate from
+`candidate-manifest.json`: `build-candidate.yml` and `publish-verified.yml`
+use `scripts/release_signer_policy.ps1` to check the actual
+`Get-AuthenticodeSignature` result against the policy. Before invoking
+`signtool`, the build resolves the requested certificate from the protected
+Windows certificate store and checks its subject, issuer and thumbprint
+against that policy. The publisher reads the policy from the candidate commit,
+not from the downloaded manifest, and also requires that the current
+`origin/main` policy still allows both actual signatures.
+
+The standalone `bsl-indexer.exe` is signed before it is packaged, and the
+installer is signed after packaging. Both signatures, timestamps, and the
+allowed signer identity are checked before publication. The full procedure,
+including revocation, is in `docs/RELEASE_SIGNING_AND_REVOCATION.md`.
+
+## Offline MVP feature set and release evidence
+
+`configs/offline-mvp-release.json` fixes the offline MVP build to the default
+`bsl-indexer` feature set (`indexer_features=[]`, Windows x64 target). Both
+CI and the signed-candidate workflow use
+`cargo build --release --locked -p bsl-indexer --no-default-features`.
+Optional `enrichment` is not automatically enabled; any future enabled feature
+needs a separately reviewed profile, SBOM, signing, and acceptance cycle.
+
+`scripts/generate_rust_notices.py` records declared Rust package licenses and
+actual license-file hashes for the exact `cargo tree` `normal,build` selection.
+It verifies every selected name/version/source/checksum against the actual
+`Cargo.lock`; packages in the wider metadata-only non-dev closure are recorded
+separately with `selected=false`, never counted as selected notices. Packages
+whose declared license has no actual license text file are recorded as
+`license_text_status=missing`; TEST-ONLY CI may explicitly pass
+`--allow-incomplete-license-text`, while production candidate generation and SBOM
+verification fail closed on that state.
+
+The wheelhouse's `THIRD_PARTY_PYTHON.json` and `THIRD_PARTY_NOTICES.txt` stay
+the Python source of truth. `scripts/generate_release_sbom.py` builds a
+timestamp-free deterministic CycloneDX 1.5 SBOM from those two inventories
+and the actual wheelhouse manifest, then writes and verifies its SHA-256
+sidecar. The installer carries `THIRD_PARTY_RUST.json`, `THIRD_PARTY_RUST.txt`,
+`RELEASE_SBOM.cdx.json`, and `RELEASE_SBOM.cdx.json.sha256` under
+`release-evidence/` when built with `-RequireReleaseEvidence`.
+`scripts/verify_release_evidence.py` rechecks, without building or signing,
+the SBOM indexer/lock/profile and Rust/Python notice hashes against candidate
+artifacts and Git blobs at the frozen candidate commit; the publisher runs it
+before publication.
 
 ## Parallel hardening
 
@@ -124,7 +201,8 @@ and clean-Windows verification.
 The first hardening slice is:
 
 1. make mypy blocking in measured increments;
-2. add pinned dependency audits and CycloneDX SBOM artifacts;
+2. extend the offline-MVP CycloneDX SBOM work with a pinned dependency audit
+   and broader compliance review;
 3. record coverage baselines before setting percentage targets;
 4. classify production `unwrap()` and `expect()` calls, using `INVARIANT`
    comments only where a panic is demonstrably unreachable;

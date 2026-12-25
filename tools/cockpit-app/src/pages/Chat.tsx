@@ -16,6 +16,10 @@ type DisplayTurn = {
   toolName?: string;
 };
 
+// This is a release gate, not an end-user toggle. The backend independently
+// refuses external chat until trusted fixture provenance/authorization exists.
+const EXTERNAL_CHAT_AVAILABLE = false;
+
 const SUGGESTIONS_RU = [
   "Где считается сумма в документе продажи?",
   "Какие объекты связаны с контрагентами?",
@@ -53,7 +57,7 @@ export function Chat() {
 
   async function send(text: string) {
     const trimmed = text.trim();
-    if (!trimmed || busy) return;
+    if (!EXTERNAL_CHAT_AVAILABLE || !trimmed || busy) return;
     const userTurn: DisplayTurn = { id: newId(), role: "user", text: trimmed };
     const nextHistory: api.ChatMessage[] = [
       ...history,
@@ -92,8 +96,8 @@ export function Chat() {
         ...prev,
         { role: "assistant", content: response.finalText },
       ]);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+    } catch {
+      const message = t("chat.requestFailed");
       toast.error(message);
       setTurns((prev) => [
         ...prev,
@@ -122,7 +126,7 @@ export function Chat() {
         title={t("chat.title", "Chat")}
         description={t(
           "chat.description",
-          "Talk to a local AI assistant. The model can search the indexed 1C dump and answer with file references.",
+          "External AI chat is blocked pending security approval.",
         )}
       />
 
@@ -136,7 +140,7 @@ export function Chat() {
             <CardDescription>
               {t(
                 "chat.apiHint",
-                "Configure the API key in Settings → AI. The model can call 1c-code-index, 1c-skills, 1c-help-index.",
+                "External AI chat is blocked. Use local/offline Workbench instead.",
               )}
             </CardDescription>
           </CardHeader>
@@ -153,7 +157,7 @@ export function Chat() {
                   <p className="max-w-md text-sm">
                     {t(
                       "chat.empty",
-                      "Задайте вопрос по выгрузке 1С. Например: «Где считается сумма в документе продажи?»",
+                      "External AI chat is blocked. Offline report workflows remain available.",
                     )}
                   </p>
                   <div className="grid w-full max-w-2xl grid-cols-1 gap-2 sm:grid-cols-2">
@@ -163,14 +167,14 @@ export function Chat() {
                         variant="outline"
                         className="h-auto whitespace-normal text-left text-sm"
                         onClick={() => send(s)}
-                        disabled={busy}
+                        disabled={!EXTERNAL_CHAT_AVAILABLE || busy}
                       >
                         {s}
                       </Button>
                     ))}
                   </div>
                   <p className="mt-2 text-xs">
-                    {t("chat.noApi", "API key not configured?")}{" "}
+                    {t("chat.noApi", "No provider requests are sent.")}{" "}
                     <Link to="/settings" className="underline">
                       {t("chat.openSettings", "Open Settings → AI")}
                     </Link>
@@ -213,7 +217,7 @@ export function Chat() {
                       void send(input);
                     }
                   }}
-                  disabled={busy}
+                  disabled={!EXTERNAL_CHAT_AVAILABLE || busy}
                 />
                 {busy ? (
                   <Button
@@ -228,7 +232,7 @@ export function Chat() {
                 ) : (
                   <Button
                     type="submit"
-                    disabled={!input.trim()}
+                    disabled={!EXTERNAL_CHAT_AVAILABLE || !input.trim()}
                     aria-label={t("chat.send", "Отправить")}
                   >
                     <Send className="h-4 w-4" />

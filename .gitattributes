@@ -3,7 +3,21 @@
 # Exclude target/ from language stats and diffs
 tools/code-index-mcp/target/** linguist-generated=true diff=bin
 
-# Cargo.lock is a derived file (but pinned for reproducible builds)
-tools/code-index-mcp/Cargo.lock linguist-generated=true
+# Release evidence hashes exact frozen Git bytes across checkout environments.
+tools/code-index-mcp/Cargo.lock text eol=lf linguist-generated=true
+requirements-production.lock text eol=lf
+configs/offline-mvp-release.json text eol=lf
 
 # Vendored skill trees have their own .gitattributes; keep our overrides last
+
+# SHA-256 входных паспортных фикстур считается по точным байтам с LF.
+tests/fixtures/**/*.json text eol=lf
+tests/fixtures/**/*.md text eol=lf
+demo-showcase/passport-review/**/*.json text eol=lf
+demo-showcase/passport-review/**/*.md text eol=lf
+
+# Qualified synthetic freeze binds source bytes across platforms.
+tests/fixtures/passport-demo-dump/** text eol=lf
+
+# Preserve the native dependency resolution exactly on Windows and Linux.
+tools/cockpit-app/src-tauri/Cargo.lock text eol=lf linguist-generated=true

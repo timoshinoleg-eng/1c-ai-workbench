@@ -1,0 +1,34 @@
+{
+  "status": "PASS",
+  "live": true,
+  "replay": false,
+  "capture_commit": "4902b6cb5c83b863dcddde5f0a16ef6c59c25636",
+  "indexer_source_sha": "1149e50b43ceac653a499b72bd52bc6ad089c631",
+  "indexer_sources_match_requested_sha": true,
+  "binary": "bsl-indexer",
+  "binary_sha256": "a0511fe81884c4c75f049186656640bc13246a4b0bae820bfd4b1314a99d2b3d",
+  "binary_origin": "built-from-1149e50-linux-release",
+  "binary_version": "code-index 0.45.0",
+  "code_index_home": "temporary isolated directory",
+  "language": "bsl",
+  "command": [
+    "bsl-indexer",
+    "serve",
+    "--config",
+    "<CODE_INDEX_HOME>/daemon.toml",
+    "--transport",
+    "stdio"
+  ],
+  "serve_invocation": "bsl-indexer serve --config <CODE_INDEX_HOME>/daemon.toml --transport stdio",
+  "etalon_recorded_before_tool_call": true,
+  "first_tools_list": "tools-list.stdio.json",
+  "control_response": "grep_code.control.stdio.json",
+  "log": [
+    "isolated daemon ready",
+    "first tools/list: bsl_sql, find_data_path, find_path, find_path_bsl, find_references, find_symbol, get_call_tree, get_callees, get_callers, get_class, get_data_links, get_event_subscriptions, get_file_summary, get_form_handlers, get_function, get_imports, get_object_profile, get_object_structure, get_register_writers, get_stats, grep_body, grep_code, grep_text, health, list_files, read_file, search_class, search_function, search_terms, search_text, stat_file",
+    "posting_map отсутствует в первом tools/list",
+    "control arguments: {\"repo\": \"onec\", \"regex\": \"Движения\\\\.ОстаткиПроб\\\\.Записывать\", \"path_glob\": \"Documents/ПеремещениеПроб/Ext/ObjectModule.bsl\"}",
+    "owned daemon and stdio stopped"
+  ],
+  "real_20_question_benchmark": "NOT_RUN"
+}

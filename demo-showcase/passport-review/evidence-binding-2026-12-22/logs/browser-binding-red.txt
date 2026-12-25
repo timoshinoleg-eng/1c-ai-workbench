@@ -1,0 +1,12 @@
+
+> workbench-desktop-offline-review@0.0.0 test:browser
+> node tests/review-browser.js
+
+locator.waitFor: Timeout 30000ms exceeded.
+Call log:
+[2m  - waiting for locator('#binding-status').filter({ hasText: 'SHA-256 совпал' }) to be visible[22m
+
+    at importNormal (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-browser.js:50:79)
+    at async C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-browser.js:84:5 {
+  name: 'TimeoutError'
+}
