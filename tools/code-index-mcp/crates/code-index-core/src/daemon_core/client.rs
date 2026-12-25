@@ -36,22 +36,18 @@ pub fn runtime_info() -> Option<RuntimeInfo> {
 pub fn daemon_unavailable_hint() -> String {
     match super::paths::runtime_info_file() {
         Ok(path) => format!(
-            "Демон не найден: отсутствует runtime-info файл {}. \
+            "Демон индекса остановлен или не запущен: нет рабочего файла {}. \
              CODE_INDEX_HOME = {}. \
-             Проверьте: (1) демон запущен — `code-index daemon run`; \
-             (2) демон и этот процесс используют ОДИН CODE_INDEX_HOME. \
-             Частая причина: GUI-клиент (VS Code/Continue/Cline) на Linux/macOS не читает ~/.bashrc, \
-             поэтому serve не видит CODE_INDEX_HOME из шелла — задайте его тем же абсолютным путём, \
-             что у демона, в секции \"env\" MCP-конфигурации клиента.",
+             Следующий шаг: закройте сессию OpenCode и снова откройте её из каталога workbench, \
+             чтобы serve --path поднял демон с language = \"bsl\". \
+             Если файла индекса нет, сначала выполните scripts\\04_index_1c_dump.ps1.",
             path.display(),
             std::env::var(super::paths::HOME_ENV).unwrap_or_else(|_| "<не задана>".to_string()),
         ),
         Err(_) => format!(
-            "Демон не найден: переменная окружения {} не задана для этого процесса. \
-             Задайте её тем же абсолютным путём, что у демона. Для GUI-клиентов \
-             (VS Code/Continue/Cline) на Linux/macOS — в секции \"env\" MCP-конфигурации, \
-             т.к. ~/.bashrc к ним не применяется. Пример: \"env\": {{ \"{}\": \"/home/you/code-index\" }}.",
-            super::paths::HOME_ENV,
+            "Демон индекса не запущен: переменная {} не задана для этого процесса. \
+             Следующий шаг: задайте CODE_INDEX_HOME в конфигурации OpenCode на generated\\code-index-home \
+             и снова откройте сессию из каталога workbench.",
             super::paths::HOME_ENV,
         ),
     }

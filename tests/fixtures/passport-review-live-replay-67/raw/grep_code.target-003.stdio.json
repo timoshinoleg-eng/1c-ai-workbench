@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":12,"result":{"content":[{"type":"text","text":"{\"result\":{\"files\":{\"CommonModules/ПроведениеПоПодписке/Ext/Module.bsl\":[\"2:     Движение = Источник.Движения.ОстаткиПроб.Добавить();\",\"3:     Выполнить(ИмяМетода);\"]},\"limit\":100,\"shown\":2,\"truncated\":false}}"}],"isError":false}}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mdclass:EventSubscription xmlns:mdclass="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="cccccccc-cccc-cccc-cccc-ccccccccc107">
+  <name>ПроверкаВложенногоТипа</name>
+  <source><types>DefinedType.ВложенныйПроверяемыйДокумент</types></source>
+  <event>Posting</event>
+  <handler>CommonModule.ПроверкаДокументовСервер.ВторойОбработчик</handler>
+</mdclass:EventSubscription>

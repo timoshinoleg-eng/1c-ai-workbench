@@ -45,7 +45,13 @@ pub struct EventSubscription {
     pub handler_proc: String,
     /// Источники: типы объектов, к которым привязана подписка.
     /// Полные строки как в XML (`cfg:DocumentRef.РеализацияТоваровУслуг`).
+    /// Object и Ref НЕ нормализуются друг в друга.
     pub sources: Vec<String>,
+    /// Подмножество `sources`, пришедшее через `<v8:TypeSet>`
+    /// (обычно `cfg:DefinedType.<Имя>`). Нужно, чтобы ответ различал
+    /// matched_via="type_set" и matched_via="defined_type" (прямой
+    /// `<v8:Type>cfg:DefinedType.…</v8:Type>`).
+    pub type_sets: Vec<String>,
 }
 
 /// Нормализует имя события подписки к русскому виду (как в конфигураторе 1С).
@@ -83,6 +89,7 @@ pub fn parse_event_subscription_xml(content: &str) -> Result<Option<EventSubscri
     let mut event_value: Option<String> = None;
     let mut handler_value: Option<String> = None;
     let mut sources: Vec<String> = Vec::new();
+    let mut type_sets: Vec<String> = Vec::new();
     let mut in_subscription = false;
 
     loop {
@@ -137,6 +144,14 @@ pub fn parse_event_subscription_xml(content: &str) -> Result<Option<EventSubscri
                             sources.push(value);
                         }
                     }
+                    "TypeSet" => {
+                        // <v8:TypeSet>cfg:DefinedType.<Имя></v8:TypeSet> —
+                        // источник задан определяемым типом; раньше терялся.
+                        if tag_stack.iter().any(|t| t == "Source") {
+                            type_sets.push(value.clone());
+                            sources.push(value);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -172,6 +187,7 @@ pub fn parse_event_subscription_xml(content: &str) -> Result<Option<EventSubscri
         handler_module: module,
         handler_proc: proc_,
         sources,
+        type_sets,
     }))
 }
 
@@ -227,6 +243,35 @@ mod tests {
             .sources
             .iter()
             .any(|s| s.contains("РеализацияТоваровУслуг")));
+    }
+
+    #[test]
+    fn parses_type_set_and_defined_type_sources_preserving_object_vs_ref() {
+        let xml = r#"<?xml version="1.0"?>
+<MetaDataObject xmlns:v8="http://v8.1c.ru/8.3/data/core">
+  <EventSubscription><Properties>
+    <Name>Sub</Name>
+    <Source><Type>
+      <v8:TypeSet>cfg:DefinedType.ДокументыПродажи</v8:TypeSet>
+      <v8:Type>cfg:DefinedType.ПрямойТип</v8:Type>
+      <v8:Type>cfg:DocumentObject.ЗаказКлиента</v8:Type>
+      <v8:Type>cfg:DocumentRef.ЗаказКлиента</v8:Type>
+    </Type></Source>
+    <Event>OnWrite</Event><Handler>Mod.Proc</Handler>
+  </Properties></EventSubscription>
+</MetaDataObject>"#;
+        let sub = parse_event_subscription_xml(xml).unwrap().unwrap();
+        assert_eq!(sub.sources.len(), 4);
+        assert_eq!(
+            sub.type_sets,
+            vec!["cfg:DefinedType.ДокументыПродажи".to_string()]
+        );
+        assert!(sub
+            .sources
+            .contains(&"cfg:DocumentObject.ЗаказКлиента".to_string()));
+        assert!(sub
+            .sources
+            .contains(&"cfg:DocumentRef.ЗаказКлиента".to_string()));
     }
 
     #[test]

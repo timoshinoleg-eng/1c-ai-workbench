@@ -139,7 +139,7 @@ impl IndexTool for FindPathBslTool {
                             'call_type', call_type
                         ))
                     FROM proc_call_graph
-                    WHERE repo = ?1 AND caller_proc_key = ?2
+                    WHERE repo = ?1 AND caller_proc_key = ?2 AND call_type != 'form_event_declared'
                     UNION ALL
                     SELECT
                         COALESCE(pcg.callee_proc_key, pcg.callee_proc_name),
@@ -158,7 +158,7 @@ impl IndexTool for FindPathBslTool {
                     JOIN proc_call_graph pcg
                       ON pcg.repo = ?1
                      AND pcg.caller_proc_key = w.cur_link
-                    WHERE w.depth < ?3
+                    WHERE w.depth < ?3 AND pcg.call_type != 'form_event_declared'
                 )
                 SELECT path_json FROM walk
                 WHERE cur_link = ?4
