@@ -149,7 +149,7 @@ Assert-True ($launcherText.Contains('ContainsKey("Pattern")')) "Лаунчер �
 
 # The default comes from the user-visible contract, not brittle Python-source
 # formatting. Assert the runtime run.json field against it.
-$generalPattern = "Движения|Регистры|Выполнить|Вычислить"
+$generalPattern = "(?i:Движения|Регистры|Выполнить|Вычислить)"
 
 function Read-RawGrepResponses([string]$OutputRoot) {
   $raw = Join-Path $OutputRoot "raw"

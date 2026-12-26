@@ -29,8 +29,8 @@ try {
 
 * at_ns — монотонные часы процесса. elapsed_ns — включённое время, наносекунды.
   Сопоставляйте start с return/complete либо error по вложенности. Не суммируйте
-  пересекающиеся интервалы. Например, verify включает _load_baseline, scan_snapshot,
-  проверку путей и при квалификации _capture с ещё одним scan_snapshot.
+  пересекающиеся интервалы. Например, verify включает `_load_baseline`, `scan_snapshot`,
+  проверку путей и при квалификации `_capture` с ещё одним `scan_snapshot`.
   Разница после вычитания прямых дочерних фаз включает сравнение и сериализацию
   манифеста. check_links включает verify, finalize включает свежий check_links.
 * live/limits содержит daemon_seconds и rpc_seconds. Эти бюджеты действуют
