@@ -1,0 +1,151 @@
+Проверка связи findings/link-check и офлайн-просмотра
+Дата: 2026-12-22
+Рабочий каталог: корень репозитория
+Среда: Windows, .venv/Scripts/python, Node.js v24.21.0, npm 11.12.1,
+Playwright 1.58.2, Chromium 145.0.7632.6 (headless)
+
+1. RED: новые Python-регрессии против кода до реализации контракта
+
+.venv/Scripts/python -m pytest tests/test_passport_links.py tests/test_passport_review_materials.py -q
+
+Фактический результат: 2 failed, 36 passed.
+Причины: повторное чтение findings.json и отсутствие findings_sha256.
+Полный вывод: python-contract-red.txt
+
+2. GREEN: контракт SHA-256 после реализации
+
+.venv/Scripts/python -m pytest tests/test_passport_links.py tests/test_passport_import.py tests/test_document_passport.py tests/test_passport_review_materials.py -q
+
+Фактический результат: 55 passed in 3.12s.
+Полный вывод: python-contract-green.txt
+
+3. RED: новые JavaScript-регрессии против исходного экрана PR #40
+
+cd prototypes/workbench-desktop
+npm test
+
+Фактический результат: 21 tests, 12 passed, 9 failed.
+Причины: отсутствие Review.findingsBinding и отклонения невалидного хеша.
+Полный вывод: javascript-binding-red.txt
+
+Промежуточный layout RED после первой реализации: 20 passed, 1 failed;
+сообщение неоднозначного владельца было скрыто общим предупреждением.
+Полный вывод: javascript-layout-red.txt
+
+4. RED: браузерное ожидание против исходного экрана PR #40
+
+PLAYWRIGHT_BROWSERS_PATH=0 npm run test:browser
+
+Фактический результат: Timeout 30000ms, отсутствует #binding-status.
+Полный вывод: browser-binding-red.txt
+
+5. GREEN после интеграции экрана
+
+npm test
+PLAYWRIGHT_BROWSERS_PATH=0 npm run test:browser
+
+Фактический результат JavaScript: 21 passed, 0 failed.
+Фактический результат браузера: PASS для связанной пары, legacy,
+altered/reordered/mixed runs, invalid/unavailable SHA-256, ambiguous owner,
+draft subscription, UTF-8, LF/CRLF, keyboard, clipboard fallback, offline, 900x640.
+Полные выводы: javascript-binding-green.txt, browser-green.txt
+
+6. Свежий публичный replay; команды выполнены из корня репозитория
+
+.venv/Scripts/python scripts/33_collect_passport_review.py \
+  --document Document.ПеремещениеПроб \
+  --export-root tests/fixtures/passport-demo-dump \
+  --saved-responses demo-showcase/passport-review/evidence-binding-2026-12-22/replay-input \
+  --snapshot-id evidence-binding-2026-12-22 \
+  --snapshot-date 2026-12-22 \
+  --output demo-showcase/passport-review/evidence-binding-2026-12-22/replay
+
+Фактический результат: exit 0;
+Неподтверждённые материалы сохранены: demo-showcase\passport-review\evidence-binding-2026-12-22\replay
+mode=saved-mcp; 14 findings; 14 draft; automatic_confirmations=0.
+SHA-256 findings.json:
+bc7fa6a37993337fe4e86ac977a48c65c1aef9218ea2c45aee98a3b3671c67e9
+link-check.json.findings_sha256: тот же хеш.
+Полный вывод: replay.txt
+
+7. Второй реальный replay из тех же входов
+
+.venv/Scripts/python scripts/33_collect_passport_review.py \
+  --document Document.ПеремещениеПроб \
+  --export-root tests/fixtures/passport-demo-dump \
+  --saved-responses demo-showcase/passport-review/evidence-binding-2026-12-22/replay-input \
+  --snapshot-id evidence-binding-other-2026-12-22 \
+  --snapshot-date 2026-12-22 \
+  --output demo-showcase/passport-review/evidence-binding-2026-12-22/replay-other
+
+Фактический результат: exit 0;
+Неподтверждённые материалы сохранены: demo-showcase\passport-review\evidence-binding-2026-12-22\replay-other
+SHA-256 findings.json:
+88b5813081294622d148e2166e7671e1e8acc490802aac6c7e7391e98307b44e
+link-check.json.findings_sha256: тот же хеш.
+Полный вывод: replay-other.txt
+
+8. Проверка точных байтов и связи отчёта
+
+.venv/Scripts/python -c "from pathlib import Path; import hashlib,json; p=Path('demo-showcase/passport-review/evidence-binding-2026-12-22/replay'); b=(p/'findings.json').read_bytes(); f=json.loads(b); r=json.loads((p/'link-check.json').read_bytes()); print('findings_count='+str(len(f['findings']))); print('draft_count='+str(sum(x['status']=='draft' for x in f['findings']))); print('actual='+hashlib.sha256(b).hexdigest()); print('report='+r['findings_sha256']); print('matched='+str(hashlib.sha256(b).hexdigest()==r['findings_sha256']))"
+
+Фактический результат:
+findings_count=14
+draft_count=14
+actual=bc7fa6a37993337fe4e86ac977a48c65c1aef9218ea2c45aee98a3b3671c67e9
+report=bc7fa6a37993337fe4e86ac977a48c65c1aef9218ea2c45aee98a3b3671c67e9
+matched=True
+
+9. Прямой импорт свежих replay и смешение двух реальных запусков
+
+PLAYWRIGHT_BROWSERS_PATH=0 npm --prefix prototypes/workbench-desktop run test:browser
+
+Фактический результат: PASS browser: bound pair, fresh public replay,
+real mixed replays, legacy, altered/reordered/mixed runs,
+invalid/unavailable SHA-256, ambiguous owner, draft subscription, UTF-8,
+LF/CRLF, keyboard, clipboard fallback, offline, 900x640.
+Полный вывод: browser-replay.txt
+
+10. Финальный полный прогон
+
+.venv/Scripts/python -m pytest tests/test_passport_links.py tests/test_passport_import.py tests/test_document_passport.py tests/test_passport_review_materials.py -q
+npm --prefix prototypes/workbench-desktop test
+PLAYWRIGHT_BROWSERS_PATH=0 npm --prefix prototypes/workbench-desktop run test:browser
+
+Фактический результат: exit 0 для всей последовательности;
+55 passed in 2.85s;
+21 passed, 0 failed;
+PASS browser с fresh public replay и real mixed replays.
+Полный вывод: final-tests.txt
+
+NOT_RUN: Live Windows, живая 1С/Конфигуратор, физическое окно и чтение
+содержимого системного буфера. Браузерные проверки выполнены в headless Chromium
+через file://; внешних HTTP(S)-запросов не зарегистрировано.
+
+11. RED: пять асинхронных гонок на коде 332b1b8
+
+PLAYWRIGHT_BROWSERS_PATH=0 node --test prototypes/workbench-desktop/tests/review-async-browser.js
+
+Фактический результат: 5 tests, 0 passed, 5 failed.
+Воспроизведены: matched устаревшего digest A на изменённом B, победа старого
+отчёта при обратном завершении, прежние положительные статусы во время импорта,
+победа старого чтения findings и очистка новой ошибки устаревшим digest.
+Полный вывод: browser-async-red.txt
+
+12. GREEN: поколения импорта и согласованная пара findings/bytes
+
+PLAYWRIGHT_BROWSERS_PATH=0 node --test prototypes/workbench-desktop/tests/review-async-browser.js
+
+Фактический результат: 5 passed, 0 failed.
+Полный вывод: browser-async-green.txt
+
+13. Финальный JS и браузерный прогон после исправления гонок
+
+npm --prefix prototypes/workbench-desktop test
+PLAYWRIGHT_BROWSERS_PATH=0 npm --prefix prototypes/workbench-desktop run test:browser
+
+Фактический результат: exit 0 для всей последовательности;
+21 core JS tests passed, 0 failed;
+исходный browser scenario PASS;
+5 async browser tests passed, 0 failed.
+Полный вывод: async-final-tests.txt

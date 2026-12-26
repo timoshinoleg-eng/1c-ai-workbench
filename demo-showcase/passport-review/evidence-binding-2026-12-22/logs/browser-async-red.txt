@@ -1,0 +1,110 @@
+✖ stale digest cannot bind report A to changed findings B (1692.9376ms)
+✖ last report selection wins when digests finish in reverse order (826.6318ms)
+✖ pending report import removes previous positive statuses (770.8905ms)
+✖ last findings selection wins when file reads finish in reverse order (776.1412ms)
+✖ findings error reset survives a stale report digest (770.1256ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 0
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 23234.2054
+
+✖ failing tests:
+
+test at prototypes\workbench-desktop\tests\review-async-browser.js:102:1
+✖ stale digest cannot bind report A to changed findings B (1692.9376ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+
+  + 'Привязка артефактов: SHA-256 совпал'
+  - 'Привязка артефактов: отчёт не загружен'
+                          ^
+
+      at TestContext.<anonymous> (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-async-browser.js:116:12)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Привязка артефактов: SHA-256 совпал',
+    expected: 'Привязка артефактов: отчёт не загружен',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at prototypes\workbench-desktop\tests\review-async-browser.js:126:1
+✖ last report selection wins when digests finish in reverse order (826.6318ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /report-b\.json/. Input:
+
+  'report-a.json · SHA-256 совпал'
+
+      at TestContext.<anonymous> (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-async-browser.js:141:12)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'report-a.json · SHA-256 совпал',
+    expected: /report-b\.json/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at prototypes\workbench-desktop\tests\review-async-browser.js:150:1
+✖ pending report import removes previous positive statuses (770.8905ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+
+  + 'Текст: совпадение в связанном отчёте'
+  - 'Текст: отчёт не применён'
+            ^
+
+      at assertReportNotApplied (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-async-browser.js:96:10)
+      at async TestContext.<anonymous> (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-async-browser.js:162:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Текст: совпадение в связанном отчёте',
+    expected: 'Текст: отчёт не применён',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at prototypes\workbench-desktop\tests\review-async-browser.js:173:1
+✖ last findings selection wins when file reads finish in reverse order (776.1412ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /ПОДМЕНЁННАЯ ЦИТАТА/. Input:
+
+  'Движения.ОстаткиТоваров.Записывать = Истина;\n' +
+    'Движение = Движения.ОстаткиТоваров.Добавить();\n' +
+    'Движение.Период = Дата;\n' +
+    'Движения.ОстаткиТоваров.Записать();'
+
+      at TestContext.<anonymous> (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-async-browser.js:186:12)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Движения.ОстаткиТоваров.Записывать = Истина;\nДвижение = Движения.ОстаткиТоваров.Добавить();\nДвижение.Период = Дата;\nДвижения.ОстаткиТоваров.Записать();',
+    expected: /ПОДМЕНЁННАЯ ЦИТАТА/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at prototypes\workbench-desktop\tests\review-async-browser.js:195:1
+✖ findings error reset survives a stale report digest (770.1256ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+  false !== true
+
+      at TestContext.<anonymous> (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-async-browser.js:214:12)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
