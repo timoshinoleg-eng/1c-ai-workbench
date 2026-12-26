@@ -944,6 +944,39 @@ async fn find_path_not_through_declared_form_event() {
     );
 }
 
+#[tokio::test]
+async fn find_path_not_through_override_declarations() {
+    let (_tmp, storage) = fresh_storage();
+    {
+        let s = storage.get().await.unwrap();
+        s.conn()
+            .execute(
+                "INSERT INTO proc_call_graph (repo, caller_proc_key, callee_proc_name, call_type) \
+                 VALUES (?, 'A', 'B', 'direct'), (?, 'B', 'C', 'extension_override'), \
+                 (?, 'B', 'D', 'extension_override_declared')",
+                params![REPO, REPO, REPO],
+            )
+            .unwrap();
+    }
+    for (from, to, expected) in [
+        ("A", "B", true),
+        ("B", "C", false),
+        ("A", "C", false),
+        ("B", "D", false),
+        ("A", "D", false),
+    ] {
+        let res = run_tool(
+            &FindPathBslTool,
+            &storage,
+            serde_json::json!({"repo": REPO, "from": from, "to": to, "max_depth": 3}),
+        )
+        .await;
+        assert_eq!(res["found"].as_bool(), Some(expected), "{from} -> {to}: {res}");
+        assert_eq!(res["execution_proven"].as_bool(), Some(false));
+        assert_eq!(res["complete"].as_bool(), Some(false));
+    }
+}
+
 // ── search_terms (этап 5a) ────────────────────────────────────────────────
 
 /// Хелпер: засеять `procedure_enrichment` тремя записями для тестов.

@@ -42,7 +42,8 @@ impl IndexTool for FindPathBslTool {
          голым именем для нерезолвленных листьев. Возвращает первый найденный \
          путь (BFS) длиной до max_depth (по умолчанию 3) — массив рёбер с \
          caller/callee/callee_key/call_type. Пустой массив, если пути нет. \
-         BSL-вариант (с call_type) универсального find_path. \
+         Только статические связи; непроверенные декларации перехватов/обработчиков исключены. \
+         Отсутствие пути не доказывает отсутствие вызова. BSL-вариант (с call_type) универсального find_path. \
          For BSL/1C repositories only."
     }
 
@@ -139,7 +140,7 @@ impl IndexTool for FindPathBslTool {
                             'call_type', call_type
                         ))
                     FROM proc_call_graph
-                    WHERE repo = ?1 AND caller_proc_key = ?2 AND call_type != 'form_event_declared'
+                    WHERE repo = ?1 AND caller_proc_key = ?2 AND call_type NOT IN ('form_event_declared', 'extension_override', 'extension_override_declared')
                     UNION ALL
                     SELECT
                         COALESCE(pcg.callee_proc_key, pcg.callee_proc_name),
@@ -158,7 +159,7 @@ impl IndexTool for FindPathBslTool {
                     JOIN proc_call_graph pcg
                       ON pcg.repo = ?1
                      AND pcg.caller_proc_key = w.cur_link
-                    WHERE w.depth < ?3 AND pcg.call_type != 'form_event_declared'
+                    WHERE w.depth < ?3 AND pcg.call_type NOT IN ('form_event_declared', 'extension_override', 'extension_override_declared')
                 )
                 SELECT path_json FROM walk
                 WHERE cur_link = ?4
@@ -179,6 +180,8 @@ impl IndexTool for FindPathBslTool {
                         "to": to,
                         "found": true,
                         "path": path,
+                        "complete": false,
+                        "execution_proven": false,
                     })
                 }
                 Err(rusqlite::Error::QueryReturnedNoRows) => json!({
@@ -186,6 +189,8 @@ impl IndexTool for FindPathBslTool {
                     "to": to,
                     "found": false,
                     "path": [],
+                    "complete": false,
+                    "execution_proven": false,
                     "max_depth": max_depth,
                 }),
                 Err(e) => json!({"error": format!("database error: {}", e)}),

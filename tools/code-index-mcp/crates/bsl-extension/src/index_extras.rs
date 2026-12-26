@@ -1851,13 +1851,10 @@ fn build_call_graph(conn: &rusqlite::Connection) -> Result<()> {
         }
     }
 
-    // ── extension_override: перехваты расширений (&Перед/&После/&Вместо) ──
-    // Данные уже в functions.override_type/override_target (заполняет парсер
-    // bsl::extract_override_info при core-индексации) — отдельный парсер CFE НЕ
-    // нужен. Ребро: вызов БАЗОВОГО метода (override_target) достигает
-    // реализации-перехватчика (имя функции-перехватчика). По голому имени — как
-    // direct-рёбра (общий предел резолва, этап 4e). Так `find_path_bsl` проходит
-    // «сквозь &Вместо»: путь до базового метода продолжается в перехватчик.
+    // ── extension_override: статические декларации перехватов ──
+    // Голые имена не доказывают владельца, конкретный модуль или исполнение.
+    // Full и incremental пока хранят декларации для совместимости;
+    // find_path_bsl исключает их из обхода.
     let override_count = conn.execute(
         "INSERT OR IGNORE INTO proc_call_graph \
          (repo, caller_proc_key, callee_proc_name, call_type) \
