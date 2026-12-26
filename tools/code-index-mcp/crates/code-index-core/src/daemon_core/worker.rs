@@ -180,23 +180,22 @@ pub fn run_worker(
         //       apply_schema_extensions: иначе CREATE INDEX по новой колонке
         //       рвёт DDL-батч на БД, созданной старым бинарником.
         if let Err(e) = proc.migrate_schema(storage.conn()) {
-            eprintln!(
-                "[worker:{}] migrate_schema ('{}') упал: {}",
-                path.display(),
-                proc.name(),
-                e
-            );
+            tokio_block_on(async {
+                state
+                    .set_error(&path, format!("proc.migrate_schema: {e}"))
+                    .await;
+            });
+            return;
         }
         let exts = proc.schema_extensions();
         if !exts.is_empty() {
             if let Err(e) = storage.apply_schema_extensions(exts) {
-                eprintln!(
-                    "[worker:{}] apply_schema_extensions ('{}') упал: {}. \
-                     Базовая индексация продолжится, но extension-tools могут не работать.",
-                    path.display(),
-                    proc.name(),
-                    e
-                );
+                tokio_block_on(async {
+                    state
+                        .set_error(&path, format!("storage.apply_schema_extensions: {e}"))
+                        .await;
+                });
+                return;
             } else {
                 eprintln!(
                     "[worker:{}] schema_extensions процессора '{}' применены ({} DDL)",
@@ -217,9 +216,10 @@ pub fn run_worker(
     let parse_collector = resolved_processor
         .as_ref()
         .and_then(|proc| proc.parse_collector());
+    let recovering = storage.index_unfinished().unwrap_or(true);
     let indexer_result = {
         let mut indexer = Indexer::with_config(&mut storage, index_config.clone());
-        indexer.full_reindex_with_collector(&path, false, parse_collector.as_deref())
+        indexer.stage_reindex(&path, false, parse_collector.as_deref())
     };
     let (reindex_indexed, reindex_deleted) = match indexer_result {
         Ok(result) => {
@@ -261,7 +261,8 @@ pub fn run_worker(
         // минуты). Любое изменение данных, новая БД или пустые extras → полный
         // проход как раньше. Инкрементальные правки покрывает watcher-цикл через
         // index_extras_for_files.
-        let skip_extras = db_existed_before
+        let skip_extras = !recovering
+            && db_existed_before
             && reindex_indexed == 0
             && reindex_deleted == 0
             && proc.extras_present(&storage);
@@ -275,13 +276,10 @@ pub fn run_worker(
         } else {
             let t0 = std::time::Instant::now();
             if let Err(e) = proc.index_extras(&path, &mut storage) {
-                eprintln!(
-                    "[worker:{}] index_extras процессора '{}' упал: {}. \
-                     Базовая индексация при этом сохранена.",
-                    path.display(),
-                    proc.name(),
-                    e
-                );
+                tokio_block_on(async {
+                    state.set_error(&path, format!("index_extras: {e}")).await;
+                });
+                return;
             } else {
                 eprintln!(
                     "[worker:{}] index_extras (полный) процессора '{}' выполнен за {} мс",
@@ -295,13 +293,20 @@ pub fn run_worker(
 
     // 7. Если БД была новой и открылась в памяти — flush + reopen в disk.
     //    Если уже был disk — ничего делать не нужно, изменения уже на диске.
-    if !db_existed_before {
+    if let Err(e) = storage.finish_index_epoch() {
+        tokio_block_on(async {
+            state.set_error(&path, e.to_string()).await;
+        });
+        return;
+    }
+    if !db_existed_before && storage.conn().path().is_none_or(str::is_empty) {
         if let Err(e) = storage.flush_to_disk(&db_path) {
-            eprintln!(
-                "[worker:{}] предупреждение: flush_to_disk: {}",
-                path.display(),
-                e
-            );
+            tokio_block_on(async {
+                state
+                    .set_error(&path, format!("storage.flush_to_disk: {e}"))
+                    .await;
+            });
+            return;
         }
         drop(storage);
         storage = match Storage::open_file(&db_path) {
@@ -396,7 +401,7 @@ pub fn run_worker(
             break;
         }
 
-        let batch = match poll_batch(&rx, IDLE_POLL_MS, debounce_ms, batch_ms) {
+        let mut batch = match poll_batch(&rx, IDLE_POLL_MS, debounce_ms, batch_ms) {
             Ok(Some(b)) => {
                 eprintln!("[worker:{}] batch: {} events", path.display(), b.len());
                 b
@@ -443,8 +448,24 @@ pub fn run_worker(
 
         let mut done = 0usize;
         let batch_len = batch.len();
-        for event in &batch {
-            apply_event(&mut storage, &path, event, &registry, max_code_file_size);
+        let mut evicted_binary = false;
+        for event in &mut batch {
+            match apply_event(&mut storage, &path, event, &registry, max_code_file_size) {
+                Ok(Some(binary)) => {
+                    // Extras must see a removal even though the path still exists.
+                    *event = FileEvent::Deleted(binary);
+                    evicted_binary = true;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    let _ = storage.conn().execute_batch("ROLLBACK");
+                    let _ = storage.begin_index_epoch();
+                    tokio_block_on(async {
+                        state.set_error(&path, format!("binary cleanup: {e}")).await;
+                    });
+                    return;
+                }
+            }
             done += 1;
             if done % 50 == 0 || done == batch_len {
                 tokio_block_on(async {
@@ -458,6 +479,14 @@ pub fn run_worker(
         let commit_ok = match storage.commit_batch() {
             Ok(()) => true,
             Err(e) => {
+                if evicted_binary {
+                    let _ = storage.conn().execute_batch("ROLLBACK");
+                    let _ = storage.begin_index_epoch();
+                    tokio_block_on(async {
+                        state.set_error(&path, format!("binary commit: {e}")).await;
+                    });
+                    return;
+                }
                 eprintln!("[worker:{}] commit_batch: {}", path.display(), e);
                 false
             }
@@ -493,12 +522,27 @@ pub fn run_worker(
                         path.display(), t0.elapsed().as_millis(),
                         changed_paths.len(), deleted_paths.len()
                     ),
+                    Err(e) if evicted_binary => {
+                        tokio_block_on(async {
+                            state.set_error(&path, format!("binary extras: {e}")).await;
+                        });
+                        return;
+                    }
                     Err(e) => eprintln!(
                         "[worker:{}] index_extras_for_files процессора '{}' упал: {}. \
                          Базовая индексация при этом сохранена.",
                         path.display(), proc.name(), e
                     ),
                 }
+            }
+        }
+
+        if evicted_binary {
+            if let Err(e) = storage.finish_index_epoch() {
+                tokio_block_on(async {
+                    state.set_error(&path, e.to_string()).await;
+                });
+                return;
             }
         }
 
@@ -644,7 +688,7 @@ fn apply_event(
     event: &FileEvent,
     registry: &ParserRegistry,
     max_code_file_size: usize,
-) {
+) -> anyhow::Result<Option<PathBuf>> {
     match event {
         FileEvent::Modified(abs) | FileEvent::Created(abs) => {
             let (content, hash, is_binary) = match hasher::file_hash(abs) {
@@ -655,7 +699,7 @@ fn apply_event(
                     // NotFound — не ошибка, тихо игнорируем.
                     if let Some(io_err) = e.downcast_ref::<std::io::Error>() {
                         if io_err.kind() == std::io::ErrorKind::NotFound {
-                            return;
+                            return Ok(None);
                         }
                     }
                     eprintln!(
@@ -664,7 +708,7 @@ fn apply_event(
                         abs.display(),
                         e
                     );
-                    return;
+                    return Ok(None);
                 }
             };
 
@@ -684,11 +728,15 @@ fn apply_event(
 
             // Двоичный контент (EDT-защищённый модуль — .bsl с двоичным образом)
             // трактуем как Binary: не парсим, как и обычные бинарные файлы.
-            let category = if is_binary {
-                FileCategory::Binary
-            } else {
-                categorize_file(abs)
-            };
+            if is_binary {
+                if let Some(id) = storage.get_file_id_by_path(&rel_path)? {
+                    storage.begin_index_epoch()?;
+                    storage.delete_file(id)?;
+                    return Ok(Some(abs.clone()));
+                }
+                return Ok(None);
+            }
+            let category = categorize_file(abs);
             match category {
                 FileCategory::Code(language) => {
                     let ext = abs
@@ -817,4 +865,5 @@ fn apply_event(
             }
         }
     }
+    Ok(None)
 }

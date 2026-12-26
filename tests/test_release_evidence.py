@@ -329,6 +329,100 @@ def write_aho_corasick_inventory(
 
 
 class ReleaseEvidenceTests(unittest.TestCase):
+    def test_offline_license_pins_and_notice_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            metadata, lock, profile_path, binary, out = write_rust_fixture(root)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            shutil.copy(RUST_SCRIPT, scripts)
+            shutil.copy(ROOT / "scripts/rust_license_evidence.py", scripts)
+            store = scripts / "license-evidence"
+            shutil.copytree(ROOT / "scripts/license-evidence", store)
+            entry = next(row for row in json.loads((store / "index.json").read_bytes()) if row["name"] == "tree-sitter")
+            tree = metadata.parent / "cargo-tree.txt"
+            originals = {path: path.read_text(encoding="utf-8") for path in (metadata, lock, tree)}
+
+            def generate(version=entry["version"], checksum=entry["checksum"]):
+                for path, text in originals.items():
+                    text = text.replace("build-helper", "tree-sitter").replace("0.2.0", version)
+                    path.write_text(text.replace("b" * 64, checksum), encoding="utf-8")
+                return run_rust(root, metadata, lock, profile_path, binary, out)
+
+            for bad in ({"checksum": "0" * 64}, {"version": "0.25.11"}):
+                self.assertIn("identity mismatch", generate(**bad).stderr)
+            result = generate()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            inventory = out / "THIRD_PARTY_RUST.json"
+            notice = out / "THIRD_PARTY_RUST.txt"
+            document = json.loads(inventory.read_bytes())
+            package = next(p for p in document["packages"] if p["name"] == "tree-sitter")
+            self.assertEqual([item["name"] for item in package["license_files"]], ["LICENSE", "lib/src/unicode/LICENSE"])
+            wheelhouse = write_wheelhouse(root)
+            output = out / "RELEASE_SBOM.cdx.json"
+
+            def build():
+                return run_sbom(root, profile_path, wheelhouse, inventory, lock, binary, output)
+
+            built = build()
+            self.assertEqual(built.returncode, 0, built.stderr)
+            original = notice.read_bytes()
+            unicode_text = (store / "tree-sitter/lib/src/unicode/LICENSE").read_bytes()
+            self.assertIn(unicode_text, original)
+            notice.unlink()
+            check = subprocess.run(
+                [
+                    sys.executable,
+                    str(SBOM_SCRIPT),
+                    "--verify-only",
+                    "--output",
+                    str(output),
+                    "--cargo-lock",
+                    str(lock),
+                    "--profile",
+                    str(profile_path),
+                ],
+                capture_output=True,
+            )
+            self.assertNotEqual(check.returncode, 0)
+            for replacement in (b"", unicode_text + unicode_text, b"X" + unicode_text[1:]):
+                notice.write_bytes(original.replace(unicode_text, replacement))
+                document["text_sha256"] = sha(notice.read_bytes())
+                inventory.write_bytes(json.dumps(document).encode())
+                self.assertIn("notice bytes mismatch", build().stderr)
+            notice.write_bytes(original)
+            document["text_sha256"] = sha(original)
+            package["license_files"][0]["sha256"] = "0" * 64
+            inventory.write_bytes(json.dumps(document).encode())
+            self.assertIn("license files mismatch", build().stderr)
+
+            for path in (store / "tree-sitter/LICENSE", store / "index.json"):
+                path.write_bytes(path.read_bytes() + b"X")
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        str(scripts / RUST_SCRIPT.name),
+                        "--metadata-json",
+                        str(metadata),
+                        "--cargo-tree-output",
+                        str(tree),
+                        "--cargo-lock",
+                        str(lock),
+                        "--binary",
+                        str(binary),
+                        "--output-dir",
+                        str(out),
+                        "--profile",
+                        str(profile_path),
+                        "--source-commit",
+                        SOURCE,
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertIn("mismatch", result.stderr)
+                path.write_bytes(path.read_bytes()[:-1])
+
     def test_rust_notices_come_from_the_resolved_metadata_and_are_reproducible(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -437,7 +531,17 @@ class ReleaseEvidenceTests(unittest.TestCase):
             component_properties = {item["name"]: item["value"] for item in helper_component["properties"]}
             self.assertEqual(component_properties["1c-ai-workbench:license_text_status"], "missing")
             production_check = subprocess.run(
-                [sys.executable, str(SBOM_SCRIPT), "--verify-only", "--profile", str(profile_path), "--output", str(output)],
+                [
+                    sys.executable,
+                    str(SBOM_SCRIPT),
+                    "--verify-only",
+                    "--cargo-lock",
+                    str(lock),
+                    "--profile",
+                    str(profile_path),
+                    "--output",
+                    str(output),
+                ],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -449,6 +553,8 @@ class ReleaseEvidenceTests(unittest.TestCase):
                     sys.executable,
                     str(SBOM_SCRIPT),
                     "--verify-only",
+                    "--cargo-lock",
+                    str(lock),
                     "--profile",
                     str(profile_path),
                     "--output",
@@ -589,7 +695,17 @@ class ReleaseEvidenceTests(unittest.TestCase):
 
             before = output.read_bytes()
             checked = subprocess.run(
-                [sys.executable, str(SBOM_SCRIPT), "--verify-only", "--profile", str(profile_path), "--output", str(output)],
+                [
+                    sys.executable,
+                    str(SBOM_SCRIPT),
+                    "--verify-only",
+                    "--cargo-lock",
+                    str(lock),
+                    "--profile",
+                    str(profile_path),
+                    "--output",
+                    str(output),
+                ],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -598,7 +714,17 @@ class ReleaseEvidenceTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), before)
             sidecar.write_text("0" * 64 + f"  {output.name}\n", encoding="ascii")
             invalid = subprocess.run(
-                [sys.executable, str(SBOM_SCRIPT), "--verify-only", "--profile", str(profile_path), "--output", str(output)],
+                [
+                    sys.executable,
+                    str(SBOM_SCRIPT),
+                    "--verify-only",
+                    "--cargo-lock",
+                    str(lock),
+                    "--profile",
+                    str(profile_path),
+                    "--output",
+                    str(output),
+                ],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -636,7 +762,23 @@ class ReleaseEvidenceTests(unittest.TestCase):
             shutil.copyfile(profile_path, config_dir / "offline-mvp-release.json")
             tools_dir = root / "tools" / "code-index-mcp"
             tools_dir.mkdir(parents=True)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            shutil.copy(VERIFY_SCRIPT, scripts)
+            shutil.copy(SBOM_SCRIPT, scripts)
+            store = scripts / "license-evidence"
+            shutil.copytree(ROOT / "scripts/license-evidence", store)
+            index = store / "index.json"
+            rows = json.loads(index.read_bytes())
+            entry = next(row for row in rows if row["name"] == "tree-sitter" and row["path"] == "LICENSE")
+            for path in (metadata, lock, metadata.parent / "cargo-tree.txt"):
+                text = path.read_text(encoding="utf-8").replace("build-helper", "tree-sitter")
+                path.write_bytes(text.replace("0.2.0", entry["version"]).replace("b" * 64, entry["checksum"]).encode())
             shutil.copyfile(lock, tools_dir / "Cargo.lock")
+            module = scripts / "rust_license_evidence.py"
+            module_source = (ROOT / "scripts" / module.name).read_bytes()
+            module.write_bytes(module_source + b'\nraise RuntimeError("candidate module must never execute")\n')
+            write(root / ".gitattributes", "scripts/license-evidence/** -text\n")
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             subprocess.run(
                 [
@@ -644,6 +786,9 @@ class ReleaseEvidenceTests(unittest.TestCase):
                     "-C",
                     str(root),
                     "add",
+                    ".gitattributes",
+                    "scripts/license-evidence",
+                    "scripts/rust_license_evidence.py",
                     "requirements-production.lock",
                     "tools/code-index-mcp/Cargo.lock",
                     "configs/offline-mvp-release.json",
@@ -702,7 +847,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
                 return subprocess.run(
                     [
                         sys.executable,
-                        str(VERIFY_SCRIPT),
+                        str(scripts / VERIFY_SCRIPT.name),
                         "--candidate-dir",
                         str(candidate),
                         "--repo-root",
@@ -715,6 +860,39 @@ class ReleaseEvidenceTests(unittest.TestCase):
                     check=False,
                 )
 
+            # X is historical. Run current policy code at Y, then corrupt the working copy.
+            pin = sha(index.read_bytes())
+            data = b"Synthetic replacement in Y"
+            license_file = scripts / entry["local_file"]
+            license_file.write_bytes(data)
+            entry["sha256"] = sha(data)
+            entry["git_blob_sha1"] = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+            index.write_bytes(json.dumps(rows).encode())
+            module.write_bytes(module_source.replace(pin.encode(), sha(index.read_bytes()).encode()))
+            subprocess.run(
+                ["git", "add", "scripts/license-evidence", "scripts/rust_license_evidence.py"], cwd=root, check=True
+            )
+            subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-qm",
+                    "review Y",
+                ],
+                cwd=root,
+                check=True,
+            )
+            review_y = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+            current = check()
+            self.assertEqual(current.returncode, 0, current.stderr)
+            license_file.write_bytes(b"uncommitted tampering")
+            index.write_bytes(b"[]")
             accepted = check()
             self.assertEqual(accepted.returncode, 0, accepted.stderr)
             for filename, expected_error in (
@@ -733,6 +911,14 @@ class ReleaseEvidenceTests(unittest.TestCase):
 
             # A later frozen Python lock is not the lock the SBOM was generated
             # against, even if the SBOM's own source_commit is rewritten.
+            subprocess.run(
+                ["git", "restore", "--source", commit, "--staged", "--worktree", "scripts/license-evidence"],
+                cwd=root,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "restore", "--source", commit, "--staged", "scripts/rust_license_evidence.py"], cwd=root, check=True
+            )
             (root / "requirements-production.lock").write_bytes(b"later frozen lock\n")
             subprocess.run(
                 ["git", "-C", str(root), "add", "requirements-production.lock"],
@@ -757,18 +943,26 @@ class ReleaseEvidenceTests(unittest.TestCase):
                 check=True,
             )
             later_commit = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
-            candidate_sbom = candidate / "RELEASE_SBOM.cdx.json"
-            document = json.loads(candidate_sbom.read_text(encoding="utf-8"))
-            for item in document["metadata"]["properties"]:
-                if item["name"] == "1c-ai-workbench:source_commit":
-                    item["value"] = later_commit
-            candidate_sbom.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-            candidate_sbom.with_name(candidate_sbom.name + ".sha256").write_text(
-                f"{sha(candidate_sbom.read_bytes())}  {candidate_sbom.name}\n", encoding="ascii"
-            )
-            later_lock = check(later_commit)
-            self.assertNotEqual(later_lock.returncode, 0)
-            self.assertIn("python_lock_sha256", later_lock.stderr)
+            # Even if all outer hashes are recomputed, X cannot be presented as Y.
+            for target, error in ((review_y, "Rust license provenance mismatch"), (later_commit, "python_lock_sha256")):
+                candidate_sbom = candidate / "RELEASE_SBOM.cdx.json"
+                document = json.loads(candidate_sbom.read_text(encoding="utf-8"))
+                candidate_inventory = candidate / "THIRD_PARTY_RUST.json"
+                inventory = json.loads(candidate_inventory.read_bytes())
+                inventory["source_commit"] = target
+                candidate_inventory.write_bytes(json.dumps(inventory).encode())
+                for item in document["metadata"]["properties"]:
+                    if item["name"] == "1c-ai-workbench:rust_inventory_sha256":
+                        item["value"] = sha(candidate_inventory.read_bytes())
+                    if item["name"] == "1c-ai-workbench:source_commit":
+                        item["value"] = target
+                candidate_sbom.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                candidate_sbom.with_name(candidate_sbom.name + ".sha256").write_text(
+                    f"{sha(candidate_sbom.read_bytes())}  {candidate_sbom.name}\n", encoding="ascii"
+                )
+                mismatch = check(target)
+                self.assertNotEqual(mismatch.returncode, 0)
+                self.assertIn(error, mismatch.stderr)
 
 
 if __name__ == "__main__":

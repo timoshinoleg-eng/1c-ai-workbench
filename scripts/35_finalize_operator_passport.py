@@ -33,13 +33,14 @@ from pathlib import Path
 from typing import Any
 
 try:  # direct CLI invocation
-    from export_safety import UnsafeExportPath, read_verified_file, safe_existing_path, safe_new_path
+    from export_safety import UnsafeExportPath, read_verified_file, safe_existing_path, safe_new_path, timed_phase
 except ModuleNotFoundError:  # importlib-based tests from repository root
     from scripts.export_safety import (  # type: ignore[no-redef]
         UnsafeExportPath,
         read_verified_file,
         safe_existing_path,
         safe_new_path,
+        timed_phase,
     )
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -813,6 +814,7 @@ def _render_application_journal(
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
+@timed_phase
 def finalize(
     findings_path: Path,
     link_check_path: Path,

@@ -41,9 +41,12 @@ try:
         UnsafeExportPath,
         copy_verified_snapshot,
         is_reparse,
+        is_reserved_index_root,
+        phase_event,
         read_verified_file,
         safe_existing_path,
         safe_new_path,
+        timed_phase,
     )
 except ModuleNotFoundError:
     from scripts import register_declaration_evidence as declaration_evidence
@@ -51,9 +54,12 @@ except ModuleNotFoundError:
         UnsafeExportPath,
         copy_verified_snapshot,
         is_reparse,
+        is_reserved_index_root,
+        phase_event,
         read_verified_file,
         safe_existing_path,
         safe_new_path,
+        timed_phase,
     )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -524,11 +530,11 @@ def build_review_draft(
     draft = importer.build_draft(profile, grep_code, snapshot_id, snapshot_date)
     if draft["object"]["full_name"] != document:
         raise ReviewCollectionError(f"Профиль относится к {draft['object']['full_name']}, а оператор задал {document}.")
-    declared = {
-        item["register"].rsplit(".", 1)[1]: item["register"]
-        for item in draft["findings"]
-        if item.get("kind") == "register_declaration" and isinstance(item.get("register"), str)
-    }
+    declared: dict[str, set[str]] = {}
+    for item in draft["findings"]:
+        name = item.get("register")
+        if item.get("kind") == "register_declaration" and isinstance(name, str):
+            declared.setdefault(name.rsplit(".", 1)[1].casefold(), set()).add(name)
     for item in list(draft["findings"]):
         if item.get("kind") != "unclassified":
             continue
@@ -547,9 +553,14 @@ def build_review_draft(
         match = _DIRECT_WRITE.search(quote)
         if match is not None:
             item["kind"] = "direct_write_candidate"
-            register = declared.get(match.group(1))
-            if register is not None:
-                item["register"] = register
+            candidates = declared.get(match.group(1).casefold())
+            if candidates and len(candidates) > 1:
+                item["kind"] = "manual_review_candidate"
+                item["review_note"] = "Короткое имя регистра неоднозначно. Требуется ручная сверка полного имени."
+                draft["limits"]["source_gaps"].append(_gap(f"{item['id']}: регистр", item["review_note"]))
+                continue
+            if candidates:
+                item["register"] = next(iter(candidates))
             item["review_note"] = (
                 "Текст похож на добавление движения. Это кандидат по grep_code, а не подтверждённая семантика записи."
             )
@@ -1021,6 +1032,10 @@ def _progress(stage: str, log: list[str], started: float | None = None) -> float
     """Record live stage timings, without copying paths or request contents."""
     now = time.monotonic()
     message = f"{stage}: started" if started is None else f"{stage}: completed in {now - started:.3f}s"
+    if started is None:
+        phase_event(stage, "start")
+    else:
+        phase_event(stage, "complete", elapsed_ns=int((now - started) * 1e9))
     log.append(message)
     print(f"live-stdio {message}", file=sys.stderr, flush=True)
     return now
@@ -1083,6 +1098,7 @@ def _temporary_home(log: list[str], owned_processes: list[subprocess.Popen[Any]]
                 raise ReviewCollectionError(message) from exc
 
 
+@timed_phase
 def run_live_stdio(
     binary: Path,
     export_root: Path,
@@ -1096,6 +1112,7 @@ def run_live_stdio(
 ) -> dict[str, Any]:
     """Запустить существующий индексатор в изолированном stdio и сохранить ответы."""
     _validate_live_timeouts(daemon_timeout_seconds, rpc_timeout_seconds)
+    phase_event("live", "limits", daemon_seconds=daemon_timeout_seconds, rpc_seconds=rpc_timeout_seconds)
     binary = binary.resolve(strict=False)
     if not binary.is_file():
         raise ReviewCollectionError(f"индекс недоступен: локальный бинарник не найден: {binary}")
@@ -1124,7 +1141,11 @@ def run_live_stdio(
             _progress("snapshot-after-copy", log, scan_started)
             if issues or current != manifest_files:
                 raise ReviewCollectionError("Выгрузка изменилась при копировании; индекс не запускался.")
-        except UnsafeExportPath as exc:
+            # Also inspect the actual fresh mirror, including exploratory runs.
+            with os.scandir(safe_existing_path(mirror)) as entries:
+                if any(is_reserved_index_root(entry.name) for entry in entries):
+                    raise ReviewCollectionError("В зеркале уже есть .code-index; индекс не запускался.")
+        except (OSError, UnsafeExportPath) as exc:
             raise ReviewCollectionError("Безопасное зеркало выгрузки создать не удалось; индекс не запускался.") from exc
         try:
             version = subprocess.run(
@@ -1187,6 +1208,7 @@ def run_live_stdio(
                     if remaining > 0:
                         time.sleep(min(0.1, remaining))
                 if not ready:
+                    phase_event("daemon-ready", "not_ready", elapsed_ns=int((time.monotonic() - daemon_started) * 1e9))
                     error_output.flush()
                     tail = error_path.read_text(encoding="utf-8", errors="replace")[-4000:]
                     raise ReviewCollectionError(
@@ -1228,19 +1250,23 @@ def run_live_stdio(
                         return None
                     rpc_started = _progress(f"rpc-{method}", log)
                     wait_until = rpc_started + rpc_timeout_seconds
-                    timeout_error = f"stdio не ответил на {method} за {rpc_timeout_seconds} секунд."
+
+                    def timeout_error() -> ReviewCollectionError:
+                        phase_event(f"rpc-{method}", "timeout", elapsed_ns=int((time.monotonic() - rpc_started) * 1e9))
+                        return ReviewCollectionError(f"stdio не ответил на {method} за {rpc_timeout_seconds} секунд.")
+
                     while True:
                         remaining = wait_until - time.monotonic()
                         if remaining <= 0:
-                            raise ReviewCollectionError(timeout_error)
+                            raise timeout_error()
                         try:
                             line = lines.get(timeout=remaining)
                         except queue.Empty as exc:
-                            raise ReviewCollectionError(timeout_error) from exc
+                            raise timeout_error() from exc
                         # Unrelated responses/notifications cannot reset the deadline
                         # or keep a queue non-empty past the budget.
                         if time.monotonic() >= wait_until:
-                            raise ReviewCollectionError(timeout_error)
+                            raise timeout_error()
                         if line is None:
                             raise ReviewCollectionError(f"stdio закрылся до ответа на {method}.")
                         payload = json.loads(line)
@@ -1375,7 +1401,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     source.add_argument("--saved-responses", type=Path, help="Каталог сохранённых JSON-RPC tools/call")
     source.add_argument("--binary", type=Path, help="Существующий bsl-indexer/code-index для живого локального stdio")
     parser.add_argument(
-        "--pattern", default="Движения|Регистры|Выполнить|Вычислить", help="Regex для существующего grep_code в живом режиме"
+        "--pattern",
+        default="(?i:Движения|Регистры|Выполнить|Вычислить)",
+        help="Regex для существующего grep_code в живом режиме",
     )
     parser.add_argument("--binary-origin", default="operator-provided", help="Происхождение бинарника для run.json")
     parser.add_argument(
@@ -1412,6 +1440,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
+@timed_phase
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     try:

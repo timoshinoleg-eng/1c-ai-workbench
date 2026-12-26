@@ -159,6 +159,11 @@ pub fn require_ready_index(cli_paths: &[String]) -> Result<()> {
                 db_path.display()
             )
         })?;
+        anyhow::ensure!(
+            !storage.index_unfinished()?,
+            "Индексация не завершена: {}",
+            db_path.display()
+        );
         let files = storage.get_stats()?.total_files;
         if files == 0 {
             return Err(anyhow!(

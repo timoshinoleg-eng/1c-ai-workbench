@@ -179,6 +179,23 @@ whose declared license has no actual license text file are recorded as
 `--allow-incomplete-license-text`, while production candidate generation and SBOM
 verification fail closed on that state.
 
+For reviewed crates, `scripts/license-evidence/index.json` pins the exact
+crates.io version and checksum, upstream commit, Git blob and file SHA-256.
+Update the index digest in `rust_license_evidence.py` only after reviewing
+the replacement source bytes. The nine upstream fallbacks are offline.
+For sse-stream 0.2.6 both packaged licenses must also match the reviewed
+archive bytes. Its blob IDs are computed over the archive files.
+The rmcp and rmcp-macros notices preserve the MIT to Apache-2.0 transition
+and CC-BY-4.0 documentation terms. Tree-sitter includes the separate Unicode
+notice alongside the root MIT license. Cargo declarations remain metadata.
+SBOM `--verify-only` requires both Rust notice files next to the SBOM and
+checks the workspace Cargo.lock (or an explicit `--cargo-lock`).
+Publication reads the index, its SHA-256 pin and all reviewed license bytes
+as Git blobs from the candidate commit. Keep the single literal
+`INDEX_SHA256` assignment in the existing format. Missing or ambiguous
+pins fail verification. Only the current verifier runs. Signer and
+revocation checks remain governed by the publication workflow.
+
 The wheelhouse's `THIRD_PARTY_PYTHON.json` and `THIRD_PARTY_NOTICES.txt` stay
 the Python source of truth. `scripts/generate_release_sbom.py` builds a
 timestamp-free deterministic CycloneDX 1.5 SBOM from those two inventories

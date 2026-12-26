@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 DUMP = ROOT / "tests" / "fixtures" / "passport-demo-dump"
 RESPONSES = ROOT / "tests" / "fixtures" / "passport-review-mcp"
@@ -876,3 +878,56 @@ def test_replay_refuses_unbound_stale_or_ambiguous_file_maps(tmp_path: Path) -> 
         else:
             assert "procedure" not in extension, case
         assert all(f["status"] == "draft" for f in draft["findings"])
+
+
+def test_default_grep_and_explicit_pattern(tmp_path):
+    import re
+
+    args = saved_args(tmp_path / "run")
+    i = args.index("--saved-responses")
+    args[i : i + 2] = ["--binary", "indexer"]
+    explicit = "Движения|Регистры|Выполнить|Вычислить"
+    assert collector._parse_args([*args, "--pattern", explicit]).pattern == explicit
+    pattern = collector._parse_args(args).pattern
+    requests = collector.plan_grep_requests(None, None, OBJECT, pattern)
+    assert re.search(requests[0]["arguments"]["regex"], "движения.ОстаткиПроб.Добавить()")
+
+
+@pytest.mark.parametrize("collision", ["остаткипроб", "ОстаткиПроб", None])
+def test_replay_register_case_and_collision(tmp_path, collision):
+    raw = tmp_path / f"raw-{collision}"
+    shutil.copytree(RESPONSES, raw)
+    grep = raw / collector.GREP_NAME
+    grep.write_text(
+        grep.read_text(encoding="utf8").replace("Движения.ОстаткиПроб.Добавить(", "движения.остаткипроб.добавить("),
+        encoding="utf8",
+    )
+    if collision:
+        profile = raw / collector.PROFILE_NAME
+        envelope = json.loads(profile.read_bytes())
+        part = envelope["result"]["content"][0]
+        payload = json.loads(part["text"])
+        payload["result"]["data_links"]["writes_to_registers"].append(f"InformationRegister.{collision}")
+        part["text"] = json.dumps(payload)
+        profile.write_text(json.dumps(envelope), encoding="utf8")
+    out = tmp_path / f"out-{collision}"
+    export = tmp_path / "export"
+    shutil.copytree(DUMP, export)
+    module = export / "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"
+    module.write_bytes(
+        module.read_bytes().replace("Движения.ОстаткиПроб.Добавить(".encode(), "движения.остаткипроб.добавить(".encode())
+    )
+    args = saved_args(out, raw)
+    args[args.index("--export-root") + 1] = str(export)
+    assert collector.main(args) == 0
+    links = json.loads((out / "link-check.json").read_bytes())
+    assert next(row for row in links["results"] if row["id"] == "grep-007")["text"]["status"] == "match"
+    draft = json.loads((out / "findings.json").read_bytes())
+    item = next(row for row in draft["findings"] if row["id"] == "grep-007")
+    assert "движения.остаткипроб.добавить(" in item["quote"]
+    if collision:
+        assert "register" not in item
+        assert item["kind"] == "manual_review_candidate" and item["status"] == "draft"
+        assert any(item["id"] in gap["what"] and "неоднознач" in gap["note"] for gap in draft["limits"]["source_gaps"])
+    else:
+        assert item.get("register") == "AccumulationRegister.ОстаткиПроб"

@@ -14,13 +14,17 @@ write access to the tree; use a private, frozen local export.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import stat
-from collections.abc import Iterator
-from contextlib import contextmanager
+import sys
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
+from functools import wraps
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 
 
 class UnsafeExportPathError(ValueError):
@@ -97,6 +101,11 @@ def safe_new_path(path: Path) -> Path:
     return _check_path(path, allow_missing=True)
 
 
+def is_reserved_index_root(relative: str) -> bool:
+    """Only the first component of an export-relative POSIX path is reserved."""
+    return relative.partition("/")[0].casefold() == ".code-index"
+
+
 def safe_relative(value: object) -> str:
     if not isinstance(value, str) or not value or value == "." or "\\" in value or any(ord(c) < 32 for c in value):
         raise UnsafeExportPath("Небезопасный относительный путь.")
@@ -171,6 +180,43 @@ def read_verified_file(path: Path) -> bytes:
         return b"".join(chunks)
 
 
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def phase_event(phase: str, event: str, **fields: int | str) -> None:
+    if os.environ.get("WORKBENCH_PHASES") == "1":
+        with suppress(OSError, ValueError):
+            print(
+                json.dumps(
+                    {"schema": "workbench.phase.v1", "phase": phase, "event": event, "at_ns": time.monotonic_ns(), **fields}
+                ),
+                file=sys.stderr,
+                flush=True,
+            )
+
+
+def timed_phase(fn: Callable[_P, _R]) -> Callable[_P, _R]:
+    """Optional inclusive timings. Never log arguments, paths or exception text."""
+
+    @wraps(fn)
+    def measured(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        if os.environ.get("WORKBENCH_PHASES") != "1":
+            return fn(*args, **kwargs)
+        phase_event(fn.__name__, "start")
+        start = time.monotonic_ns()
+        try:
+            result = fn(*args, **kwargs)
+        except Exception as exc:
+            phase_event(fn.__name__, "error", elapsed_ns=time.monotonic_ns() - start, error_type=type(exc).__name__)
+            raise
+        phase_event(fn.__name__, "return", elapsed_ns=time.monotonic_ns() - start)
+        return result
+
+    return measured
+
+
+@timed_phase
 def copy_verified_snapshot(export_root: Path, destination: Path, manifest_files: list[dict[str, Any]]) -> None:
     """Copy only listed bytes to a fresh outside directory; discard mirror on any error.
 
@@ -183,6 +229,8 @@ def copy_verified_snapshot(export_root: Path, destination: Path, manifest_files:
         if not isinstance(row, dict) or set(row) != {"path", "size", "sha256"}:
             raise UnsafeExportPath("Неверная запись манифеста.")
         name = safe_relative(row["path"])
+        if is_reserved_index_root(name):
+            raise UnsafeExportPath("Перенос корневого .code-index в зеркало запрещён.")
         size, digest = row["size"], row["sha256"]
         if (
             name.casefold() in seen
@@ -201,11 +249,16 @@ def copy_verified_snapshot(export_root: Path, destination: Path, manifest_files:
             raise UnsafeExportPath("Зеркало должно располагаться вне исходной выгрузки.")
         safe_existing_path(dest.parent)
         dest.mkdir(mode=0o700)
+        previous_parent = dest
         for relative, expected_size, expected_digest in rows:
             parts = PurePosixPath(relative).parts
             target = safe_new_path(dest.joinpath(*parts))
-            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            safe_existing_path(target.parent)
+            # Skip only repeated mkdir attempts. Revalidate both paths for every file.
+            parent = target.parent
+            if parent != previous_parent:
+                parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                previous_parent = parent
+            safe_existing_path(parent)
             digest = hashlib.sha256()
             with open_verified_file(root.joinpath(*parts)) as (source_fd, metadata):
                 if metadata.st_size != expected_size:

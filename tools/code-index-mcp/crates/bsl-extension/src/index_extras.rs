@@ -17,6 +17,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use code_index_core::indexer::hasher::looks_binary;
 use code_index_core::storage::Storage;
 use rusqlite::params;
 use walkdir::WalkDir;
@@ -207,8 +208,8 @@ pub fn run_index_extras(repo_root: &Path, storage: &mut Storage) -> Result<()> {
     // bsl-indexer), повторный disk-rebuild пропускаем — данные идентичны.
     if crate::parse_collector::collector_did(conn, crate::parse_collector::MARK_CODE_USAGES) {
         tracing::info!("metadata_code_usages: наполнено parse-collector'ом, disk-rebuild пропущен");
-    } else if let Err(e) = index_metadata_code_usages(repo_root, conn) {
-        tracing::warn!("metadata_code_usages: {}", e);
+    } else {
+        index_metadata_code_usages(repo_root, conn)?;
     }
     // Механические термы процедур (имя + объект + синоним + комментарий) —
     // после синонимов (использует metadata_objects.synonym, заполнен в слое).
@@ -216,17 +217,13 @@ pub fn run_index_extras(repo_root: &Path, storage: &mut Storage) -> Result<()> {
     // bsl-indexer) — строим из него, без повторного чтения .bsl с диска;
     // иначе полный disk-rebuild (инкремент / публичный путь).
     if crate::parse_collector::collector_did(conn, crate::parse_collector::MARK_PROC_TERMS) {
-        if let Err(e) = build_procedure_terms_from_staging(conn) {
-            tracing::warn!("procedure_terms (staging): {}", e);
-        }
-    } else if let Err(e) = index_procedure_terms(repo_root, conn) {
-        tracing::warn!("procedure_terms: {}", e);
+        build_procedure_terms_from_staging(conn)?;
+    } else {
+        index_procedure_terms(repo_root, conn)?;
     }
-    // Граф вызовов строится ПОСЛЕ заполнения metadata_forms и event_subscriptions
-    // (они в XML-слое выше) — он опирается на их содержимое.
-    if let Err(e) = build_call_graph(conn) {
-        tracing::warn!("proc_call_graph: {}", e);
-    }
+    // The collector's completion flags belong only to this epoch.
+    conn.execute_batch("DROP TABLE IF EXISTS temp._parse_collector_done; DROP TABLE IF EXISTS temp._proc_terms_staging;")?;
+    build_call_graph(conn)?;
     // ANALYZE: без статистики SQLite в рекурсивном шаге find_path_bsl/
     // find_data_path использует лишь префикс индекса (repo=) и сканирует
     // все рёбра repo на каждой итерации (depth=3 ~240с на КА1.1). После
@@ -249,68 +246,46 @@ pub fn run_index_extras(repo_root: &Path, storage: &mut Storage) -> Result<()> {
 /// Вызывается из полного `run_index_extras` (следом идёт код-слой) и из
 /// инкрементального пути при изменении состава (`config_changed`), где код-слой
 /// держится точечно по .bsl батча. Идемпотентен (каждая фаза DELETE+INSERT либо
-/// UPDATE по full_name). Каждая фаза независима: ошибка → warning, идём дальше.
+/// UPDATE по full_name). Ошибка прерывает проход до публикации готовности.
 fn run_index_extras_metadata_layer(repo_root: &Path, conn: &rusqlite::Connection) -> Result<()> {
     // Формат 1C:EDT (`.mdo`) — отдельный путь разбора. Заполняет ТЕ ЖЕ таблицы
     // (metadata_objects / data_links), поэтому downstream-инструменты не меняются.
     let edt_roots = crate::xml::edt_mdo::detect_edt_srcs(repo_root);
     if !edt_roots.is_empty() {
-        if let Err(e) = run_edt_metadata_layer(repo_root, &edt_roots, conn) {
-            tracing::warn!("edt metadata layer: {}", e);
-        }
+        run_edt_metadata_layer(repo_root, &edt_roots, conn)?;
         return Ok(());
     }
-    if let Err(e) = index_metadata_objects(repo_root, conn) {
-        tracing::warn!("metadata_objects: {}", e);
-    }
+    index_metadata_objects(repo_root, conn)?;
     // Граф связей данных: ссылочные реквизиты/измерения → рёбра data_links.
     // Открывает XML отдельных объектов (которые остальные проходы не читают).
-    if let Err(e) = index_data_links(repo_root, conn) {
-        tracing::warn!("data_links: {}", e);
-    }
+    index_data_links(repo_root, conn)?;
     // Рёбра data_links КОНФИГУРАЦИОННОГО уровня (подсистемы, планы обмена,
     // определяемые типы, расположение ФО). Строго ПОСЛЕ index_data_links —
     // та wipe-ит все рёбра repo и пишет объектные; эта добавляет свои link_kind.
-    if let Err(e) = index_metadata_refs(repo_root, conn) {
-        tracing::warn!("data_links(config-level): {}", e);
-    }
+    index_metadata_refs(repo_root, conn)?;
     // Права ролей → отдельная таблица role_rights.
-    if let Err(e) = index_role_rights(repo_root, conn) {
-        tracing::warn!("role_rights: {}", e);
-    }
+    index_role_rights(repo_root, conn)?;
     // Полная структура объектов (реквизиты+типы, ТЧ, измерения, ресурсы)
     // → metadata_objects.attributes_json. Зависит от строк, созданных
     // index_metadata_objects (выше), — делает UPDATE по full_name.
-    if let Err(e) = index_object_attributes(repo_root, conn) {
-        tracing::warn!("object_attributes: {}", e);
-    }
+    index_object_attributes(repo_root, conn)?;
     // Синонимы (русские представления) ВСЕХ объектов — отдельный лёгкий проход
     // по корневым XML всех папок типов. Покрывает и объекты без структуры
     // реквизитов (CommonModule/Constant/CommonPicture/FunctionalOption/…),
     // которых нет в OBJECT_FOLDERS. UPDATE по full_name; зависит от строк,
     // созданных index_metadata_objects.
-    if let Err(e) = index_object_synonyms(repo_root, conn) {
-        tracing::warn!("object_synonyms: {}", e);
-    }
-    if let Err(e) = index_metadata_forms(repo_root, conn) {
-        tracing::warn!("metadata_forms: {}", e);
-    }
-    if let Err(e) = index_event_subscriptions(repo_root, conn) {
-        tracing::warn!("event_subscriptions: {}", e);
-    }
+    index_object_synonyms(repo_root, conn)?;
+    index_metadata_forms(repo_root, conn)?;
+    index_event_subscriptions(repo_root, conn)?;
     // metadata_modules зависят от UUID объектов (читают XML-файлы напрямую)
     // и от ConfigDumpInfo.xml каждой sub-config. Не зависят от других
     // *_index_extras-функций; порядок не критичен. После `DumpConfigToFiles`
     // платформа 1С перезаписывает всю выгрузку, поэтому полный пересбор оправдан.
-    if let Err(e) = index_metadata_modules(repo_root, conn) {
-        tracing::warn!("metadata_modules: {}", e);
-    }
+    index_metadata_modules(repo_root, conn)?;
     // Реестр строк ConfigDumpInfo.xml всех областей (base + расширения) —
     // плоский снимок состава для diff-сверки Фазы 2. Только текст описей,
     // объектные XML не читает. Идемпотентно (DELETE repo + reinsert).
-    if let Err(e) = index_config_manifest(repo_root, conn) {
-        tracing::warn!("config_manifest: {}", e);
-    }
+    index_config_manifest(repo_root, conn)?;
     Ok(())
 }
 
@@ -599,7 +574,7 @@ fn form_handlers_json(
             .to_string_lossy()
             .replace('\\', "/")
     };
-    let module_text = std::fs::read_to_string(module_file).ok();
+    let module_text = read_bsl_text(module_file);
     let items: Vec<serde_json::Value> = decls
         .iter()
         .map(|d| {
@@ -3287,6 +3262,15 @@ fn backfill_role_right_keys(conn: &rusqlite::Connection) -> rusqlite::Result<()>
     Ok(())
 }
 
+// Even valid UTF-8 may contain a NUL. Disk-based extras must agree with the core.
+fn read_bsl_text(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    if looks_binary(&bytes) {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
 /// Путь модуля относительно корня репо в формате `files.path`
 /// (forward slash). Совпадает с конвенцией direct_edge_files/code_path.
 fn rel_path(repo_root: &Path, abs: &Path) -> String {
@@ -3329,9 +3313,8 @@ fn index_metadata_code_usages(repo_root: &Path, conn: &rusqlite::Connection) -> 
         if !is_bsl {
             continue;
         }
-        let content = match std::fs::read_to_string(path) {
-            Ok(c) => c,
-            Err(_) => continue, // не UTF-8 / нечитаемый — пропуск
+        let Some(content) = read_bsl_text(path) else {
+            continue;
         };
         let usages = extract_code_usages(&content);
         if usages.is_empty() {
@@ -3378,7 +3361,7 @@ fn update_code_usages_for_file(
         params![REPO_DEFAULT, &rel],
     )?;
     if bsl_path.is_file() {
-        if let Ok(content) = std::fs::read_to_string(bsl_path) {
+        if let Some(content) = read_bsl_text(bsl_path) {
             let usages = extract_code_usages(&content);
             if !usages.is_empty() {
                 let mut stmt = conn.prepare(
@@ -6537,7 +6520,10 @@ mod tests {
             .join("Склады")
             .join("Ext")
             .join("ManagerModule.bsl");
-        write(&bsl, "Процедура П() Экспорт\nКонецПроцедуры");
+        write(
+            &bsl,
+            "Процедура П() Экспорт\n    Справочники.Склады.НайтиПоКоду(1);\nКонецПроцедуры",
+        );
 
         let module_row = |st: &Storage| -> Option<(String, String, Option<String>, String)> {
             st.conn()
@@ -6581,6 +6567,31 @@ mod tests {
             inc_row, full_row,
             "инкрементальный upsert модуля == полный пересбор"
         );
+
+        for st in [&inc, &full] {
+            assert!(
+                st.conn()
+                    .query_row("SELECT count(*) FROM metadata_code_usages", [], |r| r
+                        .get::<_, i64>(0))
+                    .unwrap()
+                    > 0
+            );
+        }
+        // A protected replacement still exists, retaining the declared module identity,
+        // but cannot provide code evidence.
+        write(&bsl, "\0Справочники.Склады.НайтиПоКоду(1);");
+        run_incremental_extras(&repo, &mut inc, &[], std::slice::from_ref(&bsl)).unwrap();
+        run_index_extras(&repo, &mut full).unwrap();
+        for st in [&inc, &full] {
+            assert_eq!(module_row(st).as_ref(), Some(&full_row));
+            assert_eq!(
+                st.conn()
+                    .query_row("SELECT count(*) FROM metadata_code_usages", [], |r| r
+                        .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+        }
     }
 
     #[test]

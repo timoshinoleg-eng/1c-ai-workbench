@@ -1044,3 +1044,88 @@ def test_manifest_change_after_local_recheck_is_rejected(tmp_path: Path, monkeyp
         finalizer.finalize(FINDINGS, LINK_CHECK, DECISIONS, **kwargs)
 
     assert calls == 1
+
+
+@pytest.mark.parametrize(
+    ("finding_id", "wrong_prefix"),
+    [
+        ("grep-007", "extensions/Расш_Пробы"),
+        ("grep-011", ""),
+        ("grep-011", "extensions/Чужое"),
+    ],
+)
+def test_qualified_owner_rejects_consistent_wrong_map(tmp_path, finding_id, wrong_prefix):
+    findings, module_map = _json(FINDINGS), _json(MODULE_MAP)
+    item = next(row for row in findings["findings"] if row["id"] == finding_id)
+    module = next(row for row in module_map["modules"] if row["code_path"] == item["path"])
+    item.update(owner="extension" if wrong_prefix else "base", extension_name=wrong_prefix)
+    module["extension_name"] = wrong_prefix
+    findings_path, map_path, links_path = (tmp_path / name for name in ("findings.json", "module-map.json", "links.json"))
+    _write_json(findings_path, findings)
+    _write_json(map_path, module_map)
+
+    def result(report):
+        return next(row for row in report["results"] if row["id"] == finding_id)
+
+    assert result(link_checker.check_links(findings_path, EXPORT, MANIFEST, map_path))["owner"]["status"] == "match"
+    report = link_checker.check_links(findings_path, EXPORT, MANIFEST, map_path, preflight_path=PREFLIGHT)
+    row = result(report)
+    assert row["text"]["status"] == row["files"]["status"] == "match"
+    if finding_id == "grep-007":
+        _write_json(links_path, report)
+        journal = _make_journal(
+            findings_path, links_path, {finding_id: {"status": "accepted", "accepted_kind": "direct_write"}}
+        )
+        with pytest.raises(finalizer.FinalizationError, match=r"owner.status='mismatch'"):
+            finalizer.finalize(
+                findings_path, links_path, _journal_at(tmp_path, journal), **{**_full_kwargs(), "module_map_path": map_path}
+            )
+    assert row["owner"]["status"] == "mismatch"
+
+
+@pytest.mark.parametrize("folder", ["extensions/Расш_Пробы_extra", "Extensions/Чужое"])
+def test_qualified_undeclared_extension_source_is_not_base(tmp_path, folder):
+    root = tmp_path / "dump"
+    shutil.copytree(EXPORT, root)
+    findings, module_map = _json(FINDINGS), _json(MODULE_MAP)
+    item = next(row for row in findings["findings"] if row["id"] == "grep-007")
+    old = item["path"]
+    item["path"] = f"{folder}/{old}"
+    target = root / item["path"]
+    target.parent.mkdir(parents=True)
+    shutil.copyfile(root / old, target)
+    module = next(row for row in module_map["modules"] if row["code_path"] == old)
+    module["code_path"] = item["path"]
+    findings_path, map_path, capture_path, declaration_path = [
+        tmp_path / name for name in ("findings", "modules", "capture", "declaration")
+    ]
+    _write_json(findings_path, findings)
+    _write_json(map_path, module_map)
+    _write_json(
+        declaration_path,
+        {"schema": "1c-export-preflight-declaration", "schema_version": 1, **_json(PREFLIGHT)["declaration"]},
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/35_export_preflight.py"),
+            "capture",
+            "--export-root",
+            root,
+            "--declaration",
+            declaration_path,
+            "--output",
+            capture_path,
+        ],
+        check=True,
+    )
+    report = link_checker.check_links(findings_path, root, None, map_path, preflight_path=capture_path)
+    row = next(row for row in report["results"] if row["id"] == "grep-007")
+    assert row["text"]["status"] == "match"
+    assert row["owner"]["status"] == "mismatch"
+
+
+def test_qualified_bsl_owner_accepts_declared_base_and_extension():
+    report = link_checker.check_links(FINDINGS, EXPORT, MANIFEST, MODULE_MAP, preflight_path=PREFLIGHT)
+    rows = {row["id"]: row["owner"]["status"] for row in report["results"]}
+    assert rows["grep-007"] == rows["grep-011"] == "match"

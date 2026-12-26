@@ -234,3 +234,15 @@ def test_live_version_timeout_preserves_diagnostic_exit(tmp_path: Path, monkeypa
     assert any("mirror-copy" in entry for entry in run["log"])
     assert any("snapshot-after-copy" in entry for entry in run["log"])
     assert not live.launched
+
+
+@pytest.mark.parametrize("ready_after, phase, outcome", [(2, "daemon-ready", "not_ready"), (0, "rpc-initialize", "timeout")])
+def test_structured_deadline(tmp_path, monkeypatch, capsys, ready_after, phase, outcome):
+    monkeypatch.setenv("WORKBENCH_PHASES", "1")
+    live = FakeLive(tmp_path, monkeypatch, ready_after=ready_after, flood=True)
+    with pytest.raises(collector.ReviewCollectionError):
+        collector.run_live_stdio(live.binary, DUMP, OBJECT, "bsl", daemon_timeout_seconds=1, rpc_timeout_seconds=1)
+    events = [json.loads(line) for line in capsys.readouterr().err.splitlines() if line.startswith("{")]
+    assert any(e["event"] == "limits" and e["daemon_seconds"] == e["rpc_seconds"] == 1 for e in events)
+    assert any(e["phase"] == phase and e["event"] == outcome and e["elapsed_ns"] >= 0 for e in events)
+    assert str(tmp_path) not in str(events)

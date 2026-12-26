@@ -24,7 +24,14 @@ from typing import Any
 
 try:  # direct CLI invocation
     import register_declaration_evidence as declaration_evidence
-    from export_safety import UnsafeExportPath, read_verified_file, safe_existing_path, safe_new_path, safe_relative
+    from export_safety import (
+        UnsafeExportPath,
+        read_verified_file,
+        safe_existing_path,
+        safe_new_path,
+        safe_relative,
+        timed_phase,
+    )
 except ModuleNotFoundError:  # importlib-based tests from repository root
     from scripts import register_declaration_evidence as declaration_evidence
     from scripts.export_safety import (  # type: ignore[no-redef]
@@ -33,6 +40,7 @@ except ModuleNotFoundError:  # importlib-based tests from repository root
         safe_existing_path,
         safe_new_path,
         safe_relative,
+        timed_phase,
     )
 
 FINDINGS_SCHEMA = "1c-document-passport-findings"
@@ -274,7 +282,12 @@ def _load_module_map(path: Path | None, raw: bytes | None) -> dict[str, list[dic
     return grouped
 
 
-def _owner_result(item: dict[str, Any], modules: dict[str, list[dict[str, str]]] | None) -> dict[str, str]:
+def _owner_result(
+    item: dict[str, Any],
+    modules: dict[str, list[dict[str, str]]] | None,
+    bsl_paths: set[str] | None = None,
+    extension_roots: frozenset[str] = frozenset(),
+) -> dict[str, str]:
     relative = _relative_path(item.get("path"))
     if relative is None:
         return _invalid_reference("Владелец не проверен: некорректный относительный путь.")
@@ -289,6 +302,17 @@ def _owner_result(item: dict[str, Any], modules: dict[str, list[dict[str, str]]]
     if not candidates:
         return {"status": "not_found", "message": "Путь отсутствует в карте модулей; владелец не проверен."}
     extension_name = candidates[0]["extension_name"]
+    if bsl_paths is not None and relative[0].casefold().endswith(".bsl"):
+        # verify() requalifies Configuration.xml identities. Use the exact source
+        # spelling and declared directory, never a guessed runtime owner.
+        path, parts = relative
+        in_extensions = parts[0].casefold() == "extensions"
+        prefix = "/".join(parts[:2]) if in_extensions else ""
+        if path not in bsl_paths or (in_extensions and prefix not in extension_roots) or extension_name != prefix:
+            return {
+                "status": "mismatch",
+                "message": "Путь BSL или владелец карты не соответствует источнику в квалифицированном срезе.",
+            }
     expected_owner = "base" if extension_name == "" else "extension"
     declared_extension = item.get("extension_name", "")
     if item.get("owner") == expected_owner and declared_extension == extension_name:
@@ -360,6 +384,7 @@ def _xml_declaration_owner(
     }
 
 
+@timed_phase
 def check_links(
     findings_path: Path,
     export_root: Path,
@@ -391,6 +416,11 @@ def check_links(
     if not root.is_dir():
         raise LinkCheckError("Корень выгрузки должен быть папкой.")
     capture_binding, capture_data = _qualified_capture(root, preflight_path) if preflight_path is not None else ({}, None)
+    bsl_paths = None
+    extension_roots: frozenset[str] = frozenset()
+    if capture_data is not None:
+        extension_roots = frozenset(row["path"] for row in capture_data["declaration"]["active_extensions"])
+        bsl_paths = {row["path"] for row in capture_data["manifest"]["files"] if row["path"].casefold().endswith(".bsl")}
     metadata = None
     if capture_data is not None and any(
         isinstance(item, dict)
@@ -449,7 +479,7 @@ def check_links(
                         and item.get("kind") == "register_declaration"
                         and str(item.get("path", "")).lower().endswith(".xml")
                     )
-                    else _owner_result(item, modules)
+                    else _owner_result(item, modules, bsl_paths, extension_roots)
                 ),
             }
         )

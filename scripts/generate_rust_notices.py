@@ -24,6 +24,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+import rust_license_evidence as evidence
 import tomllib
 
 SCHEMA_VERSION = 2
@@ -350,12 +351,20 @@ def build_inventory(
         f"Metadata-only packages not included as selected: {len(metadata_only)}",
         "Declared licenses come from cargo metadata; no license text is invented.",
     ]
+    reviewed = evidence.load_evidence()
     for package in selected:
         name, version, source, checksum = _locked_identity(package, lock_entries)
         license_expression = package.get("license")
         if license_expression is not None and not isinstance(license_expression, str):
             raise GeneratorError(f"invalid license field for {name} {version}")
-        files = _license_files(package)
+        files, provenance = evidence.pinned(reviewed, name, version, source, checksum)
+        if not files:
+            files = _license_files(package)
+        elif name == "sse-stream":
+            directory = Path(package["manifest_path"]).parent
+            for filename, data in files:
+                if (directory / filename).read_bytes() != data:
+                    raise GeneratorError(f"packaged license mismatch: {name}/{filename}")
         if not license_expression and not files:
             raise GeneratorError(f"no license evidence for {name} {version}: set license or include a license file")
         license_text_status = "included" if files else "missing"
@@ -368,6 +377,7 @@ def build_inventory(
                 "license_text_status": license_text_status,
                 "source": source,
                 "checksum": checksum,
+                **({"license_evidence": provenance} if provenance else {}),
                 "license_files": [{"name": filename, "sha256": sha256(data)} for filename, data in files],
             }
         )
@@ -395,7 +405,8 @@ def build_inventory(
             ]
         )
         for filename, data in files:
-            notice_parts.extend(["", f"--- {filename} (SHA-256 {sha256(data)}) ---", data.decode("utf-8").rstrip("\n")])
+            block = evidence.notice(filename, data)
+            notice_parts.extend(["", block if provenance else block.rstrip("\n")])
 
     for package in metadata_only:
         name, version, source, checksum = _locked_identity(package, lock_entries)

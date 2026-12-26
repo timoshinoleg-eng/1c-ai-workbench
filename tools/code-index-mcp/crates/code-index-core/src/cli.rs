@@ -969,9 +969,7 @@ pub async fn run(registry: ProcessorRegistry) -> anyhow::Result<()> {
             // даёт единый контракт «индексация» независимо от запуска.
             if let Some(reg) = registry.as_ref() {
                 if let Some(proc) = reg.resolve(None, &abs_path) {
-                    if let Err(e) = proc.migrate_schema(storage.conn()) {
-                        tracing::warn!("migrate_schema процессора '{}' упал: {}", proc.name(), e);
-                    }
+                    proc.migrate_schema(storage.conn())?;
                     let exts = proc.schema_extensions();
                     if !exts.is_empty() {
                         storage.apply_schema_extensions(exts)?;
@@ -993,11 +991,7 @@ pub async fn run(registry: ProcessorRegistry) -> anyhow::Result<()> {
             let mut indexer = Indexer::with_config(&mut storage, config);
 
             // 6. Запустить индексацию
-            let result = indexer.full_reindex_with_collector(
-                &abs_path,
-                force,
-                parse_collector.as_deref(),
-            )?;
+            let result = indexer.stage_reindex(&abs_path, force, parse_collector.as_deref())?;
 
             // 6a. Hook расширения: для BSL-репо здесь происходит
             // парсинг XML-метаданных и заполнение специфичных таблиц
@@ -1010,20 +1004,14 @@ pub async fn run(registry: ProcessorRegistry) -> anyhow::Result<()> {
             // только в памяти и пропали бы при выходе.
             if let Some(reg) = registry.as_ref() {
                 if let Some(proc) = reg.resolve(None, &abs_path) {
-                    if let Err(e) = proc.index_extras(&abs_path, &mut storage) {
-                        tracing::warn!(
-                            "index_extras процессора '{}' завершился с ошибкой: {}. \
-                             Базовая индексация при этом сохранена.",
-                            proc.name(),
-                            e
-                        );
-                    }
+                    proc.index_extras(&abs_path, &mut storage)?;
                 }
             }
 
             // 7. Если работаем в in-memory режиме — сохранить результаты на диск.
             // Должно идти ПОСЛЕ index_extras, иначе записи расширения
             // попадут только в in-memory копию.
+            storage.finish_index_epoch()?;
             storage.flush_to_disk(&db_path)?;
 
             // 8. Вывести результат

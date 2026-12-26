@@ -17,7 +17,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from generate_release_sbom import PROPERTY_PREFIX, verify_existing
+from generate_release_sbom import PROPERTY_PREFIX, SbomError, verify_existing
 
 
 class EvidenceError(RuntimeError):
@@ -39,7 +39,7 @@ def git_blob(repo: Path, commit: str, relative: str) -> bytes:
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise EvidenceError("candidate commit must be a lowercase 40-character Git SHA")
     result = subprocess.run(
-        ["git", "-C", str(repo), "show", f"{commit}:{relative}"],
+        ["git", "-C", str(repo), "cat-file", "blob", f"{commit}:{relative}"],
         capture_output=True,
         check=False,
     )
@@ -79,9 +79,12 @@ def verify(
         profile = json.loads(profile_blob.decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise EvidenceError(f"invalid frozen release profile: {exc}") from exc
+    cargo_lock = git_blob(repo, commit, "tools/code-index-mcp/Cargo.lock")
     verify_existing(
         sbom_path,
         profile,
+        cargo_lock=cargo_lock,
+        frozen=lambda path: git_blob(repo, commit, path),
         allow_incomplete_license_text=allow_incomplete_license_text,
     )
     sbom = json.loads(sbom_path.read_text(encoding="utf-8"))
@@ -98,7 +101,7 @@ def verify(
     for path in (rust_path, rust_text_path, python_path, python_text_path, wheel_manifest_path, wheel_metadata_path):
         if not path.is_file():
             raise EvidenceError(f"required release-evidence artifact is missing: {path.name}")
-    cargo_lock_sha = sha256(git_blob(repo, commit, "tools/code-index-mcp/Cargo.lock"))
+    cargo_lock_sha = sha256(cargo_lock)
     python_lock_sha = sha256(git_blob(repo, commit, "requirements-production.lock"))
     profile_sha = sha256(profile_blob)
     expected = {
@@ -161,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
             commit=args.commit,
             allow_incomplete_license_text=args.allow_incomplete_license_text,
         )
-    except (EvidenceError, OSError, ValueError, KeyError) as exc:
+    except (EvidenceError, SbomError, OSError, ValueError, KeyError, TypeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(f"verified {len(expected)} artifact/frozen hash bindings")

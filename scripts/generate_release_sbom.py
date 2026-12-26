@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+import rust_license_evidence as evidence
 import tomllib
 
 PROPERTY_PREFIX = "1c-ai-workbench:"
@@ -53,11 +54,11 @@ def sha_file(path: Path) -> str:
         raise SbomError(f"cannot read {path}: {exc}") from exc
 
 
-def load_cargo_lock_entries(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
+def load_cargo_lock_entries(raw: bytes) -> dict[tuple[str, str], dict[str, Any]]:
     try:
-        payload = tomllib.loads(path.read_text(encoding="utf-8"))
+        payload = tomllib.loads(raw.decode("utf-8"))
     except (OSError, UnicodeError, tomllib.TOMLDecodeError) as exc:
-        raise SbomError(f"cannot read Cargo.lock {path}: {exc}") from exc
+        raise SbomError(f"cannot read Cargo.lock: {exc}") from exc
     entries: dict[tuple[str, str], dict[str, Any]] = {}
     for package in payload.get("package", []):
         if not isinstance(package, dict):
@@ -70,7 +71,7 @@ def load_cargo_lock_entries(path: Path) -> dict[tuple[str, str], dict[str, Any]]
             raise SbomError(f"Cargo.lock has a duplicate package entry: {name} {version}")
         entries[key] = package
     if not entries:
-        raise SbomError(f"Cargo.lock has no packages: {path}")
+        raise SbomError("Cargo.lock has no packages")
     return entries
 
 
@@ -200,9 +201,10 @@ def load_rust_inventory(
     inventory_path: Path,
     *,
     profile: dict[str, Any],
-    cargo_lock: Path,
-    indexer: Path,
+    cargo_lock: bytes,
+    indexer_sha256: str,
     source_commit: str,
+    frozen: evidence.BlobReader | None = None,
     allow_incomplete_license_text: bool = False,
 ) -> dict[str, Any]:
     inventory = load_json(inventory_path)
@@ -215,8 +217,8 @@ def load_rust_inventory(
         or inventory.get("release_profile") != profile["name"]
         or inventory.get("indexer_features") != profile["indexer_features"]
         or inventory.get("target") != profile["target"]
-        or inventory.get("cargo_lock_sha256") != sha_file(cargo_lock)
-        or inventory.get("binary_sha256") != sha_file(indexer)
+        or inventory.get("cargo_lock_sha256") != sha256(cargo_lock)
+        or inventory.get("binary_sha256") != indexer_sha256
         or inventory.get("source_commit") != source_commit
     ):
         raise SbomError("Rust notice inventory does not match profile, lock, indexer or source commit")
@@ -314,10 +316,37 @@ def load_rust_inventory(
     if selected_missing and not allow_incomplete_license_text:
         sample = ", ".join(f"{name} {version}" for name, version in sorted(selected_missing)[:5])
         raise SbomError(f"incomplete license text for {len(selected_missing)} selected package(s): {sample}")
+    evidence.validate(packages, text_path.read_bytes(), frozen)
     return {
         "inventory": inventory,
         "inventory_sha256": sha_file(inventory_path),
         "text_sha256": sha_file(text_path),
+    }
+
+
+def rust_component(package: dict[str, Any]) -> dict[str, Any]:
+    name, version = package["name"], package["version"]
+    return {
+        "type": "library",
+        "bom-ref": f"rust:{name}@{version}",
+        "name": name,
+        "version": version,
+        "purl": f"pkg:cargo/{quote(name, safe='._-')}@{quote(version, safe='._-+')}",
+        "hashes": [{"alg": "SHA-256", "content": package["checksum"]}],
+        "licenses": _component_license(package.get("license")),
+        "properties": [
+            {"name": PROPERTY_PREFIX + "license_files", "value": json.dumps(package["license_files"], sort_keys=True)},
+            {
+                "name": PROPERTY_PREFIX + "license_evidence",
+                "value": json.dumps(package.get("license_evidence", []), sort_keys=True),
+            },
+            {"name": "1c-ai-workbench:ecosystem", "value": "rust"},
+            {"name": "1c-ai-workbench:source", "value": package["source"]},
+            {
+                "name": "1c-ai-workbench:license_text_status",
+                "value": package["license_text_status"],
+            },
+        ],
     }
 
 
@@ -364,26 +393,7 @@ def build_sbom(
             }
         )
     for package in rust["inventory"]["packages"]:
-        name, version = package["name"], package["version"]
-        add(
-            {
-                "type": "library",
-                "bom-ref": f"rust:{name}@{version}",
-                "name": name,
-                "version": version,
-                "purl": f"pkg:cargo/{quote(name, safe='._-')}@{quote(version, safe='._-+')}",
-                "hashes": [{"alg": "SHA-256", "content": package["checksum"]}],
-                "licenses": _component_license(package.get("license")),
-                "properties": [
-                    {"name": "1c-ai-workbench:ecosystem", "value": "rust"},
-                    {"name": "1c-ai-workbench:source", "value": package["source"]},
-                    {
-                        "name": "1c-ai-workbench:license_text_status",
-                        "value": package["license_text_status"],
-                    },
-                ],
-            }
-        )
+        add(rust_component(package))
     components.sort(key=lambda component: component["bom-ref"])
     metadata_properties = [
         ("release_profile", profile["name"]),
@@ -453,7 +463,14 @@ def property_map(document: dict[str, Any]) -> dict[str, str]:
     return result
 
 
-def verify_existing(output: Path, profile: dict[str, Any], *, allow_incomplete_license_text: bool = False) -> None:
+def verify_existing(
+    output: Path,
+    profile: dict[str, Any],
+    *,
+    cargo_lock: bytes,
+    frozen: evidence.BlobReader | None = None,
+    allow_incomplete_license_text: bool = False,
+) -> None:
     sidecar = output.with_name(output.name + ".sha256")
     lines = sidecar.read_text(encoding="ascii").splitlines()
     if len(lines) != 1:
@@ -504,6 +521,33 @@ def verify_existing(output: Path, profile: dict[str, Any], *, allow_incomplete_l
         ):
             raise SbomError("SBOM component has an invalid SHA-256")
 
+    inventory_path = output.with_name("THIRD_PARTY_RUST.json")
+    notice_path = output.with_name("THIRD_PARTY_RUST.txt")
+    for key, path in (("rust_inventory_sha256", inventory_path), ("rust_notices_sha256", notice_path)):
+        if props.get(PROPERTY_PREFIX + key) != sha_file(path):
+            raise SbomError(f"{key} mismatch")
+    if sha256(cargo_lock) != props.get(PROPERTY_PREFIX + "cargo_lock_sha256"):
+        raise SbomError("cargo_lock_sha256 mismatch")
+    inventory = load_rust_inventory(
+        inventory_path,
+        profile=profile,
+        cargo_lock=cargo_lock,
+        indexer_sha256=props[PROPERTY_PREFIX + "indexer_sha256"],
+        source_commit=props[PROPERTY_PREFIX + "source_commit"],
+        frozen=frozen,
+        allow_incomplete_license_text=allow_incomplete_license_text,
+    )["inventory"]
+    packages = inventory["packages"]
+    if (
+        inventory["text_file"] != notice_path.name
+        or str(inventory["license_text_complete"]).lower() != completion
+        or str(inventory["license_text_missing_count"]) != missing_count
+    ):
+        raise SbomError("inconsistent Rust inventory")
+    expected_rust = sorted(map(rust_component, packages), key=lambda item: item["bom-ref"])
+    if [item for item in components if item["bom-ref"].startswith("rust:")] != expected_rust:
+        raise SbomError("Rust SBOM components disagree with license inventory")
+
 
 def main(argv: list[str] | None = None) -> int:
     root_default = Path(__file__).resolve().parents[1]
@@ -527,10 +571,12 @@ def main(argv: list[str] | None = None) -> int:
     profile_path = (args.profile or root / "configs" / "offline-mvp-release.json").resolve()
     try:
         profile = load_profile(profile_path)
+        cargo_lock = (args.cargo_lock or root / "tools" / "code-index-mcp" / "Cargo.lock").resolve()
         if args.verify_only:
             verify_existing(
                 args.output.resolve(),
                 profile,
+                cargo_lock=cargo_lock.read_bytes(),
                 allow_incomplete_license_text=args.allow_incomplete_license_text,
             )
             print("SBOM hash and release profile verified")
@@ -539,7 +585,6 @@ def main(argv: list[str] | None = None) -> int:
             raise SbomError("--wheelhouse and --rust-inventory are required to generate an SBOM")
         wheelhouse = args.wheelhouse.resolve()
         inventory_path = args.rust_inventory.resolve()
-        cargo_lock = (args.cargo_lock or root / "tools" / "code-index-mcp" / "Cargo.lock").resolve()
         indexer = (args.indexer or root / "tools" / "code-index-mcp" / "target" / "release" / "bsl-indexer.exe").resolve()
         source_commit = args.source_commit
         if source_commit is None:
@@ -551,8 +596,8 @@ def main(argv: list[str] | None = None) -> int:
         rust = load_rust_inventory(
             inventory_path,
             profile=profile,
-            cargo_lock=cargo_lock,
-            indexer=indexer,
+            cargo_lock=cargo_lock.read_bytes(),
+            indexer_sha256=sha_file(indexer),
             source_commit=source_commit,
             allow_incomplete_license_text=args.allow_incomplete_license_text,
         )
@@ -575,7 +620,7 @@ def main(argv: list[str] | None = None) -> int:
             encoding="ascii",
             newline="\n",
         )
-    except (SbomError, OSError, ValueError) as exc:
+    except (SbomError, OSError, ValueError, KeyError, TypeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(f"wrote {len(document['components'])} SBOM components to {output}")

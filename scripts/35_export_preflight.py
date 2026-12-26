@@ -26,21 +26,25 @@ try:
     from export_safety import (
         UnsafeExportPath,
         absolute_lexical,
+        is_reserved_index_root,
         open_verified_file,
         read_verified_file,
         safe_existing_path,
         safe_new_path,
         safe_relative,
+        timed_phase,
     )
 except ModuleNotFoundError:
     from scripts.export_safety import (
         UnsafeExportPath,
         absolute_lexical,
+        is_reserved_index_root,
         open_verified_file,
         read_verified_file,
         safe_existing_path,
         safe_new_path,
         safe_relative,
+        timed_phase,
     )
 
 REPORT_SCHEMA = "1c-export-preflight-report"
@@ -178,6 +182,7 @@ def _hash_regular_file(path: Path, before: os.stat_result) -> tuple[str, int]:
         return digest.hexdigest(), opened.st_size
 
 
+@timed_phase
 def scan_snapshot(export_root: Path) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     """Хешировать обычные файлы, не переходя по symlink/junction/reparse point."""
 
@@ -195,6 +200,15 @@ def scan_snapshot(export_root: Path) -> tuple[list[dict[str, Any]], list[dict[st
             )
             return
         for entry in ordered:
+            if relative_directory == "." and is_reserved_index_root(entry.name):
+                issues.append(
+                    _issue(
+                        "reserved_index_root",
+                        entry.name,
+                        "Корневой .code-index зарезервирован индексатором. Содержимое не читалось.",
+                    )
+                )
+                continue
             relative = entry.name if relative_directory == "." else f"{relative_directory}/{entry.name}"
             try:
                 relative = _safe_relative(relative)
@@ -311,6 +325,7 @@ def capture(export_root: Path, declaration_path: Path | None) -> dict[str, Any]:
     return _capture(export_root, declaration, declaration_sha256)
 
 
+@timed_phase
 def _capture(export_root: Path, declaration: dict[str, Any] | None, declaration_sha256: str | None) -> dict[str, Any]:
     issues: list[dict[str, str]] = []
     files: list[dict[str, Any]] = []
@@ -412,6 +427,7 @@ def _capture(export_root: Path, declaration: dict[str, Any] | None, declaration_
         "file_unavailable",
         "reparse_point_skipped",
         "special_file_skipped",
+        "reserved_index_root",
         "configuration_not_regular_file",
     }
     if root_unavailable or any(row["code"] in unavailable_codes for row in issues):
@@ -457,6 +473,7 @@ def _capture(export_root: Path, declaration: dict[str, Any] | None, declaration_
     return report
 
 
+@timed_phase
 def _load_baseline(path: Path) -> dict[str, Any]:
     payload = _read_json_object(read_verified_file(path), str(path))
     if (
@@ -516,6 +533,8 @@ def _load_baseline(path: Path) -> dict[str, Any]:
         if not isinstance(row, dict) or set(row) != {"path", "size", "sha256"}:
             raise PreflightError("Каждая запись исходного манифеста задаётся полями path, size, sha256.")
         relative = _safe_relative(row["path"])
+        if is_reserved_index_root(relative):
+            raise PreflightError("Исходный манифест содержит зарезервированный корневой .code-index.")
         size, sha256 = row["size"], row["sha256"]
         if isinstance(size, bool) or not isinstance(size, int) or size < 0:
             raise PreflightError("Размер файла в исходном манифесте должен быть неотрицательным целым.")
@@ -542,6 +561,7 @@ def _load_baseline(path: Path) -> dict[str, Any]:
     return {"payload": payload, "files": files, "manifest_sha256": expected}
 
 
+@timed_phase
 def verify(export_root: Path, baseline_path: Path) -> dict[str, Any]:
     baseline = _load_baseline(baseline_path)
     baseline_report = baseline["payload"]
