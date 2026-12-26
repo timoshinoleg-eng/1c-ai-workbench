@@ -1,0 +1,58 @@
+name: One-off release-mode dense disk-backed synthetic probe
+on:
+  push:
+    branches: ['diagnostic/wb72-dense-release-20261226']
+permissions:
+  contents: read
+jobs:
+  dense:
+    if: github.repository == 'timoshinoleg-eng/1c-ai-workbench'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Assert exact source parent and build locked
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD^)" = e042290a35cb229ce16d8a4db23f365c63f9c9e1
+          test "$(git rev-parse HEAD^^{tree})" = f96d7412c98ce984085d3b304108e7ad9e005495
+          git diff --name-only HEAD^ HEAD | tee changed-paths.txt
+          test -z "$(grep -vE '^(\.github/workflows/dense-disk-probe\.yml|diagnostics/dense-probe/)' changed-paths.txt || true)"
+          rustc --version --verbose
+          cargo --version
+          df -hT . "$RUNNER_TEMP"
+          cd tools/code-index-mcp
+          cargo build --release --locked -p bsl-indexer --no-default-features
+          test -x target/release/bsl-indexer
+          mkdir -p "$RUNNER_TEMP/dense-evidence"
+          cp target/release/bsl-indexer "$RUNNER_TEMP/dense-evidence/bsl-indexer"
+          # Remove this workflow's own reproducible target only, never system/user files.
+          cargo clean
+          cd ../..
+          sha256sum "$RUNNER_TEMP/dense-evidence/bsl-indexer"
+          df -hT . "$RUNNER_TEMP"
+      - name: Dense 10k preflight, measured peak, 50k if capacity
+        shell: bash
+        run: |
+          set -euxo pipefail
+          e="$RUNNER_TEMP/dense-evidence"
+          b="$e/bsl-indexer"
+          sha="$(sha256sum "$b" | cut -d' ' -f1)"
+          p=diagnostics/dense-probe/dense-disk-probe.py
+          python3 -u "$p" --binary "$b" --sha256 "$sha" --n 10000 --profile heavy --timeout 1400 --work-dir "$RUNNER_TEMP" --peak-file "$e/10k.json"
+          python3 -u "$p" --binary "$b" --sha256 "$sha" --n 50000 --profile heavy --timeout 3000 --work-dir "$RUNNER_TEMP" --peak-file "$e/50k.json" --prior-peak-file "$e/10k.json"
+          cat "$e/10k.json" "$e/50k.json"
+      - name: Final resource observation
+        if: always()
+        shell: bash
+        run: |
+          df -hT . "$RUNNER_TEMP"
+          free -h
+          cat /proc/self/cgroup
+          cat /sys/fs/cgroup/memory.events || true
