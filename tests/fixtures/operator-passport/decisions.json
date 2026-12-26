@@ -1,0 +1,144 @@
+{
+  "schema": "1c-document-passport-operator-decisions",
+  "schema_version": 1,
+  "snapshot_id": "evidence-binding-2026-12-22",
+  "findings_sha256": "bc7fa6a37993337fe4e86ac977a48c65c1aef9218ea2c45aee98a3b3671c67e9",
+  "link_check_sha256": "046cfa6afacbaa5c4fa47a521ca0eb7e4dda61d5e4439c26822f66629a6284a7",
+  "events": [
+    {
+      "sequence": 1,
+      "previous_sequence": null,
+      "id": "grep-001",
+      "status": "unresolved",
+      "accepted_kind": null,
+      "note": "Пока не решено: это лишь совпадение имени регистра, не заявление о записи.",
+      "at": "2026-12-23T00:00:00.000Z"
+    },
+    {
+      "sequence": 2,
+      "previous_sequence": null,
+      "id": "grep-002",
+      "status": "unresolved",
+      "accepted_kind": null,
+      "note": "Пока не решено: у кандидата нет однозначного владельца, модуля и процедуры в привязанной карте.",
+      "at": "2026-12-23T00:00:01.000Z"
+    },
+    {
+      "sequence": 3,
+      "previous_sequence": null,
+      "id": "grep-003",
+      "status": "rejected",
+      "accepted_kind": null,
+      "note": "Отклонено: динамический вызов не подтверждает прямую запись.",
+      "at": "2026-12-23T00:00:02.000Z"
+    },
+    {
+      "sequence": 4,
+      "previous_sequence": null,
+      "id": "grep-004",
+      "status": "unresolved",
+      "accepted_kind": null,
+      "note": "Пока не решено: это объявление в XML, а не подтверждённая запись.",
+      "at": "2026-12-23T00:00:03.000Z"
+    },
+    {
+      "sequence": 5,
+      "previous_sequence": 4,
+      "id": "grep-004",
+      "status": "rejected",
+      "accepted_kind": null,
+      "note": "Повторное решение эксперта: отклонить как самостоятельное доказательство записи.",
+      "at": "2026-12-23T00:00:04.000Z"
+    },
+    {
+      "sequence": 6,
+      "previous_sequence": null,
+      "id": "grep-005",
+      "status": "unresolved",
+      "accepted_kind": null,
+      "note": "Пока не решено: второго объявления регистра недостаточно для подтверждения.",
+      "at": "2026-12-23T00:00:05.000Z"
+    },
+    {
+      "sequence": 7,
+      "previous_sequence": null,
+      "id": "grep-006",
+      "status": "unresolved",
+      "accepted_kind": null,
+      "note": "Пока не решено: установка флага записи требует отдельной смысловой сверки.",
+      "at": "2026-12-23T00:00:06.000Z"
+    },
+    {
+      "sequence": 8,
+      "previous_sequence": null,
+      "id": "grep-007",
+      "status": "accepted",
+      "accepted_kind": "direct_write",
+      "note": "Эксперт подтвердил прямую запись движения по цитате и владельцу base после проверки ссылки.",
+      "at": "2026-12-23T00:00:07.000Z"
+    },
+    {
+      "sequence": 9,
+      "previous_sequence": null,
+      "id": "grep-008",
+      "status": "unresolved",
+      "accepted_kind": null,
+      "note": "Пока не решено: цель динамического вызова не установлена.",
+      "at": "2026-12-23T00:00:08.000Z"
+    },
+    {
+      "sequence": 10,
+      "previous_sequence": null,
+      "id": "grep-009",
+      "status": "unresolved",
+      "accepted_kind": null,
+      "note": "Пока не решено: найдено только имя регистра.",
+      "at": "2026-12-23T00:00:09.000Z"
+    },
+    {
+      "sequence": 11,
+      "previous_sequence": null,
+      "id": "grep-010",
+      "status": "unresolved",
+      "accepted_kind": null,
+      "note": "Пока не решено: это фрагмент установки флага, отдельное решение не принято.",
+      "at": "2026-12-23T00:00:10.000Z"
+    },
+    {
+      "sequence": 12,
+      "previous_sequence": null,
+      "id": "grep-011",
+      "status": "unresolved",
+      "accepted_kind": null,
+      "note": "Пока не решено: кандидат в расширении ещё не проверен экспертом.",
+      "at": "2026-12-23T00:00:11.000Z"
+    },
+    {
+      "sequence": 13,
+      "previous_sequence": null,
+      "id": "register-012",
+      "status": "unresolved",
+      "accepted_kind": null,
+      "note": "Пока не решено: нет доказанной ссылки на объявление регистра.",
+      "at": "2026-12-23T00:00:12.000Z"
+    },
+    {
+      "sequence": 14,
+      "previous_sequence": null,
+      "id": "register-013",
+      "status": "unresolved",
+      "accepted_kind": null,
+      "note": "Пока не решено: нет доказанной ссылки на объявление регистра.",
+      "at": "2026-12-23T00:00:13.000Z"
+    },
+    {
+      "sequence": 15,
+      "previous_sequence": null,
+      "id": "subscription-001",
+      "status": "unresolved",
+      "accepted_kind": null,
+      "note": "Пока не решено: неполные ссылки; будущий контракт требует XML-источник + обработчик.",
+      "at": "2026-12-23T00:00:14.000Z"
+    }
+  ]
+}

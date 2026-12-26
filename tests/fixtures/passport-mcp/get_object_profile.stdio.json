@@ -1,0 +1,76 @@
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"result\":{\"data_links\":{\"incoming_refs_count\":0,\"out\":[],\"out_total\":0,\"out_truncated\":false,\"writes_to_registers\":[],\"written_by_documents\":[]},\"forms\":[],\"found\":true,\"full_name\":\"Document.ПриходТоваров\",\"meta_type\":\"Document\",\"modules\":[{\"code_path\":\"ext/Documents/ПриходТоваров/Ext/ManagerModule.bsl\",\"config_version\":null,\"extension_name\":\"\",\"module_type\":\"ManagerModule\",\"object_id\":\"UUID-001\",\"property_id\":\"d1b64a2c-8078-4982-8190-8f81aefda192\"},{\"code_path\":\"Documents/ПриходТоваров/Ext/ObjectModule.bsl\",\"config_version\":null,\"extension_name\":\"\",\"module_type\":\"ObjectModule\",\"object_id\":\"UUID-001\",\"property_id\":\"a637f77f-3840-441d-a1c3-699c8c5cb7e0\"},{\"code_path\":\"ext/Documents/ПриходТоваров/Ext/ManagerModule.bsl\",\"config_version\":null,\"extension_name\":\"ext\",\"module_type\":\"ManagerModule\",\"object_id\":\"UUID-001\",\"property_id\":\"d1b64a2c-8078-4982-8190-8f81aefda192\"}],\"name\":\"ПриходТоваров\",\"structure\":{\"attributes\":[],\"dimensions\":[],\"posting\":{\"Posting\":\"Allow\",\"RealTimePosting\":\"Deny\",\"RegisterRecordsDeletion\":\"AutoDelete\",\"RegisterRecordsWritingOnPost\":\"WriteModified\"},\"properties\":{\"Autonumbering\":\"true\",\"CheckUnique\":\"true\",\"NumberLength\":\"11\",\"NumberPeriodicity\":\"Year\",\"NumberType\":\"String\"},\"resources\":[],\"tabular_sections\":[]},\"synonym\":\"Приход товаров\"}}"
+      }
+    ],
+    "structuredContent": {
+      "result": {
+        "data_links": {
+          "incoming_refs_count": 0,
+          "out": [],
+          "out_total": 0,
+          "out_truncated": false,
+          "writes_to_registers": [],
+          "written_by_documents": []
+        },
+        "forms": [],
+        "found": true,
+        "full_name": "Document.ПриходТоваров",
+        "meta_type": "Document",
+        "modules": [
+          {
+            "code_path": "ext/Documents/ПриходТоваров/Ext/ManagerModule.bsl",
+            "config_version": null,
+            "extension_name": "",
+            "module_type": "ManagerModule",
+            "object_id": "UUID-001",
+            "property_id": "d1b64a2c-8078-4982-8190-8f81aefda192"
+          },
+          {
+            "code_path": "Documents/ПриходТоваров/Ext/ObjectModule.bsl",
+            "config_version": null,
+            "extension_name": "",
+            "module_type": "ObjectModule",
+            "object_id": "UUID-001",
+            "property_id": "a637f77f-3840-441d-a1c3-699c8c5cb7e0"
+          },
+          {
+            "code_path": "ext/Documents/ПриходТоваров/Ext/ManagerModule.bsl",
+            "config_version": null,
+            "extension_name": "ext",
+            "module_type": "ManagerModule",
+            "object_id": "UUID-001",
+            "property_id": "d1b64a2c-8078-4982-8190-8f81aefda192"
+          }
+        ],
+        "name": "ПриходТоваров",
+        "structure": {
+          "attributes": [],
+          "dimensions": [],
+          "posting": {
+            "Posting": "Allow",
+            "RealTimePosting": "Deny",
+            "RegisterRecordsDeletion": "AutoDelete",
+            "RegisterRecordsWritingOnPost": "WriteModified"
+          },
+          "properties": {
+            "Autonumbering": "true",
+            "CheckUnique": "true",
+            "NumberLength": "11",
+            "NumberPeriodicity": "Year",
+            "NumberType": "String"
+          },
+          "resources": [],
+          "tabular_sections": []
+        },
+        "synonym": "Приход товаров"
+      }
+    },
+    "isError": false
+  }
+}

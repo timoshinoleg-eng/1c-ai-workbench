@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
   [string]$WorkbenchRoot = $(if ($PSScriptRoot) { Split-Path -Parent $PSScriptRoot } else { $PWD.Path }),
   [string]$AppVersion = "0.1.0",
@@ -7,13 +7,17 @@ param(
   [string]$InnoCompiler,
   [string]$OfflineWheelhouse,
   [switch]$RequireOfflineWheelhouse,
+  [string]$ReleaseEvidenceDir,
+  [switch]$RequireReleaseEvidence,
   [string]$SignCertificateThumbprint,
+  [string]$SignerPolicyPath,
   [string]$SignToolPath,
   [string]$TimestampUrl = "http://timestamp.digicert.com",
   [switch]$RequireSignature
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "local_path_safety.ps1")
 
 function Write-Step([string]$Message) { Write-Host "[INFO] $Message" -ForegroundColor Cyan }
 function Write-Ok([string]$Message) { Write-Host "[OK] $Message" -ForegroundColor Green }
@@ -82,7 +86,7 @@ function Assert-WheelhouseManifest {
     if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Matches.hash) { throw "Wheelhouse checksum mismatch: $file" }
   }
   $actualNames = @(
-    Get-ChildItem -LiteralPath $Path -File |
+    Get-ChildItem -LiteralPath $Path -File -Force |
       Where-Object Name -ne "SHA256SUMS.txt" |
       ForEach-Object Name
   )
@@ -94,20 +98,56 @@ function Assert-WheelhouseManifest {
       throw "Wheelhouse notice missing from manifest: $requiredNotice"
     }
   }
+  foreach ($required in @("wheelhouse-metadata.json", "THIRD_PARTY_PYTHON.json", "THIRD_PARTY_NOTICES.txt")) {
+    if ($manifestNames -notcontains $required) { throw "Wheelhouse manifest omits $required" }
+  }
+  foreach ($name in $manifestNames) {
+    if ($name -notlike "*.whl" -and $name -notin @("wheelhouse-metadata.json", "THIRD_PARTY_PYTHON.json", "THIRD_PARTY_NOTICES.txt")) {
+      throw "Unexpected wheelhouse payload: $name"
+    }
+  }
+  $wheelMetadata = Get-Content -LiteralPath (Join-Path $Path "wheelhouse-metadata.json") -Raw | ConvertFrom-Json
+  if ($wheelMetadata.schema_version -ne 1 -or $wheelMetadata.python_abi -ne "cp311" -or
+      $wheelMetadata.architecture -ne "windows-x64" -or
+      $wheelMetadata.python -notmatch '^3\.11\.' -or
+      $wheelMetadata.lock_file -ne "requirements-production.lock" -or
+      $wheelMetadata.lock_sha256 -ne (Get-FileHash -LiteralPath $productionLock -Algorithm SHA256).Hash) {
+    throw "Offline wheelhouse metadata does not match the Windows-x64 CPython 3.11 production lock."
+  }
+  if (@(Get-ChildItem -LiteralPath $Path -Directory -Force).Count -ne 0) {
+    throw "Offline wheelhouse cannot contain subdirectories."
+  }
+  if ($wheelMetadata.wheel_count -ne @(Get-ChildItem -LiteralPath $Path -File -Filter "*.whl").Count -or
+      $wheelMetadata.wheel_count -lt 1) {
+    throw "Offline wheelhouse wheel count mismatch."
+  }
 }
 
-$WorkbenchRoot = (Resolve-Path -LiteralPath $WorkbenchRoot).Path
+$WorkbenchRoot = Resolve-WorkbenchLocalPath $WorkbenchRoot
+Assert-WorkbenchLocalDirectory $WorkbenchRoot -MustExist
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
   $OutputDir = Join-Path $WorkbenchRoot "dist\installer"
 }
-$OutputDir = [System.IO.Path]::GetFullPath($OutputDir)
+$OutputDir = Resolve-WorkbenchLocalPath $OutputDir
+Assert-WorkbenchLocalDirectory $OutputDir
 $issPath = Join-Path $WorkbenchRoot "installer\1c-ai-workbench.iss"
 $startHere = Join-Path $WorkbenchRoot "START_HERE.ps1"
 $packsJson = Join-Path $WorkbenchRoot "configs\integration-packs.json"
 $productionLock = Join-Path $WorkbenchRoot "requirements-production.lock"
 $bslIndexer = Join-Path $WorkbenchRoot "tools\code-index-mcp\target\release\bsl-indexer.exe"
+$releaseEvidenceNames = @(
+  "THIRD_PARTY_RUST.json",
+  "THIRD_PARTY_RUST.txt",
+  "RELEASE_SBOM.cdx.json",
+  "RELEASE_SBOM.cdx.json.sha256"
+)
 $requiredInstallerFiles = @(
   "README.md",
+  "AUTHORS.md",
+  "LICENSE",
+  "NOTICE",
+  "tools\cc-1c-skills\LICENSE",
+  "tools\code-index-mcp\LICENSE",
   "requirements-production.in",
   "requirements-production.lock",
   "configs\security-policy.example.json",
@@ -115,7 +155,15 @@ $requiredInstallerFiles = @(
   "scripts\06_healthcheck.ps1",
   "scripts\16_check_skills_bridge.ps1",
   "scripts\20_check_corporate_mode.ps1",
-  "scripts\21_export_mcp_context.ps1"
+  "scripts\21_export_mcp_context.ps1",
+  "prototypes\workbench-desktop\index.html",
+  "prototypes\workbench-desktop\review.html",
+  "prototypes\workbench-desktop\shell-theme.css",
+  "prototypes\workbench-desktop\shell-theme.js",
+  "prototypes\workbench-desktop\review.css",
+  "prototypes\workbench-desktop\review-core.js",
+  "prototypes\workbench-desktop\decision-core.js",
+  "prototypes\workbench-desktop\review.js"
 )
 
 $requiredSkillScripts = @(
@@ -134,6 +182,34 @@ if (-not (Test-Path -LiteralPath $bslIndexer)) { throw "Required bsl-indexer.exe
 if ($RequireSignature -and [string]::IsNullOrWhiteSpace($SignCertificateThumbprint)) {
   throw "-RequireSignature requires -SignCertificateThumbprint for a real Authenticode certificate."
 }
+if ($RequireSignature -and [string]::IsNullOrWhiteSpace($SignerPolicyPath)) {
+  throw "-RequireSignature requires -SignerPolicyPath for the allowed release signer policy."
+}
+if ($RequireReleaseEvidence -and [string]::IsNullOrWhiteSpace($ReleaseEvidenceDir)) {
+  throw "RequireReleaseEvidence requires -ReleaseEvidenceDir."
+}
+if ([string]::IsNullOrWhiteSpace($ReleaseEvidenceDir)) {
+  $env:RELEASE_EVIDENCE_DIR = ""
+} else {
+  $ReleaseEvidenceDir = Resolve-WorkbenchLocalPath $ReleaseEvidenceDir
+  Assert-WorkbenchLocalDirectory $ReleaseEvidenceDir -MustExist
+  foreach ($name in $releaseEvidenceNames) {
+    if (-not (Test-Path -LiteralPath (Join-Path $ReleaseEvidenceDir $name) -PathType Leaf)) {
+      throw "Release evidence missing: $name"
+    }
+  }
+  $sbomPath = Join-Path $ReleaseEvidenceDir "RELEASE_SBOM.cdx.json"
+  $sidecarPath = Join-Path $ReleaseEvidenceDir "RELEASE_SBOM.cdx.json.sha256"
+  $sidecar = (Get-Content -LiteralPath $sidecarPath -Raw).Trim()
+  if ($sidecar -notmatch '^(?<hash>[0-9a-f]{64})  RELEASE_SBOM\.cdx\.json$') {
+    throw "Invalid SBOM sidecar: $sidecarPath"
+  }
+  $actualSbom = (Get-FileHash -LiteralPath $sbomPath -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($actualSbom -ne $Matches.hash) {
+    throw "SBOM sidecar SHA-256 mismatch: $sbomPath"
+  }
+  $env:RELEASE_EVIDENCE_DIR = $ReleaseEvidenceDir
+}
 
 foreach ($relativePath in $requiredInstallerFiles) {
   $fullPath = Join-Path $WorkbenchRoot $relativePath
@@ -148,13 +224,19 @@ Write-Step "Validating integration-packs.json"
 Assert-JsonValid $packsJson
 Write-Ok "Required production installer artifacts are present"
 
+Assert-WorkbenchLocalFile $productionLock -MustExist -Writable
+$lockSha = (Get-FileHash -LiteralPath $productionLock -Algorithm SHA256).Hash.ToLowerInvariant()
+$wheelGeneration = $null
 if ([string]::IsNullOrWhiteSpace($OfflineWheelhouse)) {
   if ($RequireOfflineWheelhouse) { throw "-RequireOfflineWheelhouse requires -OfflineWheelhouse." }
   $env:OFFLINE_WHEELHOUSE = ""
   Write-Step "Building without offline Python wheelhouse"
 } else {
-  $OfflineWheelhouse = (Resolve-Path -LiteralPath $OfflineWheelhouse).Path
+  $OfflineWheelhouse = Resolve-WorkbenchLocalPath $OfflineWheelhouse
+  Assert-WorkbenchLocalDirectory $OfflineWheelhouse -MustExist
+  Assert-WorkbenchLocalTree $OfflineWheelhouse -Writable
   Assert-WheelhouseManifest $OfflineWheelhouse
+  $wheelGeneration = (Get-FileHash -LiteralPath (Join-Path $OfflineWheelhouse "SHA256SUMS.txt") -Algorithm SHA256).Hash.ToLowerInvariant()
   $env:OFFLINE_WHEELHOUSE = $OfflineWheelhouse
   Write-Ok "Verified offline Python wheelhouse: $OfflineWheelhouse"
 }
@@ -164,6 +246,22 @@ $iscc = Resolve-InnoCompiler $InnoCompiler
 Write-Ok "Using $iscc"
 
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+# A unique build-local metadata file; no shared selector is rewritten.
+$requestDir = Join-Path $OutputDir ("payload-request-" + [guid]::NewGuid().ToString("N"))
+if ($null -ne (Get-WorkbenchLocalAttributes $requestDir)) { throw "Payload request staging path already exists." }
+New-Item -ItemType Directory -Path $requestDir | Out-Null
+$requestPath = Join-Path $requestDir "offline-payload-request.json"
+$requestBytes = [Text.UTF8Encoding]::new($false).GetBytes(([ordered]@{
+  schema_version = 1
+  kind = "1c-workbench-offline-payload-request"
+  generation = $wheelGeneration
+  production_lock_sha256 = $lockSha
+} | ConvertTo-Json))
+$requestStream = [IO.File]::Open($requestPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+try { $requestStream.Write($requestBytes, 0, $requestBytes.Length); $requestStream.Flush($true) } finally { $requestStream.Dispose() }
+$env:OFFLINE_PAYLOAD_REQUEST = $requestPath
+$env:OFFLINE_WHEELHOUSE_GENERATION = [string]$wheelGeneration
+$env:OFFLINE_PAYLOAD_LOCK_SHA256 = $lockSha
 
 $env:WORKBENCH_ROOT = $WorkbenchRoot
 $env:INSTALLER_OUTPUT_DIR = $OutputDir
@@ -178,6 +276,15 @@ if ($AppVersion -notmatch '^(?<major>0|[1-9]\d*)\.(?<minor>0|[1-9]\d*)\.(?<patch
 $numericBuild = if ($Matches.build) { $Matches.build } else { "0" }
 $env:APP_VERSION_NUMERIC = "$($Matches.major).$($Matches.minor).$($Matches.patch).$numericBuild"
 
+if ((Get-FileHash -LiteralPath $productionLock -Algorithm SHA256).Hash -ne $lockSha) {
+  throw "Production lock changed during installer build preparation."
+}
+if ($null -ne $wheelGeneration) {
+  Assert-WheelhouseManifest $OfflineWheelhouse
+  if ((Get-FileHash -LiteralPath (Join-Path $OfflineWheelhouse "SHA256SUMS.txt") -Algorithm SHA256).Hash -ne $wheelGeneration) {
+    throw "Wheelhouse manifest changed during installer build preparation."
+  }
+}
 Write-Step "Building installer"
 & $iscc $issPath
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
@@ -192,12 +299,30 @@ if ([string]::IsNullOrWhiteSpace($SignCertificateThumbprint)) {
 } else {
   $thumbprint = ($SignCertificateThumbprint -replace '\s', '').ToUpperInvariant()
   if ($thumbprint -notmatch '^[0-9A-F]{40}$') { throw "Authenticode certificate thumbprint must be 40 hexadecimal characters." }
+  $signerPolicy = $null
+  if (-not [string]::IsNullOrWhiteSpace($SignerPolicyPath)) {
+    . (Join-Path $PSScriptRoot 'release_signer_policy.ps1')
+    $signerPolicy = Read-ReleaseSignerPolicy -Path $SignerPolicyPath
+    $certificate = Get-Item -LiteralPath ("Cert:\CurrentUser\My\$thumbprint") -ErrorAction SilentlyContinue
+    if ($null -eq $certificate -or $certificate.Thumbprint -ine $thumbprint) {
+      throw "Signing certificate $thumbprint is not present in the current-user certificate store."
+    }
+    if (-not $certificate.HasPrivateKey) {
+      throw "Signing certificate $thumbprint has no private key."
+    }
+    $null = Assert-ReleaseCertificate -Certificate $certificate -Policy $signerPolicy -Label 'installer signing certificate'
+  }
   $signTool = Resolve-SignTool $SignToolPath
   Write-Step "Signing installer with certificate from the Windows certificate store"
   & $signTool sign /sha1 $thumbprint /fd SHA256 /tr $TimestampUrl /td SHA256 $installerPath
   if ($LASTEXITCODE -ne 0) { throw "signtool failed with exit code $LASTEXITCODE" }
   $signature = Get-AuthenticodeSignature -LiteralPath $installerPath
-  if ($signature.Status -ne "Valid") { throw "Authenticode verification failed: $($signature.Status) $($signature.StatusMessage)" }
+  if ($signature.Status -ne "Valid" -or -not $signature.TimeStamperCertificate) {
+    throw "Authenticode verification failed: $($signature.Status) $($signature.StatusMessage)"
+  }
+  if ($null -ne $signerPolicy) {
+    $null = Assert-ReleaseSigner -Signature $signature -Policy $signerPolicy -Label 'installer'
+  }
   Write-Ok "Authenticode signature and timestamp verified"
 }
 

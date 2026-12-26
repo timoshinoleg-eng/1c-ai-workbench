@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: 2026 1C AI Workbench contributors
+# SPDX-License-Identifier: MIT
+
+# SHA-256 привязка fixtures/findings.json считается по точным байтам с LF.
+# Без этого правила core.autocrlf=true в Windows превращает LF в CRLF и ломает связанную пару.
+fixtures/*.json text eol=lf

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:xr="http://v8.1c.ru/8.3/xcf/readable" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Document uuid="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1">
+    <Properties>
+      <Name>ПеремещениеПроб</Name>
+      <Synonym>
+        <v8:item>
+          <v8:lang>ru</v8:lang>
+          <v8:content>Перемещение проб</v8:content>
+        </v8:item>
+      </Synonym>
+      <Posting>Allow</Posting>
+      <RegisterRecords>
+        <xr:Item xsi:type="xr:MDObjectRef">AccumulationRegister.ОстаткиПроб</xr:Item>
+        <xr:Item xsi:type="xr:MDObjectRef">InformationRegister.ЦеныПроб</xr:Item>
+      </RegisterRecords>
+    </Properties>
+    <ChildObjects/>
+  </Document>
+</MetaDataObject>

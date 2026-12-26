@@ -1,0 +1,19 @@
+{
+  "modules": [
+    {
+      "code_path": "Documents/ПриходТовара/Ext/ObjectModule.bsl",
+      "extension_name": "",
+      "module_type": "ObjectModule"
+    },
+    {
+      "code_path": "extensions/Расш_Склад/Documents/ПриходТовара/Ext/ObjectModule.bsl",
+      "extension_name": "Расш_Склад",
+      "module_type": "ObjectModule"
+    },
+    {
+      "code_path": "Documents/ПриходТовара.xml",
+      "extension_name": "",
+      "module_type": "metadata"
+    }
+  ]
+}

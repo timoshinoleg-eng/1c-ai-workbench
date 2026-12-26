@@ -1,0 +1,17 @@
+.F.....................F..............                                   [100%]
+================================== FAILURES ===================================
+_______ test_findings_sha256_uses_the_same_exact_bytes_that_are_decoded _______
+tests\test_passport_links.py:157: in test_findings_sha256_uses_the_same_exact_bytes_that_are_decoded
+    assert reads == 1
+E   assert 0 == 1
+____ test_saved_responses_one_command_builds_unconfirmed_review_materials _____
+tests\test_passport_review_materials.py:84: in test_saved_responses_one_command_builds_unconfirmed_review_materials
+    assert link_check["findings_sha256"] == hashlib.sha256((output / "findings.json").read_bytes()).hexdigest()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'findings_sha256'
+---------------------------- Captured stdout call -----------------------------
+Неподтверждённые материалы сохранены: C:\Users\Имярек\AppData\Local\Temp\pytest-of-Имярек\pytest-18\test_saved_responses_one_comma0\materials
+=========================== short test summary info ===========================
+FAILED tests/test_passport_links.py::test_findings_sha256_uses_the_same_exact_bytes_that_are_decoded
+FAILED tests/test_passport_review_materials.py::test_saved_responses_one_command_builds_unconfirmed_review_materials
+2 failed, 36 passed in 3.38s
