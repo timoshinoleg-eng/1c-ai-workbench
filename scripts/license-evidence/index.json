@@ -1,0 +1,134 @@
+[
+  {
+    "name": "rmcp",
+    "commit": "ac749e3cedfc036a5b77960337669c7cf2338035",
+    "path": "LICENSE",
+    "url": "https://github.com/modelcontextprotocol/rust-sdk/blob/ac749e3cedfc036a5b77960337669c7cf2338035/LICENSE",
+    "git_blob_sha1": "4a93985763241755401a10678395303de4e720ba",
+    "sha256": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a",
+    "local_file": "license-evidence/rmcp/LICENSE",
+    "version": "1.3.0",
+    "checksum": "2231b2c085b371c01bc90c0e6c1cab8834711b6394533375bdbf870b0166d419"
+  },
+  {
+    "name": "rmcp-macros",
+    "commit": "ac749e3cedfc036a5b77960337669c7cf2338035",
+    "path": "LICENSE",
+    "url": "https://github.com/modelcontextprotocol/rust-sdk/blob/ac749e3cedfc036a5b77960337669c7cf2338035/LICENSE",
+    "git_blob_sha1": "4a93985763241755401a10678395303de4e720ba",
+    "sha256": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a",
+    "local_file": "license-evidence/rmcp-macros/LICENSE",
+    "version": "1.3.0",
+    "checksum": "36ea0e100fadf81be85d7ff70f86cd805c7572601d4ab2946207f36540854b43"
+  },
+  {
+    "name": "tree-sitter",
+    "commit": "da6fe9beb4f7f67beb75914ca8e0d48ae48d6406",
+    "path": "LICENSE",
+    "url": "https://github.com/tree-sitter/tree-sitter/blob/da6fe9beb4f7f67beb75914ca8e0d48ae48d6406/LICENSE",
+    "git_blob_sha1": "451fe1d26ee6043ac94f6c8a81a6143f17748b4d",
+    "sha256": "5f9cf9fb6acb1972b35ae29119ce563bb60ec097656bc4b69b9bac2d04c7a147",
+    "local_file": "license-evidence/tree-sitter/LICENSE",
+    "version": "0.25.10",
+    "checksum": "78f873475d258561b06f1c595d93308a7ed124d9977cb26b148c2084a4a3cc87"
+  },
+  {
+    "name": "tree-sitter",
+    "commit": "da6fe9beb4f7f67beb75914ca8e0d48ae48d6406",
+    "path": "lib/src/unicode/LICENSE",
+    "url": "https://github.com/tree-sitter/tree-sitter/blob/da6fe9beb4f7f67beb75914ca8e0d48ae48d6406/lib/src/unicode/LICENSE",
+    "git_blob_sha1": "2e01e368768a4b992e22f98c05ead747134492a6",
+    "sha256": "6a18c5fac70d7860b57f5b72b4e2c9a1ba6b3d2741eef7ff9767c5379364f10d",
+    "local_file": "license-evidence/tree-sitter/lib/src/unicode/LICENSE",
+    "version": "0.25.10",
+    "checksum": "78f873475d258561b06f1c595d93308a7ed124d9977cb26b148c2084a4a3cc87"
+  },
+  {
+    "name": "tree-sitter-go",
+    "commit": "3c3775faa968158a8b4ac190a7fda867fd5fb748",
+    "path": "LICENSE",
+    "url": "https://github.com/tree-sitter/tree-sitter-go/blob/3c3775faa968158a8b4ac190a7fda867fd5fb748/LICENSE",
+    "git_blob_sha1": "4b52d191cead337b11e274b79459a86f1b5a7779",
+    "sha256": "2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8dbeeb14d6452c711d1",
+    "local_file": "license-evidence/tree-sitter-go/LICENSE",
+    "version": "0.23.4",
+    "checksum": "b13d476345220dbe600147dd444165c5791bf85ef53e28acbedd46112ee18431"
+  },
+  {
+    "name": "tree-sitter-html",
+    "commit": "5a5ca8551a179998360b4a4ca2c0f366a35acc03",
+    "path": "LICENSE",
+    "url": "https://github.com/tree-sitter/tree-sitter-html/blob/5a5ca8551a179998360b4a4ca2c0f366a35acc03/LICENSE",
+    "git_blob_sha1": "4b52d191cead337b11e274b79459a86f1b5a7779",
+    "sha256": "2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8dbeeb14d6452c711d1",
+    "local_file": "license-evidence/tree-sitter-html/LICENSE",
+    "version": "0.23.2",
+    "checksum": "261b708e5d92061ede329babaaa427b819329a9d427a1d710abb0f67bbef63ee"
+  },
+  {
+    "name": "tree-sitter-java",
+    "commit": "94703d5a6bed02b98e438d7cad1136c01a60ba2c",
+    "path": "LICENSE",
+    "url": "https://github.com/tree-sitter/tree-sitter-java/blob/94703d5a6bed02b98e438d7cad1136c01a60ba2c/LICENSE",
+    "git_blob_sha1": "4e0446f76ca7d380d615e31b5500711df66a9ea2",
+    "sha256": "52ed137b039cd9c46409bc22e89938af911c95b157feae2d040b51e6084369a7",
+    "local_file": "license-evidence/tree-sitter-java/LICENSE",
+    "version": "0.23.5",
+    "checksum": "0aa6cbcdc8c679b214e616fd3300da67da0e492e066df01bcf5a5921a71e90d6"
+  },
+  {
+    "name": "tree-sitter-javascript",
+    "commit": "3a837b6f3658ca3618f2022f8707e29739c91364",
+    "path": "LICENSE",
+    "url": "https://github.com/tree-sitter/tree-sitter-javascript/blob/3a837b6f3658ca3618f2022f8707e29739c91364/LICENSE",
+    "git_blob_sha1": "4b52d191cead337b11e274b79459a86f1b5a7779",
+    "sha256": "2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8dbeeb14d6452c711d1",
+    "local_file": "license-evidence/tree-sitter-javascript/LICENSE",
+    "version": "0.23.1",
+    "checksum": "bf40bf599e0416c16c125c3cec10ee5ddc7d1bb8b0c60fa5c4de249ad34dc1b1"
+  },
+  {
+    "name": "tree-sitter-rust",
+    "commit": "3d087c3df25286140393ddecc339208fae107149",
+    "path": "LICENSE",
+    "url": "https://github.com/tree-sitter/tree-sitter-rust/blob/3d087c3df25286140393ddecc339208fae107149/LICENSE",
+    "git_blob_sha1": "ceaf3c9adca54f7d3242593dd4db8065b1611699",
+    "sha256": "31d5b6f4243d5c7c6e1c4ebbbb9f6407bd1457a08bcc4f706521710341acba36",
+    "local_file": "license-evidence/tree-sitter-rust/LICENSE",
+    "version": "0.23.3",
+    "checksum": "ca8ccb3e3a3495c8a943f6c3fd24c3804c471fd7f4f16087623c7fa4c0068e8a"
+  },
+  {
+    "name": "tree-sitter-typescript",
+    "commit": "f975a621f4e7f532fe322e13c4f79495e0a7b2e7",
+    "path": "LICENSE",
+    "url": "https://github.com/tree-sitter/tree-sitter-typescript/blob/f975a621f4e7f532fe322e13c4f79495e0a7b2e7/LICENSE",
+    "git_blob_sha1": "aa9f858db5722d9576104726471b11cc0e31f131",
+    "sha256": "49bf33cf78ef5897e4e161ce1517df7de1ae5042a65b6bcfd44401e0fc606559",
+    "local_file": "license-evidence/tree-sitter-typescript/LICENSE",
+    "version": "0.23.2",
+    "checksum": "6c5f76ed8d947a75cc446d5fccd8b602ebf0cde64ccf2ffa434d873d7a575eff"
+  },
+  {
+    "name": "sse-stream",
+    "path": "LICENSE-APACHE",
+    "commit": "3108d1ec2b5b34b6bd35e5b50bd0eb2c8fa6e04f",
+    "url": "https://static.crates.io/crates/sse-stream/sse-stream-0.2.6.crate",
+    "local_file": "license-evidence/sse-stream-0.2.6/LICENSE-APACHE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "git_blob_sha1": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+    "version": "0.2.6",
+    "checksum": "c25ac7aff0abd1dbc474536e40416e1102c7dd9bfba0b9861c6d357f835dcfb4"
+  },
+  {
+    "name": "sse-stream",
+    "path": "LICENSE-MIT",
+    "commit": "3108d1ec2b5b34b6bd35e5b50bd0eb2c8fa6e04f",
+    "url": "https://static.crates.io/crates/sse-stream/sse-stream-0.2.6.crate",
+    "local_file": "license-evidence/sse-stream-0.2.6/LICENSE-MIT",
+    "sha256": "049d23c7810a0723f186a193f841378dbc307f62be89bdba21c73126b0df2c52",
+    "git_blob_sha1": "c7aa45edeb4dc41c0bf4e18eab09e15a24327d0b",
+    "version": "0.2.6",
+    "checksum": "c25ac7aff0abd1dbc474536e40416e1102c7dd9bfba0b9861c6d357f835dcfb4"
+  }
+]

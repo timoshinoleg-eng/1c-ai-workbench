@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject>
+  <AccumulationRegister uuid="cccccccc-cccc-cccc-cccc-ccccccccccc1">
+    <Properties>
+      <Name>ОстаткиПроб</Name>
+      <Synonym>Остатки проб</Synonym>
+    </Properties>
+    <ChildObjects/>
+  </AccumulationRegister>
+</MetaDataObject>

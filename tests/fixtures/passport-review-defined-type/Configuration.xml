@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject>
+  <Configuration uuid="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaa101">
+    <Properties>
+      <Name>СинтетикаПодписокОпределяемогоТипа</Name>
+    </Properties>
+    <ChildObjects>
+      <CommonModule>ПроверкаДокументовСервер</CommonModule>
+      <CommonModule>ПрямыеПодписки</CommonModule>
+      <Document>ЦелевойДокумент</Document>
+      <Document>ЧужойДокумент</Document>
+      <DefinedType>ПроверяемыйДокументРеглУчета</DefinedType>
+      <DefinedType>ВложенныйПроверяемыйДокумент</DefinedType>
+      <EventSubscription>ПроверкаДокументовОбработкаПроведенияДокумента</EventSubscription>
+      <EventSubscription>ПроверкаВложенногоТипа</EventSubscription>
+      <EventSubscription>ПроверкаПрямогоДокумента</EventSubscription>
+      <EventSubscription>ПроверкаЧужогоДокумента</EventSubscription>
+      <EventSubscription>ПроверкаНеразрешенногоТипа</EventSubscription>
+    </ChildObjects>
+  </Configuration>
+</MetaDataObject>

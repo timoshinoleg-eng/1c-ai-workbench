@@ -1,0 +1,6 @@
+{
+  "reason": "агент не вызвал нужный инструмент",
+  "trace_step": "step-profile",
+  "question_id": "synth-posting-base-line2",
+  "indexer_defect": false
+}
