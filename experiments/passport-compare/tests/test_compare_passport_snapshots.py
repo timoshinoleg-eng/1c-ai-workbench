@@ -234,6 +234,8 @@ class ComparePassportSnapshotsTest(unittest.TestCase):
             self.assertEqual(1, len(rows))
             row = rows[0]
             self.assertEqual("matched_changed_evidence", row["disposition"])
+            self.assertTrue(row["file_bytes_compared"])
+            self.assertTrue(report["file_bytes_compared"])
             self.assertEqual(["cited_file_sha256", "line_end", "line_start"], row["evidence_delta"])
             self.assertEqual(semantic_id(direct_key("base")), row["semantic_id"])
             self.assertEqual(semantic_id(row["semantic_key"]), row["semantic_id"])
@@ -264,8 +266,29 @@ class ComparePassportSnapshotsTest(unittest.TestCase):
             )
             self.assertEqual(0, run_compare(base, left, out_a))
             self.assertEqual(0, run_compare(base, right, out_b))
-            self.assertEqual((out_a / "comparison.json").read_bytes(), (out_b / "comparison.json").read_bytes())
-            self.assertEqual((out_a / "comparison.md").read_bytes(), (out_b / "comparison.md").read_bytes())
+            report_a, _markdown_a = load_report(out_a)
+            report_b, _markdown_b = load_report(out_b)
+            self.assertEqual(report_a["rows"], report_b["rows"])
+            self.assertEqual(
+                report_a["sides"]["previous"]["inputs"],
+                report_b["sides"]["previous"]["inputs"],
+            )
+            self.assertNotEqual(
+                report_a["sides"]["current"]["inputs"]["findings_sha256"],
+                report_b["sides"]["current"]["inputs"]["findings_sha256"],
+            )
+            self.assertEqual(
+                report_a["sides"]["current"]["inputs"]["findings_sha256"],
+                hashlib.sha256(left[0].read_bytes()).hexdigest(),
+            )
+            self.assertEqual(
+                report_b["sides"]["current"]["inputs"]["findings_sha256"],
+                hashlib.sha256(right[0].read_bytes()).hexdigest(),
+            )
+            self.assertEqual(
+                report_a["sides"]["current"]["inputs"]["citation_files_sha256"],
+                report_b["sides"]["current"]["inputs"]["citation_files_sha256"],
+            )
 
     def test_quote_change_is_evidence_not_new_identity(self) -> None:
         previous_item = direct("id-a")
@@ -555,10 +578,10 @@ class ComparePassportSnapshotsTest(unittest.TestCase):
             self.assertFalse(report["file_bytes_compared"])
             self.assertEqual("unbound", report["sides"]["previous"]["manifest_binding"])
             self.assertTrue(report["sides"]["previous"]["search_incomplete"])
+            self._assert_six_input_hashes(report, previous, current)
             matched = [row for row in report["rows"] if row["disposition"] == "matched_unchanged_evidence"]
             self.assertEqual(
                 [
-                    "syn-bad-range",
                     "syn-base-write",
                     "syn-ext-write",
                     "syn-register-declared",
@@ -566,6 +589,15 @@ class ComparePassportSnapshotsTest(unittest.TestCase):
                 ],
                 sorted(row["previous"]["local_id"] for row in matched),
             )
+            self.assertTrue(all(row["file_bytes_compared"] is False for row in report["rows"]))
+            bad = next(row for row in report["rows"] if self._local_id(row) == "syn-bad-range")
+            self.assertEqual("review_required", bad["disposition"])
+            self.assertEqual("unverified_link_status", bad["review_reason"])
+            self.assertEqual("unknown", bad["certainty"])
+            self.assertEqual("syn-bad-range", bad["previous"]["local_id"])
+            self.assertEqual("syn-bad-range", bad["current"]["local_id"])
+            self.assertIsNotNone(bad["semantic_id"])
+            self.assertNotEqual("matched_unchanged_evidence", bad["disposition"])
             base = next(row for row in matched if row["previous"]["local_id"] == "syn-base-write")
             ext = next(row for row in matched if row["previous"]["local_id"] == "syn-ext-write")
             self.assertNotEqual(base["semantic_id"], ext["semantic_id"])
@@ -580,9 +612,120 @@ class ComparePassportSnapshotsTest(unittest.TestCase):
             self.assertEqual("dynamic_call", dynamic["observation_class"])
             self.assertNotIn("register", dynamic["semantic_key"]["subject"])
             reviews = [row for row in report["rows"] if row["disposition"] == "review_required"]
-            self.assertEqual(["syn-missing-path", "syn-missing-path"], sorted(self._local_id(row) for row in reviews))
+            self.assertEqual(
+                ["syn-bad-range", "syn-missing-path", "syn-missing-path"],
+                sorted(self._local_id(row) for row in reviews),
+            )
+            missing = [row for row in reviews if self._local_id(row) == "syn-missing-path"]
+            self.assertEqual({"owner_unresolved"}, {row["review_reason"] for row in missing})
             self.assertNotIn("код удалён", markdown)
             self.assertIn("не является подтверждением", markdown)
+            self.assertIn("не является квалифицированным манифестом всей выгрузки", markdown)
+
+    def test_substituted_result_path_is_not_the_same_finding(self) -> None:
+        item = direct("one")
+        forged = direct("two", path="Documents/Синтетика/Ext/ManagerModule.bsl")
+        with self._tmp() as root:
+            previous = write_side(root / "prev", "side", envelope("snap-prev", [item]), {PATH_BASE: SHA_A})
+            current = write_side(root / "cur", "side", envelope("snap-cur", [item, forged]), {PATH_BASE: SHA_A})
+            link_path = current[1]
+            link = json.loads(link_path.read_text(encoding="utf-8"))
+            for result in link["results"]:
+                if result["id"] == "one":
+                    result["path"] = "CommonModules/Чужой/Ext/Module.bsl"
+            link_path.write_text(json.dumps(link, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            output = root / "out"
+            before = hashes(previous + current)
+            self.assertEqual(2, run_compare(previous, current, output))
+            report, _markdown = load_report(output)
+            self.assertFalse(report["applicable"])
+            self.assertEqual("link_check_path_mismatch", report["refusal_reason"])
+            self.assertEqual([], report["rows"])
+            self.assertEqual(before, hashes(previous + current))
+            self._assert_six_input_hashes(report, previous, current)
+
+    def test_bound_empty_citation_files_do_not_claim_compared_bytes(self) -> None:
+        listed = direct("listed")
+        missing = direct(
+            "missing",
+            register="AccumulationRegister.РезервАльфа",
+            quote="Движения.РезервАльфа.Записать();",
+            path="CommonModules/Общий/Ext/Module.bsl",
+        )
+        with self._tmp() as root:
+            previous = write_side(
+                root / "prev",
+                "side",
+                envelope("snap-prev", [listed, missing]),
+                {},
+                results=[link_result(listed, files="not_listed"), link_result(missing, files="not_listed")],
+            )
+            current = write_side(
+                root / "cur",
+                "side",
+                envelope("snap-cur", [listed, missing]),
+                {},
+                results=[link_result(listed, files="not_listed"), link_result(missing, files="not_listed")],
+            )
+            output = root / "out"
+            self.assertEqual(0, run_compare(previous, current, output))
+            report, markdown = load_report(output)
+            self.assertTrue(report["applicable"])
+            self.assertFalse(report["file_bytes_compared"])
+            self.assertGreaterEqual(len(report["rows"]), 1)
+            self.assertTrue(all(row["file_bytes_compared"] is False for row in report["rows"]))
+            self.assertNotIn("matched_unchanged_evidence", {row["disposition"] for row in report["rows"]})
+            self.assertTrue(all(row["review_reason"] == "unverified_link_status" for row in report["rows"]))
+            self.assertIn("не является квалифицированным манифестом всей выгрузки", markdown)
+            self._assert_six_input_hashes(report, previous, current)
+
+            verified = direct("bytes")
+            without_hash = direct(
+                "status-only",
+                register="AccumulationRegister.РезервАльфа",
+                quote="Движения.РезервАльфа.Записать();",
+                path="CommonModules/БезХеша/Ext/Module.bsl",
+            )
+            both = write_side(
+                root / "both",
+                "side",
+                envelope("snap-both", [verified, without_hash]),
+                {PATH_BASE: SHA_A},
+                results=[link_result(verified), link_result(without_hash)],
+            )
+            # Второй путь заявлен как match, но в citation-files его нет.
+            mixed = root / "mixed"
+            self.assertEqual(0, run_compare(both, both, mixed))
+            mixed_report, _mixed_md = load_report(mixed)
+            by_id = {row["previous"]["local_id"]: row for row in mixed_report["rows"]}
+            self.assertTrue(by_id["bytes"]["file_bytes_compared"])
+            self.assertFalse(by_id["status-only"]["file_bytes_compared"])
+            self.assertFalse(mixed_report["file_bytes_compared"])
+            self.assertEqual(
+                evidence_digest(evidence_for(without_hash, None)),
+                by_id["status-only"]["previous"]["evidence_digest"],
+            )
+            self.assertEqual(
+                evidence_digest(evidence_for(verified, SHA_A)),
+                by_id["bytes"]["previous"]["evidence_digest"],
+            )
+
+    def test_report_names_six_input_hashes_without_calling_citation_files_qualified(self) -> None:
+        item = direct("one")
+        with self._tmp() as root:
+            previous = write_side(root / "prev", "side", envelope("snap-prev", [item]), {PATH_BASE: SHA_A})
+            current = write_side(root / "cur", "side", envelope("snap-cur", [item]), {PATH_BASE: SHA_B})
+            output = root / "out"
+            self.assertEqual(0, run_compare(previous, current, output))
+            report, markdown = load_report(output)
+            self._assert_six_input_hashes(report, previous, current)
+            blob = json.dumps(report, ensure_ascii=False)
+            self.assertNotIn("qualified_manifest", blob)
+            self.assertNotIn("whole_export_manifest", blob)
+            self.assertNotIn("квалифицированный манифест всей выгрузки", blob.replace("не является квалифицированным манифестом всей выгрузки", ""))
+            self.assertIn("не является квалифицированным манифестом всей выгрузки", markdown)
+            self.assertIn(report["sides"]["previous"]["inputs"]["citation_files_sha256"], markdown)
+            self.assertIn(report["sides"]["current"]["inputs"]["findings_sha256"], markdown)
 
     def test_cli_subprocess_on_public_fixture(self) -> None:
         with self._tmp() as root:
@@ -618,6 +761,15 @@ class ComparePassportSnapshotsTest(unittest.TestCase):
     def _local_id(self, row: dict) -> str:
         side = row["previous"] or row["current"]
         return side["local_id"]
+
+    def _assert_six_input_hashes(self, report: dict, previous, current) -> None:
+        roles = ("findings_sha256", "link_check_sha256", "citation_files_sha256")
+        for side_name, paths in (("previous", previous), ("current", current)):
+            inputs = report["sides"][side_name]["inputs"]
+            self.assertEqual(set(roles), set(inputs))
+            for role, path in zip(roles, paths):
+                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), inputs[role])
+            self.assertNotIn("manifest_sha256", inputs)
 
     def _tmp(self):
         return tempfile_context(self)

@@ -73,6 +73,7 @@ LIMITS = [
     "Отсутствие наблюдения в записанной выдаче не утверждается как удаление кода или движения.",
     "Журнал экспертных решений не читался и не переносился.",
     "Предварительный манифест перечисляет только заявленные цитируемые файлы, не всю выгрузку.",
+    "Файл citation-files не является квалифицированным манифестом всей выгрузки.",
     "Пустой список пробелов не доказывает полноту индекса.",
 ]
 MAX_BYTES = 8_000_000
@@ -177,6 +178,19 @@ def _status(block: object) -> str | None:
     if isinstance(block, dict) and isinstance(block.get("status"), str):
         return block["status"]
     return None
+
+
+def _link_verified(link: dict[str, Any]) -> bool:
+    return _status(link.get("text")) == "match" and _status(link.get("files")) == "match" and _status(link.get("owner")) == "match"
+
+
+def _citation_path(container: dict[str, Any]) -> object:
+    value = container.get("path", None)
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    return ("non-string", type(value).__name__)
 
 
 def _document_name(full_name: str) -> str | None:
@@ -489,6 +503,8 @@ def _load_side(findings_path: Path, link_path: Path, manifest_path: Path) -> dic
         seen.add(finding_id)
         if finding_id not in by_id and problem is None:
             problem = "link_check_id_set_mismatch"
+        elif finding_id in by_id and problem is None and _citation_path(item) != _citation_path(by_id[finding_id]):
+            problem = "link_check_path_mismatch"
         link_row = by_id.get(finding_id, {"id": finding_id, "text": {}, "files": {}, "owner": {}})
         prepared_rows.append(_classify(item, link_row, document, document_name))
         prepared_rows[-1]["item"] = item
@@ -517,6 +533,11 @@ def _side_public(side: dict[str, Any]) -> dict[str, Any]:
         "search_incomplete": side["search_incomplete"],
         "search_incomplete_reasons": side["search_incomplete_reasons"],
         "snapshot_id": side["snapshot_id"],
+        "inputs": {
+            "citation_files_sha256": side["manifest_sha256"],
+            "findings_sha256": side["findings_sha256"],
+            "link_check_sha256": side["link_check_sha256"],
+        },
     }
 
 
@@ -554,6 +575,7 @@ def _blank_row(disposition: str, certainty: str, observation_class: str | None) 
         "deletion_asserted": False,
         "disposition": disposition,
         "evidence_delta": [],
+        "file_bytes_compared": False,
         "identity_status": "unique",
         "merge_forbidden": False,
         "observation_class": observation_class,
@@ -577,13 +599,24 @@ def _overlaps(partial: dict[str, str], key: dict[str, Any]) -> bool:
     return len(compared) >= 2 and all(compared)
 
 
+def _cited_sha(side: dict[str, Any], item: dict[str, Any]) -> str | None:
+    if side["manifest_binding"] != "bound":
+        return None
+    path = item.get("path")
+    if not isinstance(path, str):
+        return None
+    relative = _relative(path)
+    if relative is None:
+        return None
+    return side["manifest_files"].get(relative)
+
+
 def _build(previous: dict[str, Any], current: dict[str, Any]) -> tuple[dict[str, Any], int]:
     problem = previous["problem"] or current["problem"]
     same_document = previous["document"] == current["document"]
     if problem is None and not same_document:
         problem = "foreign_document"
-    include_sha = previous["manifest_binding"] == "bound" and current["manifest_binding"] == "bound" and problem is None
-    report = _report_shell(previous, current, problem, include_sha)
+    report = _report_shell(previous, current, problem)
     if problem is not None:
         return report, 2
     evidence_by_side = {"previous": previous, "current": current}
@@ -592,9 +625,8 @@ def _build(previous: dict[str, Any], current: dict[str, Any]) -> tuple[dict[str,
     unkeyed: dict[str, list[dict[str, Any]]] = {"previous": [], "current": []}
     for side_name, side in evidence_by_side.items():
         for prepared in side["rows"]:
-            path = prepared["item"].get("path")
-            cited = side["manifest_files"].get(path) if isinstance(path, str) else None
-            evidence = _evidence(prepared["item"], prepared["link"], cited, include_sha)
+            cited = _cited_sha(side, prepared["item"])
+            evidence = _evidence(prepared["item"], prepared["link"], cited, cited is not None)
             prepared_evidence[(side_name, prepared["local_id"])] = evidence
             if prepared["key"] is None:
                 unkeyed[side_name].append(prepared)
@@ -611,6 +643,15 @@ def _build(previous: dict[str, Any], current: dict[str, Any]) -> tuple[dict[str,
             right = counts["current"][0]
             left_evidence = prepared_evidence[("previous", left["local_id"])]
             right_evidence = prepared_evidence[("current", right["local_id"])]
+            if not _link_verified(left["link"]) or not _link_verified(right["link"]):
+                row = _blank_row("review_required", "unknown", left["observation_class"])
+                row["review_reason"] = "unverified_link_status"
+                row["semantic_key"] = left["key"]
+                row["semantic_id"] = semantic_id(left["key"])
+                row["previous"] = _pointer(left, left_evidence)
+                row["current"] = _pointer(right, right_evidence)
+                rows.append(row)
+                continue
             delta = sorted(key for key in set(left_evidence) | set(right_evidence) if left_evidence.get(key) != right_evidence.get(key))
             disposition = "matched_unchanged_evidence" if not delta else "matched_changed_evidence"
             row = _blank_row(disposition, "recorded_pair", left["observation_class"])
@@ -619,6 +660,7 @@ def _build(previous: dict[str, Any], current: dict[str, Any]) -> tuple[dict[str,
             row["previous"] = _pointer(left, left_evidence)
             row["current"] = _pointer(right, right_evidence)
             row["evidence_delta"] = delta
+            row["file_bytes_compared"] = _cited_sha(previous, left["item"]) is not None and _cited_sha(current, right["item"]) is not None
             rows.append(row)
             continue
         if len(counts["previous"]) > 1 or len(counts["current"]) > 1:
@@ -631,6 +673,9 @@ def _build(previous: dict[str, Any], current: dict[str, Any]) -> tuple[dict[str,
         prepared = counts[side_name][0]
         other = evidence_by_side[other_name]
         evidence = prepared_evidence[(side_name, prepared["local_id"])]
+        if not _link_verified(prepared["link"]):
+            rows.append(_review_row(prepared, evidence, side_name, "unverified_link_status"))
+            continue
         if any(_overlaps(candidate["partial"], prepared["key"]) for candidate in unkeyed[other_name]):
             rows.append(_review_row(prepared, evidence, side_name, "possible_unkeyed_counterpart"))
             continue
@@ -658,11 +703,13 @@ def _build(previous: dict[str, Any], current: dict[str, Any]) -> tuple[dict[str,
         )
     )
     report["rows"] = rows
+    pairs = [row for row in rows if row["previous"] and row["current"]]
+    report["file_bytes_compared"] = bool(pairs) and all(row["file_bytes_compared"] for row in pairs)
     report["counts"] = {name: sum(row["disposition"] == name for row in rows) for name in DISPOSITION_ORDER}
     return report, 0
 
 
-def _report_shell(previous: dict[str, Any], current: dict[str, Any], problem: str | None, include_sha: bool) -> dict[str, Any]:
+def _report_shell(previous: dict[str, Any], current: dict[str, Any], problem: str | None) -> dict[str, Any]:
     document = previous["document"] if previous["document"] == current["document"] and problem is None else None
     return {
         "algorithm": {"evidence": EVIDENCE_ALGORITHM, "semantic": SEMANTIC_ALGORITHM},
@@ -674,7 +721,7 @@ def _report_shell(previous: dict[str, Any], current: dict[str, Any], problem: st
         "decisions_carried": False,
         "deletion_asserted": False,
         "document": document,
-        "file_bytes_compared": include_sha,
+        "file_bytes_compared": False,
         "limits": list(LIMITS),
         "movement_deletion_asserted": False,
         "refusal_reason": problem,
@@ -697,11 +744,20 @@ def _render(report: dict[str, Any]) -> str:
         "- автоподтверждений: 0",
         "- Журнал решений не переносился.",
         "- Удаление кода или движения не утверждается.",
-        f"- Байты цитируемых файлов сравнивались: {'да' if report['file_bytes_compared'] else 'нет'}.",
+        "- Файл citation-files не является квалифицированным манифестом всей выгрузки.",
+        f"- file_bytes_compared по всему отчёту: {'да' if report['file_bytes_compared'] else 'нет'}.",
+        "- SHA-256 цитируемого файла сравнивается только по строке, где он реально есть в связанном citation-files.",
+    ]
+    for side_name in ("previous", "current"):
+        inputs = report["sides"][side_name]["inputs"]
+        lines.append(f"- SHA-256 {side_name} findings: {inputs['findings_sha256']}")
+        lines.append(f"- SHA-256 {side_name} link-check: {inputs['link_check_sha256']}")
+        lines.append(f"- SHA-256 {side_name} citation-files: {inputs['citation_files_sha256']}")
+    lines.extend([
         "",
         "Отсутствие наблюдения в записанной выдаче не утверждается как удаление кода или движения.",
         "",
-    ]
+    ])
     for row in report["rows"]:
         previous = (row["previous"] or {}).get("local_id")
         current = (row["current"] or {}).get("local_id")
