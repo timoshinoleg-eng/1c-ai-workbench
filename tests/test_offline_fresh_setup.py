@@ -27,7 +27,9 @@ class FreshSetup(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("setup_offline_fresh", ENTRY)
         self.mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.mod)
-        self.tmp = tempfile.TemporaryDirectory()
+        # Hosted Windows TEMP can use an 8.3 alias. Use the verified checkout
+        # spelling for fixtures, not a relaxed production path policy.
+        self.tmp = tempfile.TemporaryDirectory(dir=ROOT, prefix="wb-fresh-test-")
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name) / "work bench"
         self.root.mkdir()
@@ -37,6 +39,10 @@ class FreshSetup(unittest.TestCase):
         self.binary.write_bytes(b"test only")
         self.pin = sha(b"test only")
         self.payload()
+        # Prove the baseline is valid before any negative mutation; otherwise
+        # a malformed fixture can falsely pass every refusal test.
+        self.assertEqual(self.mod.verify_payload(self.root, self.pin)["generation"], self.gen)
+        self.mod.assert_fresh(self.root)
 
     def payload(self):
         root = self.root
@@ -82,6 +88,10 @@ class FreshSetup(unittest.TestCase):
         result = self.mod.verify_payload(self.root, self.pin)
         self.assertEqual(result["generation"], self.gen)
         self.assertEqual(result["lock_sha256"], sha(self.lock))
+
+    def test_short_alias_spelling_refused(self):
+        with self.assertRaisesRegex(ValueError, "Unsafe local path component"):
+            self.mod.ordinary(self.root / "ALIAS~1", absent=True)
 
     def test_extra_wheel_rejected(self):
         (self.wheels / "extra.whl").write_bytes(b"extra")
