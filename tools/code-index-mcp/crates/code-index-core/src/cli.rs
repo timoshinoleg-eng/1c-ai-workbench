@@ -785,24 +785,56 @@ pub async fn run(registry: ProcessorRegistry) -> anyhow::Result<()> {
             }
 
             // Моно-режим (rc5-совместимый): нет serve.toml или явно указан --path.
+            let path_override = !path.is_empty();
+            // Stock OpenCode launches `serve --path`. Refuse a missing index
+            // before the builder can create an empty database and look ready.
+            if path_override {
+                crate::serve_owned::require_ready_index(&path)?;
+            }
             let entries = build_repo_entries(path, config.as_deref())?;
             let aliases: Vec<&str> = entries.iter().map(|(a, _, _)| a.as_str()).collect();
             tracing::info!("MCP read-only ({}), репо: {:?}", transport, aliases);
 
-            // Если передан реестр — собираем сервер сразу с ним. Если конфига
-            // нет (`--path`-режим), language ещё не известен — extension_tools
-            // окажутся пусты, file-watch их не активирует (нечему watch'ить),
-            // но это разумно: в `--path`-режиме оператор обычно знает что
-            // подключает (моно-репо без 1С-специфики).
-            // Если конфиг есть — daemon уже отработал auto-detect и записал
-            // language обратно в TOML; build_repo_entries прочитал свежий
-            // TOML, передал repos с пустым `language` (моно-конструктор не
-            // подцепляет language из конфига), но file-watch в spawn_watch
-            // ниже подхватит и сделает первый rebuild.
+            // OpenCode sets CODE_INDEX_HOME and does not start daemon run.
+            // Own that daemon before the first tools/list. `--config` stays a
+            // read-only client and does not start a daemon.
+            let _owned_daemon = if path_override {
+                crate::serve_owned::ensure_for_path_launch(&entries).await?
+            } else {
+                None
+            };
+
+            // Load repo languages before accepting connections.
+            // The async watcher handles later edits, not first-list readiness.
+            // `--path` takes the explicit language written into daemon.toml.
+            let local_languages: std::collections::BTreeMap<String, String> =
+                if path_override {
+                    let from_home = crate::serve_owned::languages_from_home()?;
+                    if from_home.is_empty() {
+                        entries
+                            .iter()
+                            .filter_map(|(alias, root, _)| {
+                                crate::daemon_core::language_detect::detect_language(root)
+                                    .map(|language| (alias.clone(), language.to_string()))
+                            })
+                            .collect()
+                    } else {
+                        from_home
+                    }
+                } else if let Some(cfg_path) = config.as_deref() {
+                    crate::daemon_core::config::load_from(cfg_path)?
+                        .paths
+                        .into_iter()
+                        .filter_map(|p| Some((p.effective_alias(), p.language?)))
+                        .collect()
+                } else {
+                    Default::default()
+                };
             let server = match registry {
                 Some(reg) => {
                     let mut map = std::collections::BTreeMap::new();
                     for (alias, root_path, db_path) in entries {
+                        let language = local_languages.get(&alias).cloned();
                         let storage = crate::storage::StoragePool::open_file_readonly(
                             &db_path,
                             crate::storage::PoolConfig::default(),
@@ -815,7 +847,7 @@ pub async fn run(registry: ProcessorRegistry) -> anyhow::Result<()> {
                                 ip: "127.0.0.1".to_string(),
                                 port: crate::federation::client::DEFAULT_REMOTE_PORT,
                                 is_local: true,
-                                language: None,
+                                language,
                             },
                         );
                     }
@@ -937,9 +969,7 @@ pub async fn run(registry: ProcessorRegistry) -> anyhow::Result<()> {
             // даёт единый контракт «индексация» независимо от запуска.
             if let Some(reg) = registry.as_ref() {
                 if let Some(proc) = reg.resolve(None, &abs_path) {
-                    if let Err(e) = proc.migrate_schema(storage.conn()) {
-                        tracing::warn!("migrate_schema процессора '{}' упал: {}", proc.name(), e);
-                    }
+                    proc.migrate_schema(storage.conn())?;
                     let exts = proc.schema_extensions();
                     if !exts.is_empty() {
                         storage.apply_schema_extensions(exts)?;
@@ -961,11 +991,7 @@ pub async fn run(registry: ProcessorRegistry) -> anyhow::Result<()> {
             let mut indexer = Indexer::with_config(&mut storage, config);
 
             // 6. Запустить индексацию
-            let result = indexer.full_reindex_with_collector(
-                &abs_path,
-                force,
-                parse_collector.as_deref(),
-            )?;
+            let result = indexer.stage_reindex(&abs_path, force, parse_collector.as_deref())?;
 
             // 6a. Hook расширения: для BSL-репо здесь происходит
             // парсинг XML-метаданных и заполнение специфичных таблиц
@@ -978,20 +1004,14 @@ pub async fn run(registry: ProcessorRegistry) -> anyhow::Result<()> {
             // только в памяти и пропали бы при выходе.
             if let Some(reg) = registry.as_ref() {
                 if let Some(proc) = reg.resolve(None, &abs_path) {
-                    if let Err(e) = proc.index_extras(&abs_path, &mut storage) {
-                        tracing::warn!(
-                            "index_extras процессора '{}' завершился с ошибкой: {}. \
-                             Базовая индексация при этом сохранена.",
-                            proc.name(),
-                            e
-                        );
-                    }
+                    proc.index_extras(&abs_path, &mut storage)?;
                 }
             }
 
             // 7. Если работаем в in-memory режиме — сохранить результаты на диск.
             // Должно идти ПОСЛЕ index_extras, иначе записи расширения
             // попадут только в in-memory копию.
+            storage.finish_index_epoch()?;
             storage.flush_to_disk(&db_path)?;
 
             // 8. Вывести результат

@@ -128,6 +128,22 @@ impl Storage {
         Ok(())
     }
 
+    pub(crate) fn index_unfinished(&self) -> Result<bool> {
+        let sql = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='_index_unfinished')";
+        Ok(self.conn.query_row(sql, [], |r| r.get(0))?)
+    }
+    pub(crate) fn begin_index_epoch(&self) -> Result<()> {
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS _index_unfinished (id INTEGER PRIMARY KEY)",
+        )?;
+        Ok(())
+    }
+    pub(crate) fn finish_index_epoch(&self) -> Result<()> {
+        self.conn
+            .execute_batch("DROP TABLE IF EXISTS _index_unfinished")?;
+        Ok(())
+    }
+
     /// Прямой доступ к низкоуровневому SQLite-соединению для расширений.
     /// Используется реализациями `LanguageProcessor::index_extras` —
     /// каждое расширение работает со своими таблицами и пишет напрямую

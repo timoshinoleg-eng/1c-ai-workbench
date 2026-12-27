@@ -6,12 +6,16 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$root = (Resolve-Path -LiteralPath $WorkbenchRoot).Path
+. (Join-Path $PSScriptRoot "local_path_safety.ps1")
+$root = Resolve-WorkbenchLocalPath $WorkbenchRoot
+Assert-WorkbenchLocalDirectory $root -MustExist
 $distRoot = [System.IO.Path]::GetFullPath((Join-Path $root "dist"))
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
   $OutputDir = Join-Path $distRoot "offline-wheelhouse"
 }
-$OutputDir = [System.IO.Path]::GetFullPath($OutputDir)
+$OutputDir = Resolve-WorkbenchLocalPath $OutputDir
+Assert-WorkbenchLocalDirectory $distRoot
+Assert-WorkbenchLocalFile (Join-Path $root "requirements-production.lock") -MustExist -Writable
 $lockPath = Join-Path $root "requirements-production.lock"
 
 if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) {
@@ -24,15 +28,15 @@ if ((Split-Path -Leaf $OutputDir) -notlike "offline-wheelhouse*") {
   throw "Wheelhouse output directory must start with 'offline-wheelhouse': $OutputDir"
 }
 
-$pythonInfo = & $PythonExe -c "import json, platform, struct, sys; print(json.dumps({'version': platform.python_version(), 'major_minor': f'{sys.version_info.major}.{sys.version_info.minor}', 'bits': struct.calcsize('P') * 8, 'platform': sys.platform}))"
+$pythonInfo = & $PythonExe -c "import json, platform, struct, sys; print(json.dumps({'version': platform.python_version(), 'major_minor': f'{sys.version_info.major}.{sys.version_info.minor}', 'bits': struct.calcsize('P') * 8, 'platform': sys.platform, 'implementation': sys.implementation.name}))"
 if ($LASTEXITCODE -ne 0) { throw "Unable to inspect build Python: $PythonExe" }
 $metadata = $pythonInfo | ConvertFrom-Json
-if ($metadata.major_minor -ne "3.11" -or $metadata.bits -ne 64 -or $metadata.platform -ne "win32") {
+if ($metadata.major_minor -ne "3.11" -or $metadata.bits -ne 64 -or $metadata.platform -ne "win32" -or $metadata.implementation -ne "cpython") {
   throw "Offline wheelhouse must be built with 64-bit CPython 3.11 on Windows; got $($metadata.version), $($metadata.bits)-bit, $($metadata.platform)."
 }
 
-if (Test-Path -LiteralPath $OutputDir) {
-  Remove-Item -LiteralPath $OutputDir -Recurse -Force
+if ($null -ne (Get-WorkbenchLocalAttributes $OutputDir)) {
+  throw "Wheelhouse output already exists. Preserve it and choose a new -OutputDir under dist: $OutputDir"
 }
 New-Item -ItemType Directory -Path $OutputDir | Out-Null
 
@@ -44,7 +48,7 @@ $wheels = @(Get-ChildItem -LiteralPath $OutputDir -Filter "*.whl" -File | Sort-O
 if ($wheels.Count -eq 0) { throw "No wheels were downloaded to $OutputDir" }
 
 Write-Host "[INFO] Verifying bundled dependency licenses" -ForegroundColor Cyan
-& $PythonExe (Join-Path $root "scripts\generate_python_wheel_notices.py") $OutputDir
+& $PythonExe (Join-Path $root "scripts\generate_python_wheel_notices.py") $OutputDir --lock $lockPath
 if ($LASTEXITCODE -ne 0) { throw "Python wheel license verification failed" }
 
 [ordered]@{

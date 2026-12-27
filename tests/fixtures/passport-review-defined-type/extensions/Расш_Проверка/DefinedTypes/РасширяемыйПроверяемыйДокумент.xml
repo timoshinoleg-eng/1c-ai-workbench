@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns:v8="http://v8.1c.ru/8.3/data/core">
+  <DefinedType uuid="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb102">
+    <Properties>
+      <Name>РасширяемыйПроверяемыйДокумент</Name>
+      <Type>
+        <v8:Type>cfg:DocumentObject.ЦелевойДокумент</v8:Type>
+      </Type>
+    </Properties>
+  </DefinedType>
+</MetaDataObject>

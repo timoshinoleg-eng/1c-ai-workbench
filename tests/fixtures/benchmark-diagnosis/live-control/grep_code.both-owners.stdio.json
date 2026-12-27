@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"result\":{\"files\":{\"Documents/ПеремещениеПроб/Ext/ObjectModule.bsl\":[\"2:     Движения.ОстаткиПроб.Записывать = Истина;\"],\"extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl\":[\"2:     Движения.ОстаткиПроб.Записывать = Истина;\"]},\"limit\":30,\"shown\":2,\"truncated\":false}}"
+      }
+    ],
+    "isError": false
+  }
+}
