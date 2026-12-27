@@ -10,10 +10,12 @@ Pipeline связывает все ключевые smoke-проверки в о
 
 ```powershell
 cd <workbench-root>
-.\scripts\setup.ps1
+.\scripts\setup.ps1 -IndexerSha256 '<approved-sha256>'
 .\scripts\04_index_1c_dump.ps1 -DumpRoot "C:\1c-ai-client\dump" -Force
 .\scripts\22_run_e2e_smoke.ps1 -DumpRoot "C:\1c-ai-client\dump" -SkipIndex
 ```
+
+SHA-256 берётся из независимо проверенного манифеста/записи сборки; если бинарник не распакован, добавьте утверждённый `-ReleaseTag`.
 
 `-SkipIndex` пропускает только повторную индексацию. Перед этим должен уже
 существовать `generated\index\source-mirror\.code-index\index.db`.

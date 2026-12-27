@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject>
+  <Configuration uuid="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb101">
+    <Properties><Name>Расш_Проверка</Name></Properties>
+    <ChildObjects>
+      <CommonModule>ПроверкаРасширения</CommonModule>
+      <DefinedType>РасширяемыйПроверяемыйДокумент</DefinedType>
+      <EventSubscription>ПроверкаРасширения</EventSubscription>
+    </ChildObjects>
+  </Configuration>
+</MetaDataObject>

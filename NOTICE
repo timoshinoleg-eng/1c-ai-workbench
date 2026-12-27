@@ -22,6 +22,37 @@ License: MIT (https://github.com/Nikolay-Shirokov/cc-1c-skills/blob/main/LICENSE
 Used as: Vendored git subtree at tools/cc-1c-skills/, reference for 1C-specific AI skills (see tools/SUBTREE.md)
 
 ================================================================================
+code-index-mcp (Regsorm)
+Upstream: https://github.com/Regsorm/code-index-mcp
+Pinned upstream: a0869e71767207aafa18e9d6c6abaddfb0555589 (v0.45.0)
+Used as: Vendored subtree at tools/code-index-mcp/ with local adaptations; the
+compiled bsl-indexer.exe is included in the Windows installer (see tools/SUBTREE.md).
+The upstream MIT license is reproduced verbatim below and separately installed
+at tools/code-index-mcp/LICENSE.
+
+MIT License
+
+Copyright (c) 2026 Regsorm
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+================================================================================
 vanessa-runner
 Copyright (c) vanessa-opensource contributors
 License: Apache License 2.0 (https://github.com/vanessa-opensource/vanessa-runner)

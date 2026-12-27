@@ -1,0 +1,45 @@
+{
+  "result": {
+    "full_name": "Document.ПриходТовара",
+    "found": true,
+    "meta_type": "Document",
+    "name": "ПриходТовара",
+    "synonym": "Приход товара",
+    "structure": {
+      "posting": {
+        "Posting": "Allow",
+        "RegisterRecordsWritingOnPost": "WriteSelected"
+      }
+    },
+    "forms": [],
+    "modules": [
+      {
+        "module_type": "ObjectModule",
+        "object_id": "00000000-0000-0000-0000-000000000001",
+        "property_id": "00000000-0000-0000-0000-000000000002",
+        "config_version": null,
+        "code_path": "Documents/ПриходТовара/Ext/ObjectModule.bsl",
+        "extension_name": ""
+      },
+      {
+        "module_type": "ObjectModule",
+        "object_id": "00000000-0000-0000-0000-000000000003",
+        "property_id": "00000000-0000-0000-0000-000000000004",
+        "config_version": null,
+        "code_path": "extensions/Расш_Склад/Documents/ПриходТовара/Ext/ObjectModule.bsl",
+        "extension_name": "extensions/Расш_Склад"
+      }
+    ],
+    "data_links": {
+      "out": [],
+      "out_total": 0,
+      "out_truncated": false,
+      "writes_to_registers": ["AccumulationRegister.ОстаткиТоваров"],
+      "written_by_documents": [],
+      "incoming_refs_count": 0
+    }
+  },
+  "_meta": {
+    "dependent_files": []
+  }
+}
