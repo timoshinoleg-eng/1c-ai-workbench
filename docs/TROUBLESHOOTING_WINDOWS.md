@@ -28,11 +28,16 @@ Fix: keep the default paths without spaces. If changing paths, quote every Power
 
 Symptom: `running scripts is disabled on this system`.
 
-Fix for current console only:
-
-```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-```
+Do not change execution policy, remove security restrictions, or invoke a
+blocked script through an alternate shell invocation. For a fresh installed
+offline package, the separate native CPython entry is documented in
+[Windows EXE Installer](WINDOWS_EXE_INSTALLER.md), only when the machine
+policy permits the approved interpreter and binary. It is not an upgrade or
+recovery mechanism. If PowerShell menu/upgrade is required, obtain the
+administrator's approved deployment procedure; otherwise record the block.
+The default installer shortcut opens the installation folder. Read the file
+`START_HERE.md`, not `START_HERE.ps1`. If no viewer is available, use
+`type START_HERE.md` in Command Prompt in that folder.
 
 ## Antivirus blocks binary
 

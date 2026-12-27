@@ -1,0 +1,246 @@
+{
+  "schema": "1c-document-passport-link-check",
+  "schema_version": 1,
+  "snapshot_id": "evidence-binding-2026-12-22",
+  "provenance": "imported-unreviewed",
+  "findings_sha256": "729c16a7b38df849c5f3c61def0e1191bb2cbd15826608a5a6d4ba75c279568a",
+  "evidence_binding": {
+    "manifest_sha256": "d2bee1acc214352463eb45e1b7951db18b3d4c54d51ae05887d59732dcd2d5d6",
+    "module_map_sha256": "d307d84af32ec838c063a4ca897b50017dcd12b5b817947dffd55a68779dfd4e",
+    "preflight_sha256": "445d587f1cb5ee13c0e57ae56056019a547414bbbc7a7381bdc36477a2a71b44",
+    "snapshot_manifest_sha256": "b4a8fc4c9acaf9a264c1f0cf0ce790adb9d4451ac74068aebeb913e2860ca336"
+  },
+  "scope": {
+    "text_coverage": "findings_with_citations_only",
+    "manifest_coverage": "listed_cited_files_only",
+    "whole_export_verified": false,
+    "semantic_confirmation": "unchanged_operator_only",
+    "configurator_line_numbers": "not_inferred_for_ambiguous_line_endings"
+  },
+  "results": [
+    {
+      "id": "grep-001",
+      "path": "AccumulationRegisters/ОстаткиПроб.xml",
+      "text": {
+        "status": "match",
+        "message": "Цитата совпала с указанными строками; смысл находки не проверялся."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "not_found",
+        "message": "Путь отсутствует в карте модулей; владелец не проверен."
+      }
+    },
+    {
+      "id": "grep-002",
+      "path": "CommonModules/ПроведениеПоПодписке/Ext/Module.bsl",
+      "text": {
+        "status": "match",
+        "message": "Цитата совпала с указанными строками; смысл находки не проверялся."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "not_found",
+        "message": "Путь отсутствует в карте модулей; владелец не проверен."
+      }
+    },
+    {
+      "id": "grep-003",
+      "path": "CommonModules/ПроведениеПоПодписке/Ext/Module.bsl",
+      "text": {
+        "status": "match",
+        "message": "Цитата совпала с указанными строками; смысл находки не проверялся."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "not_found",
+        "message": "Путь отсутствует в карте модулей; владелец не проверен."
+      }
+    },
+    {
+      "id": "grep-004",
+      "path": "Documents/ПеремещениеПроб.xml",
+      "text": {
+        "status": "match",
+        "message": "Цитата совпала с указанными строками; смысл находки не проверялся."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "not_found",
+        "message": "Путь отсутствует в карте модулей; владелец не проверен."
+      }
+    },
+    {
+      "id": "grep-005",
+      "path": "Documents/ПеремещениеПроб.xml",
+      "text": {
+        "status": "match",
+        "message": "Цитата совпала с указанными строками; смысл находки не проверялся."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "not_found",
+        "message": "Путь отсутствует в карте модулей; владелец не проверен."
+      }
+    },
+    {
+      "id": "grep-006",
+      "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "text": {
+        "status": "match",
+        "message": "Цитата совпала с указанными строками; смысл находки не проверялся."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "match",
+        "message": "Единственный владелец в карте совпал с полями находки."
+      }
+    },
+    {
+      "id": "grep-007",
+      "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "text": {
+        "status": "match",
+        "message": "Цитата совпала с указанными строками; смысл находки не проверялся."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "match",
+        "message": "Единственный владелец в карте совпал с полями находки."
+      }
+    },
+    {
+      "id": "grep-008",
+      "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "text": {
+        "status": "match",
+        "message": "Цитата совпала с указанными строками; смысл находки не проверялся."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "match",
+        "message": "Единственный владелец в карте совпал с полями находки."
+      }
+    },
+    {
+      "id": "grep-009",
+      "path": "InformationRegisters/ЦеныПроб.xml",
+      "text": {
+        "status": "match",
+        "message": "Цитата совпала с указанными строками; смысл находки не проверялся."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "not_found",
+        "message": "Путь отсутствует в карте модулей; владелец не проверен."
+      }
+    },
+    {
+      "id": "grep-010",
+      "path": "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "text": {
+        "status": "match",
+        "message": "Цитата совпала с указанными строками; смысл находки не проверялся."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "match",
+        "message": "Единственный владелец в карте совпал с полями находки."
+      }
+    },
+    {
+      "id": "grep-011",
+      "path": "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "text": {
+        "status": "match",
+        "message": "Цитата совпала с указанными строками; смысл находки не проверялся."
+      },
+      "files": {
+        "status": "match",
+        "message": "SHA-256 совпал для цитируемого файла; вся выгрузка этим не проверяется."
+      },
+      "owner": {
+        "status": "match",
+        "message": "Единственный владелец в карте совпал с полями находки."
+      }
+    },
+    {
+      "id": "register-012",
+      "path": null,
+      "text": {
+        "status": "invalid_reference",
+        "message": "Некорректная относительная ссылка, цитата или диапазон строк."
+      },
+      "files": {
+        "status": "invalid_reference",
+        "message": "Относительный путь некорректен или выходит за корень выгрузки."
+      },
+      "owner": {
+        "status": "invalid_reference",
+        "message": "Владелец не проверен: некорректный относительный путь."
+      }
+    },
+    {
+      "id": "register-013",
+      "path": null,
+      "text": {
+        "status": "invalid_reference",
+        "message": "Некорректная относительная ссылка, цитата или диапазон строк."
+      },
+      "files": {
+        "status": "invalid_reference",
+        "message": "Относительный путь некорректен или выходит за корень выгрузки."
+      },
+      "owner": {
+        "status": "invalid_reference",
+        "message": "Владелец не проверен: некорректный относительный путь."
+      }
+    },
+    {
+      "id": "subscription-001",
+      "path": null,
+      "text": {
+        "status": "invalid_reference",
+        "message": "Некорректная относительная ссылка, цитата или диапазон строк."
+      },
+      "files": {
+        "status": "invalid_reference",
+        "message": "Относительный путь некорректен или выходит за корень выгрузки."
+      },
+      "owner": {
+        "status": "invalid_reference",
+        "message": "Владелец не проверен: некорректный относительный путь."
+      }
+    }
+  ]
+}

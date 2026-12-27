@@ -106,7 +106,10 @@ pub async fn restart_server(state: State<'_, AppState>, name: String) -> Result<
 }
 
 #[tauri::command]
-pub async fn test_server(state: State<'_, AppState>, name: String) -> Result<ServerTestResult, String> {
+pub async fn test_server(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<ServerTestResult, String> {
     state.mcp.test_server(&name).await
 }
 
@@ -186,9 +189,12 @@ pub fn validate_config(config: CockpitConfig) -> ValidationReport {
 pub fn save_config(state: State<'_, AppState>, config: CockpitConfig) -> Result<(), String> {
     let config = config.with_derived_paths();
     let path = crate::config::config_file_path().map_err(err)?;
-    config.save(&path).map_err(err)?;
     {
         let mut current = state.config.write();
+        config.save(&path).map_err(err)?;
+        if current.llm.base_url != config.llm.base_url || current.llm.model != config.llm.model {
+            state.llm_credential.write().clear();
+        }
         *current = config.clone();
     }
     {
@@ -197,6 +203,34 @@ pub fn save_config(state: State<'_, AppState>, config: CockpitConfig) -> Result<
     }
     state.mcp.refresh_from_config(&config);
     Ok(())
+}
+
+#[tauri::command]
+pub fn llm_credential_configured(state: State<'_, AppState>) -> bool {
+    let cfg = state.config.read();
+    state.llm_credential.read().key_for(&cfg.llm).is_some()
+}
+
+#[tauri::command]
+pub fn set_llm_credential(
+    state: State<'_, AppState>,
+    credential: String,
+    expected_base_url: String,
+    expected_model: String,
+) -> Result<(), String> {
+    let cfg = state.config.read();
+    if cfg.llm.base_url != expected_base_url || cfg.llm.model != expected_model {
+        return Err("Save provider settings before setting a session credential.".into());
+    }
+    state
+        .llm_credential
+        .write()
+        .replace(credential, &cfg.llm.base_url, &cfg.llm.model)
+}
+
+#[tauri::command]
+pub fn clear_llm_credential(state: State<'_, AppState>) {
+    state.llm_credential.write().clear();
 }
 
 #[tauri::command]
@@ -742,14 +776,23 @@ pub async fn chat_send(
     state: State<'_, AppState>,
     messages: Vec<ChatMessage>,
 ) -> Result<ChatResponse, String> {
+    // This must precede even local tool startup or retrieving credentials.
+    llm::require_external_chat_scope()?;
     let (llm_cfg, dump_path) = {
         let cfg = state.config.read();
-        (cfg.llm.clone(), cfg.dump_path.clone())
+        let mut llm = cfg.llm.clone();
+        llm.api_key = state
+            .llm_credential
+            .read()
+            .key_for(&cfg.llm)
+            .ok_or_else(|| "No session credential configured.".to_string())?
+            .to_owned();
+        (llm, cfg.dump_path.clone())
     };
     state
         .mcp
         .ensure_started()
         .await
-        .map_err(|e| format!("start MCP servers: {e}"))?;
+        .map_err(|_| "Could not start MCP servers.".to_string())?;
     llm::chat(&llm_cfg, &dump_path, messages, &state.mcp).await
 }
