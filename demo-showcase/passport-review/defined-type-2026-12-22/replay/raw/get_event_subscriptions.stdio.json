@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"result\":{\"complete\":false,\"count\":4,\"limit\":50,\"subscriptions\":[{\"event\":\"ОбработкаПроведения\",\"handler_module\":\"ПроверкаДокументовСервер\",\"handler_proc\":\"ВторойОбработчик\",\"matched_source\":\"cfg:DefinedType.ВложенныйПроверяемыйДокумент\",\"matched_via\":\"defined_type\",\"defined_type\":\"DefinedType.ВложенныйПроверяемыйДокумент\",\"matches_source\":true,\"name\":\"ПроверкаВложенногоТипа\",\"owner\":\"\",\"sources_count\":1},{\"event\":\"ОбработкаПроведения\",\"handler_module\":\"ПроверкаДокументовСервер\",\"handler_proc\":\"ПроверкаДокументовОбработкаПроведенияДокумента\",\"matched_source\":\"cfg:DefinedType.ПроверяемыйДокументРеглУчета\",\"matched_via\":\"defined_type\",\"defined_type\":\"DefinedType.ПроверяемыйДокументРеглУчета\",\"matches_source\":true,\"name\":\"ПроверкаДокументовОбработкаПроведенияДокумента\",\"owner\":\"\",\"sources_count\":1},{\"event\":\"ПриЗаписи\",\"handler_module\":\"ПрямыеПодписки\",\"handler_proc\":\"ПрямойОбработчик\",\"matched_source\":\"cfg:DocumentObject.ЦелевойДокумент\",\"matched_via\":\"exact\",\"matches_source\":true,\"name\":\"ПроверкаПрямогоДокумента\",\"owner\":\"\",\"sources_count\":1},{\"event\":\"ОбработкаПроведения\",\"extension\":\"extensions/Расш_Проверка\",\"handler_module\":\"ПроверкаРасширения\",\"handler_proc\":\"ОбработчикРасширения\",\"matched_source\":\"cfg:DefinedType.РасширяемыйПроверяемыйДокумент\",\"matched_via\":\"defined_type\",\"defined_type\":\"DefinedType.РасширяемыйПроверяемыйДокумент\",\"matches_source\":true,\"name\":\"ПроверкаРасширения\",\"owner\":\"extensions/Расш_Проверка\",\"sources_count\":1}],\"subscriptions_has_more\":false,\"subscriptions_offset\":0,\"subscriptions_shown\":4,\"subscriptions_total\":4,\"total\":4,\"truncated\":false,\"warnings\":[\"ПроверкаНеразрешенногоТипа: unresolved or ambiguous defined type: cfg:DefinedType.НеразрешенныйТип\"],\"warnings_count\":1}}"
+      }
+    ],
+    "isError": false
+  }
+}

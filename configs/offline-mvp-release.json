@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "offline-mvp",
+  "package": "bsl-indexer",
+  "indexer_features": [],
+  "target": "x86_64-pc-windows-msvc",
+  "python_abi": "cp311",
+  "python_architecture": "windows-x64",
+  "decision": "Offline MVP uses the default bsl-indexer feature set. Do not enable enrichment without a separately proven requirement and a new acceptance cycle."
+}

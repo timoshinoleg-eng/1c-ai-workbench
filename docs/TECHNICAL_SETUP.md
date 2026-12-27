@@ -37,7 +37,7 @@ Open PowerShell:
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 cd <workbench-root>
-.\scripts\setup.ps1
+.\scripts\setup.ps1 -IndexerSha256 '<approved-sha256>'
 .\scripts\01_check_env.ps1
 .\scripts\16_check_skills_bridge.ps1
 .\scripts\17_check_ibcmd_bridge.ps1
@@ -48,6 +48,8 @@ cd <workbench-root>
 ```
 
 If `04_index_1c_dump.ps1` says the dump is empty, copy the 1C files to `C:\1c-ai-client\dump` and rerun it.
+Supply the approved SHA-256 from a separately verified build/release manifest or approved source-build record, not from an untrusted existing executable. If no binary is staged, also supply `-ReleaseTag`. An existing mismatched artifact is not executed or overwritten.
+
 If `setup.ps1` cannot download `bsl-indexer.exe`, unpack the release artifact manually into `tools\code-index-mcp\target\release\` or run `scripts\03_build_bsl_indexer.ps1` in a developer environment.
 
 ## 5. Connect Cursor / VS Code

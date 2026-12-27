@@ -1,0 +1,93 @@
+{
+  "schema": "1c-export-preflight-report",
+  "schema_version": 1,
+  "operation": "capture",
+  "status": "ok",
+  "completeness_confirmed": true,
+  "format": "1c-designer-xml-hierarchical",
+  "declaration": {
+    "platform_version": "8.3.27",
+    "configuration_version": "synthetic",
+    "active_extensions": [
+      {
+        "name": "Расш_Пробы",
+        "version": "synthetic",
+        "path": "extensions/Расш_Пробы"
+      }
+    ]
+  },
+  "declaration_sha256": "c1f1b3f3176315f0d2eb19db1e9204f5865c39280cb5a353fed1c1649a00fa16",
+  "file_count": 11,
+  "issues": [],
+  "manifest": {
+    "schema": "1c-export-file-manifest",
+    "schema_version": 1,
+    "files": [
+      {
+        "path": "AccumulationRegisters/ОстаткиПроб.xml",
+        "size": 315,
+        "sha256": "555c641636228417f08f719cd477aad8ca60ed473cc0578fabeeaf707c940c9d"
+      },
+      {
+        "path": "CommonModules/ПроведениеПоПодписке.xml",
+        "size": 344,
+        "sha256": "4cda3d772521625e6159bb94bf78f0b5e50a23f5045d22feb2fb4e7ca251b92c"
+      },
+      {
+        "path": "CommonModules/ПроведениеПоПодписке/Ext/Module.bsl",
+        "size": 348,
+        "sha256": "4982262859805bb691df0e085652ef34f4bbd195f63dd8366dcde4869125bd8d"
+      },
+      {
+        "path": "Configuration.xml",
+        "size": 680,
+        "sha256": "4b0a41275b48212b06929547abf62e542bf1258dba9739090ce346708d379d64"
+      },
+      {
+        "path": "Documents/ПеремещениеПроб.xml",
+        "size": 825,
+        "sha256": "fe83b7b4a28a8352796c58f397674fd3a04aab272b08657dcf76470dffcf59ca"
+      },
+      {
+        "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+        "size": 386,
+        "sha256": "afc86bf3a9eb6bd8b0ba74a51aa9a288cc0dc40bed0b62553c68a534fed44531"
+      },
+      {
+        "path": "EventSubscriptions/ПроведениеПоПодписке.xml",
+        "size": 614,
+        "sha256": "cc263dee79128ec76f4defc32c8262e5de4836f2ffee1e3240caee24ecf7f6c0"
+      },
+      {
+        "path": "InformationRegisters/ЦеныПроб.xml",
+        "size": 301,
+        "sha256": "0adb6a9d175cf7699c41172331c429b5bf104b1ff0193a3c9f01f9e142f5f007"
+      },
+      {
+        "path": "extensions/Расш_Пробы/Configuration.xml",
+        "size": 383,
+        "sha256": "d20e46ea8442e6f9fa79a64bda3ea2d6a5671c26c118622f3822f81490973b35"
+      },
+      {
+        "path": "extensions/Расш_Пробы/Documents/ПеремещениеПроб.xml",
+        "size": 356,
+        "sha256": "1c27973b6131592a911b1ddf7746616ebcc20b96a6a1c88beef476f45fa5351c"
+      },
+      {
+        "path": "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+        "size": 354,
+        "sha256": "f2a0ba2957b05fc536ba4db303ee4d1b46e03998a520aa5825ea58d791cd3035"
+      }
+    ],
+    "file_count": 11,
+    "sha256": "b4a8fc4c9acaf9a264c1f0cf0ce790adb9d4451ac74068aebeb913e2860ca336",
+    "canonicalization": "UTF-8 JSON; sort_keys=true; separators=(',', ':'); paths sorted; file SHA-256 over original bytes"
+  },
+  "evidence_limits": {
+    "sha256": "SHA-256 доказывает только тождество учтённых исходных байтов; это не доказательство истинности метаданных, свежести или полноты выгрузки.",
+    "extensions": "Активность расширений является декларацией оператора и никогда не выводится из наличия папки.",
+    "versions": "Версии записаны из декларации оператора и не сверены с живой базой или метаданными.",
+    "format": "EDT, DT, CF и CFE не поддерживаются; содержимое BSL не анализируется и в отчёт не включается."
+  },
+  "capture_sha256": "6ea77fe951ca23b62f60882ac48e99a8e7babd3ea61b69532e44ae185a4d00a5"
+}

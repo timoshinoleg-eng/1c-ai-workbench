@@ -1,0 +1,53 @@
+{
+  "schema": "1c-export-preflight-report",
+  "schema_version": 1,
+  "operation": "capture",
+  "status": "ok",
+  "completeness_confirmed": true,
+  "format": "1c-designer-xml-hierarchical",
+  "declaration": {
+    "platform_version": "8.3.25.1000",
+    "configuration_version": "1.2.3.4",
+    "active_extensions": [
+      {
+        "name": "Расш_Склад",
+        "version": "2.0.1.0",
+        "path": "extensions/Расш_Склад"
+      }
+    ]
+  },
+  "declaration_sha256": "ab288a944e99ea001377a5a77811b61980c04bcf9d03f430f56daf8400125844",
+  "file_count": 3,
+  "issues": [],
+  "manifest": {
+    "schema": "1c-export-file-manifest",
+    "schema_version": 1,
+    "files": [
+      {
+        "path": "CommonModules/Общий/Ext/Module.bsl",
+        "size": 51,
+        "sha256": "360949110a7e3f51cc95e738816039b810dbba5c9f3f8ed384c3b7c4f5d344ef"
+      },
+      {
+        "path": "Configuration.xml",
+        "size": 171,
+        "sha256": "4ac00ce496aa4bb81eb60481bb020fef908f2c302212872c02a0dc3969565ba0"
+      },
+      {
+        "path": "extensions/Расш_Склад/Configuration.xml",
+        "size": 137,
+        "sha256": "9ba511d3144127c4f77beedbac96dd8a6f0b0ca5382ebb74c9e081e22e2eb38f"
+      }
+    ],
+    "file_count": 3,
+    "sha256": "d0368fff7645540a007feb740a0579bf2e67f4992a220c9ee2f522cb01478b9a",
+    "canonicalization": "UTF-8 JSON; sort_keys=true; separators=(',', ':'); paths sorted; file SHA-256 over original bytes"
+  },
+  "evidence_limits": {
+    "sha256": "SHA-256 доказывает только тождество учтённых исходных байтов; это не доказательство истинности метаданных, свежести или полноты выгрузки.",
+    "extensions": "Активность расширений является декларацией оператора и никогда не выводится из наличия папки.",
+    "versions": "Версии записаны из декларации оператора и не сверены с живой базой или метаданными.",
+    "format": "EDT, DT, CF и CFE не поддерживаются; содержимое BSL не анализируется и в отчёт не включается."
+  },
+  "capture_sha256": "94ad722cf390dd3a0ca8fc7df6c7e433a810ba7683de9014476810505bba5756"
+}
