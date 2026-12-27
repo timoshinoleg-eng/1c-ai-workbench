@@ -41,20 +41,27 @@ class InstallerOfflineContract(unittest.TestCase):
             self.assertEqual(windows_powershell_test_env(), {"PATH": "preserved"})
             self.assertEqual(os.environ["PSModulePath"], parent["PSModulePath"])  # noqa: SIM112 - intentionally mixed-case
 
-    def test_default_installed_shortcuts_open_passive_guide_without_policy_override(self):
+    def test_default_installed_shortcuts_open_folder_without_editor_or_policy_override(self):
         iss = read("installer/1c-ai-workbench.iss")
         icons = iss.split("[Icons]", 1)[1].split("[Run]", 1)[0]
         run = iss.split("[Run]", 1)[1].split("[UninstallDelete]", 1)[0]
         for section in (icons, run):
             self.assertNotRegex(section, r"(?i)-ExecutionPolicy\b|Unblock-File|Set-ExecutionPolicy")
         for name in (r"{group}\1C AI Workbench", r"{autodesktop}\1C AI Workbench"):
-            line = next(line for line in icons.splitlines() if line.startswith(f'Name: "{name}";'))
-            self.assertIn(r"{sys}\notepad.exe", line)
-            self.assertIn(r"{app}\START_HERE.md", line)
-        self.assertIn(r"{sys}\notepad.exe", run)
-        self.assertIn(r"{app}\START_HERE.md", run)
-        self.assertNotIn("START_HERE.ps1", run)
-        self.assertIn("skipifsilent unchecked", run)
+            entries = [line for line in icons.splitlines() if line.startswith(f'Name: "{name}";')]
+            self.assertEqual(1, len(entries))
+            self.assertIn('Filename: "{app}";', entries[0])
+            self.assertIn('WorkingDir: "{app}"', entries[0])
+            self.assertNotIn("Parameters:", entries[0])
+            self.assertIn("START_HERE.md", entries[0])
+        actions = [line for line in run.splitlines() if line.startswith("Filename:")]
+        self.assertEqual(1, len(actions))
+        self.assertTrue(actions[0].startswith('Filename: "{app}";'))
+        self.assertNotIn("Parameters:", actions[0])
+        self.assertIn('Verb: "open"', actions[0])
+        self.assertIn("START_HERE.md", actions[0])
+        flags = actions[0].split("Flags:", 1)[1].split()
+        self.assertTrue({"postinstall", "shellexec", "skipifsilent", "unchecked"} <= set(flags))
         menus = [line for line in icons.splitlines() if "START_HERE.ps1" in line]
         self.assertEqual(1, len(menus))
         self.assertIn("approved policy", menus[0])

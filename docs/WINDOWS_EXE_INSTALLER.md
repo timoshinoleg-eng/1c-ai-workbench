@@ -22,10 +22,12 @@ $approvedIndexerSha256 = '<64 hex digits from verified build/release>'
 
 ### First launch and shortcuts
 
-Normal Start-menu and optional desktop shortcuts open installed `START_HERE.md`
-in Notepad (or open the file manually in an approved viewer). The optional
-post-install action opens the same guide; it is unchecked and skipped during
-silent installation. Neither entry executes Workbench scripts. The separate
+The Start-menu and optional desktop shortcuts open the installation folder.
+Read `START_HERE.md` (not the script `START_HERE.ps1`) in an approved viewer.
+Without an editor or Markdown association, `type START_HERE.md` in Command
+Prompt in that folder displays the guide without executing it. The optional
+Finish action opens the same folder; it is unchecked and skipped during
+silent installation. None of these entries runs Workbench scripts. The separate
 PowerShell menu shortcut uses the existing policy, without a policy override;
 if it is blocked, do not weaken the policy. The offline setup command above
 is for a machine where these scripts are already approved.

@@ -131,16 +131,17 @@ Name: "{app}\logs"; Permissions: users-modify
 Root: HKCU; Subkey: "Software\1C AI Workbench\Installations\{#AppIdValue}"; ValueType: string; ValueName: "InstallerVersion"; ValueData: "{#AppVersionNumeric}"; Flags: uninsdeletekey
 
 [Icons]
-; Default shortcuts display documentation only. The optional PowerShell menu
+; Default links open only a folder (no editor or document association required).
+; Keep link names stable across upgrades. The optional PowerShell menu
 ; respects the machine's existing execution/application-control policy.
-Name: "{group}\1C AI Workbench"; Filename: "{sys}\notepad.exe"; Parameters: """{app}\START_HERE.md"""; WorkingDir: "{app}"
+Name: "{group}\1C AI Workbench"; Filename: "{app}"; WorkingDir: "{app}"; Comment: "Open the installed folder. Read START_HERE.md."
 Name: "{group}\PowerShell menu (approved policy only)"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -File ""{app}\START_HERE.ps1"" -WorkbenchRoot ""{app}"""; WorkingDir: "{app}"
 Name: "{group}\Open Workbench Folder"; Filename: "{app}"
 Name: "{group}\Uninstall 1C AI Workbench"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\1C AI Workbench"; Filename: "{sys}\notepad.exe"; Parameters: """{app}\START_HERE.md"""; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\1C AI Workbench"; Filename: "{app}"; WorkingDir: "{app}"; Comment: "Open the installed folder. Read START_HERE.md."; Tasks: desktopicon
 
 [Run]
-Filename: "{sys}\notepad.exe"; Parameters: """{app}\START_HERE.md"""; WorkingDir: "{app}"; Description: "Open Workbench getting started guide"; Flags: postinstall nowait skipifsilent unchecked
+Filename: "{app}"; Verb: "open"; Description: "Open the installed folder (guide: START_HERE.md)"; Flags: postinstall shellexec skipifsilent unchecked
 
 [UninstallDelete]
 ; Runtime caches are reproducible and safe to delete. User-created indexes,
