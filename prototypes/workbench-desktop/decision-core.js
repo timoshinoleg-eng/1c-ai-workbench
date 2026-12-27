@@ -101,7 +101,7 @@
       if (textValue(f.procedure)) kinds = ['direct_write'];
       else blockers.push('Для принятия как direct_write не указана процедура (procedure).');
     } else if (f.kind === 'register_declaration') {
-      if (qualifiedContexts.has(ctx) && f.evidence_kind === 'designer_register_declaration_v1' &&
+      if (qualifiedContexts.has(ctx) && f.procedure == null && f.evidence_kind === 'designer_register_declaration_v1' &&
           f.module === 'ObjectMetadata' && typeof f.path === 'string' && f.path.endsWith('.xml')) {
         kinds = ['register_declaration'];
       } else blockers.push('Для принятия объявления регистра нужно квалифицированное XML-доказательство из среза.');

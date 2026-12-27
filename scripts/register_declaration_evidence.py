@@ -165,12 +165,17 @@ def _register_name(value: str) -> bool:
     )
 
 
-def evidence_for_document(root: Path, document: object, capture: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+def evidence_for_document(
+    root: Path, document: object, capture: dict[str, Any], *, document_owners: set[str] | None = None
+) -> dict[str, list[dict[str, Any]]]:
     """Return every qualifying item for each register, retaining distinct sources.
 
     A missing/ambiguous source is not silently ignored: any ambiguity about the
     target across the declared configurations aborts attachment. Duplicate item
     declarations remain separate candidates; collector attaches only a singleton.
+    Optionally return the verified document owner prefixes in a caller-supplied
+    set. Only publish owners after the entire XML pass succeeds. An Adopted
+    document can have valid identity without its own RegisterRecords.
     """
     if not isinstance(document, str) or not document.startswith("Document."):
         raise DeclarationEvidenceError("Ожидается полное имя документа.")
@@ -182,7 +187,7 @@ def evidence_for_document(root: Path, document: object, capture: dict[str, Any])
     files = {row["path"]: row for row in capture["manifest"]["files"]}
     owners = [("", None)] + [(row["path"], row["name"]) for row in capture["declaration"]["active_extensions"]]
     evidence: dict[str, list[dict[str, Any]]] = {}
-    found = False
+    verified_owners: set[str] = set()
     for prefix, extension_name in owners:
         directory = prefix + "/" if prefix else ""
         config, _ = _verified_xml(root, directory + "Configuration.xml", files)
@@ -209,7 +214,7 @@ def evidence_for_document(root: Path, document: object, capture: dict[str, Any])
         assert doc_name is not None
         if doc_name.value != name:
             raise DeclarationEvidenceError("Имя документа в XML не совпало с запрошенным.")
-        found = True
+        verified_owners.add(prefix)
         records = _one(properties, doc_ns + "RegisterRecords", optional=True)
         if records is None:
             continue
@@ -242,8 +247,10 @@ def evidence_for_document(root: Path, document: object, capture: dict[str, Any])
                     "quote": quote,
                 }
             )
-    if not found:
+    if not verified_owners:
         raise DocumentAbsentError("Запрошенный документ отсутствует во всех конфигурациях квалифицированного среза.")
+    if document_owners is not None:
+        document_owners.update(verified_owners)
     return evidence
 
 

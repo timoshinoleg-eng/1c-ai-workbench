@@ -38,6 +38,10 @@ INSTALLED_SCRIPTS = (
     "scripts/passport_procedure_identity.py",
     "scripts/register_declaration_evidence.py",
     "START_HERE.md",
+    "prototypes/workbench-desktop/decision-core.js",
+    "prototypes/workbench-desktop/review-core.js",
+    "prototypes/workbench-desktop/review.js",
+    "prototypes/workbench-desktop/review.html",
 )
 PACKAGE_NAMES = (
     "1c-ai-workbench-setup-0.9.0.1.exe",

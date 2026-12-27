@@ -1,0 +1,149 @@
+# SPDX-FileCopyrightText: 2026 1C AI Workbench contributors
+#
+# SPDX-License-Identifier: MIT
+"""Partial profile / register coverage and the actual Designer wrapper fixture."""
+
+import hashlib
+import importlib.util
+import json
+import shutil
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+FIX = ROOT / "tests" / "fixtures"
+spec = importlib.util.spec_from_file_location("collector_coverage", ROOT / "scripts/33_collect_passport_review.py")
+assert spec and spec.loader
+collector = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(collector)
+
+
+def test_partial_profile_replay_keeps_unassigned_candidates_visible(tmp_path):
+    fixture = FIX / "passport-review-live-replay-67"
+    raw = tmp_path / "raw"
+    shutil.copytree(fixture / "raw", raw)
+    profile = raw / collector.PROFILE_NAME
+    envelope = json.loads(profile.read_bytes())
+    for result in (envelope["result"]["structuredContent"]["result"],):
+        result["complete"] = False
+        result["warnings"] = ["interrupted"]
+        result["data_links"] = None
+    payload = envelope["result"]["structuredContent"]
+    envelope["result"]["content"][0]["text"] = json.dumps(payload, ensure_ascii=False)
+    profile.write_text(json.dumps(envelope, ensure_ascii=False), encoding="utf-8")
+    request_path = raw / collector.REQUESTS_NAME
+    requests = json.loads(request_path.read_bytes())
+    requests["responses"][collector.PROFILE_NAME]["response_sha256"] = hashlib.sha256(profile.read_bytes()).hexdigest()
+    request_path.write_text(json.dumps(requests, ensure_ascii=False), encoding="utf-8")
+
+    output = tmp_path / "out"
+    assert (
+        collector.main(
+            [
+                "--document",
+                "Document.ПеремещениеПроб",
+                "--export-root",
+                str(FIX / "passport-demo-dump"),
+                "--saved-responses",
+                str(raw),
+                "--preflight",
+                str(fixture / "capture.json"),
+                "--snapshot-id",
+                "u3-partial",
+                "--snapshot-date",
+                "2026-12-27",
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    findings = json.loads((output / "findings.json").read_bytes())
+    rows = findings["findings"]
+    declarations = [r for r in rows if r["kind"] == "register_declaration"]
+    writes = [r for r in rows if r["kind"] == "direct_write_candidate"]
+    assert len(writes) == 3 and all("register" not in w for w in writes)
+    assert len(declarations) == 2 and all(r["path"].endswith(".xml") for r in declarations)
+    assert all(r["status"] == "draft" for r in rows)
+    report = (output / "review.md").read_text(encoding="utf-8")
+    section = report.split("## Объявленные регистры", 1)[1].split("##", 1)[0]
+    assert "код записи в полученной выдаче не найден" not in section
+    assert "Без однозначной привязки к регистру: 3" in section
+    assert "однозначно связанных кандидатов: 0" in section
+    assert all((output / "raw" / p.name).read_bytes() == p.read_bytes() for p in raw.iterdir())
+
+
+@pytest.mark.parametrize("register", [None, "AccumulationRegister.Остатки"])
+def test_coverage_does_not_overclaim_unassigned_or_bound_writes(register):
+    findings = [
+        {"id": "r", "kind": "register_declaration", "register": "AccumulationRegister.Остатки"},
+        {"id": "g", "kind": "direct_write_candidate", "quote": "Движения.Остатки.Добавить();"},
+        {"id": "h", "kind": "manual_review_candidate", "quote": "Движения.Омоним.Добавить();"},
+        {"id": "j", "kind": "manual_review_candidate", "quote": "Сообщить(1);"},
+    ]
+    if register:
+        findings[1]["register"] = register
+    draft = {
+        "object": {"full_name": "Document.Проба"},
+        "findings": findings,
+        "limits": {"source_gaps": [], "dynamic_calls": []},
+    }
+    text = collector.render_review(draft, {"results": []})
+    assert f"Без однозначной привязки к регистру: {1 if register else 2}" in text
+    section = text.split("## Объявленные регистры", 1)[1].split("##", 1)[0]
+    assert f"однозначно связанных кандидатов: {1 if register else 0}" in section
+    assert "код записи в полученной выдаче не найден" not in section
+    assert ("register" in findings[1]) == bool(register)
+
+
+def test_wrapper_stock_fixture_is_indexable_designer_xml_not_citation_fixture(tmp_path):
+    # Real metadata is mandatory for get_object_profile.found. Qualification
+    # of the XML fixture is checked here; actual Windows index launch is CI only.
+    smoke = (ROOT / "tests/34_collect_passport_review_local.ps1").read_text(encoding="utf-8-sig")
+    fixture_path = smoke.split('$Fixture = Join-Path $RepoRoot "', 1)[1].split('"', 1)[0].replace("\\", "/")
+    fixture = ROOT / fixture_path
+    config = ET.parse(fixture / "Configuration.xml").getroot()
+    assert config.findtext("./Configuration/ChildObjects/Document") == "ПриходТовара"
+    document = ET.parse(fixture / "Documents/ПриходТовара.xml").getroot()
+    assert document.findtext("./Document/Properties/Name") == "ПриходТовара"
+    assert (
+        document.findtext("./Document/Properties/RegisterRecords/{http://v8.1c.ru/8.3/xcf/readable}Item")
+        == "AccumulationRegister.ОстаткиТоваров"
+    )
+    register = ET.parse(fixture / "AccumulationRegisters/ОстаткиТоваров.xml").getroot()
+    assert register.findtext("./AccumulationRegister/Properties/Name") == "ОстаткиТоваров"
+    extension = fixture / "extensions/Расш_Склад"
+    assert ET.parse(extension / "Configuration.xml").findtext("./Configuration/ChildObjects/Document") == "ПриходТовара"
+    assert (fixture / "Documents/ПриходТовара/Ext/ObjectModule.bsl").is_file()
+    assert "Движения.ОстаткиТоваров.Добавить" in (fixture / "Documents/ПриходТовара/Ext/ObjectModule.bsl").read_text(
+        encoding="utf-8"
+    )
+    assert not (FIX / "document-passport/export/Configuration.xml").exists()
+
+    declaration = tmp_path / "declaration.json"
+    declaration.write_text(
+        json.dumps(
+            {
+                "schema": "1c-export-preflight-declaration",
+                "schema_version": 1,
+                "platform_version": "synthetic",
+                "configuration_version": "synthetic",
+                "active_extensions": [{"name": "Расш_Склад", "version": "synthetic", "path": "extensions/Расш_Склад"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    capture = tmp_path / "capture.json"
+    assert (
+        collector.preflight.main(
+            ["capture", "--export-root", str(fixture), "--declaration", str(declaration), "--output", str(capture)]
+        )
+        == 0
+    )
+    evidence = collector.declaration_evidence.evidence_for_document(
+        fixture, "Document.ПриходТовара", json.loads(capture.read_bytes())
+    )
+    assert list(evidence) == ["AccumulationRegister.ОстаткиТоваров"]
+    assert len(evidence["AccumulationRegister.ОстаткиТоваров"]) == 1

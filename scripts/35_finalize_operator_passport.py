@@ -648,7 +648,8 @@ def _validate_acceptance(
             f"findings: принятая находка {finding_id} не имеет допустимых доказательств: {classified.reason}."
         )
     if accepted_kind == "register_declaration" and (
-        finding.get("evidence_kind") != link_checker.declaration_evidence.EVIDENCE_KIND
+        finding.get("procedure") is not None
+        or finding.get("evidence_kind") != link_checker.declaration_evidence.EVIDENCE_KIND
         or finding.get("module") != link_checker.declaration_evidence.MODULE_NAME
         or not str(finding.get("path", "")).endswith(".xml")
         or not all(

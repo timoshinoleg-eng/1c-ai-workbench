@@ -9,7 +9,10 @@ param(
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Launcher = Join-Path $RepoRoot "scripts\34_collect_passport_review.ps1"
-$Fixture = Join-Path $RepoRoot "tests\fixtures\document-passport\export"
+# The citation-only golden export has no Configuration.xml. A successful
+# get_object_profile requires a genuine Designer metadata header.
+$Fixture = Join-Path $RepoRoot "tests\fixtures\collector-wrapper-designer"
+$CitationOnlyFixture = Join-Path $RepoRoot "tests\fixtures\document-passport\export"
 $Collector = Join-Path $RepoRoot "scripts\33_collect_passport_review.py"
 if (-not $Binary) {
   $Binary = Join-Path $RepoRoot "tools\code-index-mcp\target\release\bsl-indexer.exe"
@@ -197,6 +200,31 @@ Assert-True ($plain.Stdout.Contains("EXIT=0")) "Штатный сбор не н�
 Write-Output "CASE stock first-attempt exit=0 review=$reviewPath"
 Assert-SameTree $exportHashes (Get-TreeHashes $export) "Копия публичной фикстуры"
 Assert-SameTree $sourceHashes (Get-TreeHashes $Fixture) "Исходная публичная фикстура"
+
+# Negative: the old citation-only export contains BSL but no configuration
+# metadata. It must not yield a normal report for a document without header.
+$citationOnlyExport = Join-Path $WorkRoot "выгрузка без метаданных"
+New-Item -ItemType Directory -Force -Path $citationOnlyExport | Out-Null
+$citationSourceHashes = Get-TreeHashes $CitationOnlyFixture
+Get-ChildItem -LiteralPath $CitationOnlyFixture -Force | Copy-Item -Destination $citationOnlyExport -Recurse -Force
+$citationHashes = Get-TreeHashes $citationOnlyExport
+$citationOnlyOutput = Join-Path $WorkRoot "результаты без метаданных"
+$citationOnly = Invoke-Launcher -ExportRoot $citationOnlyExport -Document "Document.ПриходТовара" -BinaryPath $Binary -Output $citationOnlyOutput
+Assert-True ($citationOnly.Code -eq 1) "Профиль без метаданных должен быть отклонён: $($citationOnly.Code). $($citationOnly.Stdout)"
+Assert-True ($citationOnly.Stdout.Contains("EXIT=1")) "Отказ не напечатал EXIT=1"
+Assert-True (-not $citationOnly.Stdout.Contains("REVIEW=")) "Отказ напечатал фиктивный REVIEW"
+$citationProfile = Join-Path $citationOnlyOutput "raw\get_object_profile.stdio.json"
+Assert-True (Test-Path -LiteralPath $citationProfile) "Не сохранён сырой ответ о профиле."
+$citationProfileResponse = (Read-Utf8 $citationProfile) | ConvertFrom-Json
+$citationResult = ($citationProfileResponse.result.content[0].text | ConvertFrom-Json).result
+Assert-True ($citationResult.found -is [bool] -and -not $citationResult.found) "Ожидался явный found:false от индексатора."
+foreach ($filename in @("findings.json", "review.md", "passport.md", "run.json", "link-check.json")) {
+  Assert-True (-not (Test-Path -LiteralPath (Join-Path $citationOnlyOutput $filename))) "Отказ создал $filename"
+}
+Assert-True ((Read-Utf8 ($citationOnlyOutput + ".exit-code.txt")).StartsWith("1")) "Неверный код в sidecar."
+Assert-SameTree $citationHashes (Get-TreeHashes $citationOnlyExport) "Срез без метаданных"
+Assert-SameTree $citationSourceHashes (Get-TreeHashes $CitationOnlyFixture) "Исходная golden-фикстура"
+Write-Output "CASE missing-metadata found=false exit=1 no-review"
 
 $explicit = "ТокенКоторогоНетВФикстуре"
 $filtered = Invoke-Launcher -ExportRoot $export -Document "Document.ПриходТовара" -BinaryPath $Binary -Output $filteredOutput -Pattern $explicit -PassPattern

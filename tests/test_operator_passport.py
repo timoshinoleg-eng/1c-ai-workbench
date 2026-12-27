@@ -1212,7 +1212,7 @@ def test_comments_strings_and_wrong_literal_register_do_not_establish_write():
     ):
         source = ("Процедура П()\n" + line + "\nКонецПроцедуры").encode()
         assert (
-            direct({"status": "match"}, item, "Document.Д", modules, source, parse, {"AccumulationRegister.Р": [{}]})[
+            direct({"status": "match"}, item, "Document.Д", modules, source, parse, {"AccumulationRegister.Р": [{}]}, {""})[
                 "status"
             ]
             == status

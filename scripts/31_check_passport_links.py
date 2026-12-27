@@ -335,6 +335,7 @@ def _direct_write_owner(
     blob: bytes | None,
     parse_source: Callable[[bytes], procedure_identity.ModuleProof],
     evidence: dict[str, list[dict[str, Any]]] | None,
+    document_owners: set[str],
 ) -> dict[str, str]:
     """Check source identity only, not reachability, runtime execution or effect."""
     if owner["status"] != "match" or not item.get("procedure"):
@@ -357,6 +358,13 @@ def _direct_write_owner(
         and parts[3][:-4] == module["module_type"] == item.get("module")
     ):
         return {"status": "mismatch", "message": "Вид модуля не совпал с путём исходника и картой модулей."}
+    if evidence is None:
+        return {"status": "not_checked", "message": "XML-идентичность документа не подтверждена."}
+    if module["extension_name"] not in document_owners:
+        return {
+            "status": "mismatch",
+            "message": "Документ не объявлен в Configuration.xml и XML метаданных этого владельца модуля.",
+        }
     if blob is None or not _valid_range(item):
         return {"status": "not_checked", "message": "Исходник или диапазон процедуры недоступен."}
     proof = parse_source(blob)
@@ -372,8 +380,6 @@ def _direct_write_owner(
     short = register.rsplit(".", 1)[-1] if isinstance(register, str) else ""
     if not short.isidentifier():
         return {"status": "not_checked", "message": "Регистр в прямой ссылке не определён."}
-    if evidence is None:
-        return {"status": "not_checked", "message": "Тип и полное имя регистра не доказаны XML-декларацией."}
     declared = {name for name in evidence if name.rsplit(".", 1)[-1].casefold() == short.casefold()}
     if len(declared) > 1:
         return {"status": "ambiguous", "message": "Короткое имя соответствует нескольким декларациям регистров."}
@@ -429,6 +435,8 @@ def _xml_declaration_owner(
 ) -> dict[str, str]:
     if item.get("kind") != "register_declaration":
         return _invalid_reference("XML-объявление допустимо только для register_declaration.")
+    if item.get("procedure") is not None:
+        return {"status": "mismatch", "message": "XML-объявление не подтверждает процедуру BSL."}
     if evidence is None or modules is None:
         return {
             "status": "not_checked",
@@ -486,6 +494,7 @@ def check_links(
         extension_roots = frozenset(row["path"] for row in capture_data["declaration"]["active_extensions"])
         bsl_paths = {row["path"] for row in capture_data["manifest"]["files"] if row["path"].casefold().endswith(".bsl")}
     metadata = None
+    document_owners: set[str] = set()
     if capture_data is not None and any(
         isinstance(item, dict)
         and item.get("kind") in {"register_declaration", "direct_write", "direct_write_candidate"}
@@ -495,7 +504,10 @@ def check_links(
         object_data = payload.get("object")
         try:
             metadata = declaration_evidence.evidence_for_document(
-                root, object_data.get("full_name") if isinstance(object_data, dict) else None, capture_data
+                root,
+                object_data.get("full_name") if isinstance(object_data, dict) else None,
+                capture_data,
+                document_owners=document_owners,
             )
         except (declaration_evidence.DeclarationEvidenceError, UnsafeExportPath):
             # Fail closed, without pretending the metadata source doesn't exist.
@@ -548,6 +560,7 @@ def check_links(
                     blob,
                     parse_source,
                     metadata,
+                    document_owners,
                 )
         results.append(
             {

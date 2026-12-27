@@ -35,6 +35,7 @@ class AcceptanceHandoffTests(unittest.TestCase):
             manifest = {}
             for rel in handoff.INSTALLED_SCRIPTS:
                 target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(rel.encode("utf-8"))
                 manifest[rel] = handoff.file_identity(target)
             handoff.check_installed_scripts(root, manifest)
@@ -43,6 +44,10 @@ class AcceptanceHandoffTests(unittest.TestCase):
                 "scripts/register_declaration_evidence.py",
                 "scripts/35_finalize_operator_passport.py",
                 "START_HERE.md",
+                "prototypes/workbench-desktop/decision-core.js",
+                "prototypes/workbench-desktop/review-core.js",
+                "prototypes/workbench-desktop/review.js",
+                "prototypes/workbench-desktop/review.html",
             ):
                 self.assertIn(rel, manifest)
                 missing = dict(manifest)

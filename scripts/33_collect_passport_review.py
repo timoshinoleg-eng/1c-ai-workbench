@@ -624,6 +624,14 @@ def render_review(draft: dict[str, Any], link_report: dict[str, Any]) -> str:
     writes = [item for item in findings if item.get("kind") == "direct_write_candidate"]
     subscriptions = [item for item in findings if item.get("kind") == "subscription_handler_candidate"]
     manual = [item for item in findings if item.get("kind") in {"manual_review_candidate", "dynamic_call_candidate"}]
+    # A profile interrupted before data_links can leave real-looking grep
+    # candidates with no full register target even after XML declarations are
+    # restored. Count them as unassigned (not as absent, not as linked).
+    # The ambiguous-short-name branch also retains such rows as manual_review.
+    unassigned = sum(
+        not item.get("register") and _DIRECT_WRITE.search(item.get("quote", "")) is not None
+        for item in [*writes, *(row for row in manual if row["kind"] == "manual_review_candidate")]
+    )
     gaps = draft["limits"]["source_gaps"]
     search_incomplete = any(
         gap.get("what") == "grep_code"
@@ -639,11 +647,23 @@ def render_review(draft: dict[str, Any], link_report: dict[str, Any]) -> str:
         "## Объявленные регистры",
         "",
     ]
+    if unassigned:
+        lines.append(
+            f"Без однозначной привязки к регистру: {unassigned} строк-кандидатов; требуется ручная сверка полного имени, "
+            "ссылки и владельца. Эти строки не учитываются как доказанные записи."
+        )
+        lines.append("")
     if declarations:
         for declaration in declarations:
             register = declaration["register"]
             count = sum(item.get("register") == register for item in writes)
-            if search_incomplete:
+            if unassigned:
+                prefix = "выдача неполна; " if search_incomplete else ""
+                state = (
+                    f"{prefix}однозначно связанных кандидатов: {count}; оставшиеся непривязанные строки "
+                    "требуют ручной сверки, отсутствие кода не утверждается"
+                )
+            elif search_incomplete:
                 state = f"выдача неполна; видимых кандидатов: {count}; код записи требует ручной сверки, отсутствие не утверждается"
             elif count:
                 state = f"найдено кандидатов на код записи: {count}; они не подтверждены"

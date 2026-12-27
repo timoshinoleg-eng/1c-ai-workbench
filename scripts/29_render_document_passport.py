@@ -399,6 +399,8 @@ def _classify_finding(
             None,
             "нет вида direct_write или register_declaration",
         )
+    if kind == REGISTER_DECLARATION and item.get("procedure") is not None:
+        return ClassifiedFinding(finding_id, kind, None, "XML-объявление не доказывает процедуру BSL")
     owner_error = _owner_problem(item)
     if owner_error is not None:
         return ClassifiedFinding(finding_id, kind, None, owner_error)
