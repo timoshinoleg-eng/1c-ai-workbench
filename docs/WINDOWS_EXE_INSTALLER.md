@@ -20,6 +20,39 @@ $approvedIndexerSha256 = '<64 hex digits from verified build/release>'
 .\scripts\setup.ps1 -Offline -SkipBinaryDownload -IndexerSha256 $approvedIndexerSha256
 ```
 
+### Fresh installation without PowerShell scripts
+
+Clean Windows Sandbox testing of the earlier candidate found a real blocker:
+the installer and host CPython installed successfully, but Windows Restricted
+prevented `setup.ps1` from loading. Do not change execution policy or run a
+script via a different PowerShell invocation to bypass that restriction.
+
+An optional native CPython entry is provided for a **fresh installed package**
+with the versioned bundled wheelhouse. From Command Prompt, use the absolute
+path to approved, separately installed CPython 3.11 x64 outside Workbench:
+
+```cmd
+"C:\ApprovedPython\python.exe" -I "C:\Workbench\scripts\setup_offline_fresh.py" --workbench-root "C:\Workbench" --indexer-sha256 <approved-64-hex-digest>
+```
+
+Replace the example locations and digest with verified local values. This is
+ordinary Python application code; it does not invoke PowerShell, enable
+script execution, download anything or grant trust to any binary. Ensure
+the machine's application-control policy permits the Python application and
+verified binaries. The same installer selection, wheel hashes, pinned lock
+and indexer version are checked. Existing runtimes and transaction history
+are refused; failed setup retains its pending marker for manual recovery.
+No upgrades, automatic recovery, arbitrary wheelhouse paths or online
+installation are supported by this entry. Use a short private local path.
+
+A successful fresh setup is not evidence of an isolated network, a live
+query or a production release. The PowerShell menu remains a separate
+entry and cannot be assumed to run under Restricted. Hosted installer CI
+exercises the Python fresh setup, then the existing upgrade path; independent
+disconnected Windows acceptance is still required. Use the native Python
+collector directly for laboratory testing only after its runtime is verified
+and the host policy permits it.
+
 A new installer stages its dependency payload under
 `offline-payloads/<manifest-sha256>/wheelhouse` with the matching
 `requirements-production.lock` alongside it. The generation name is the exact

@@ -153,6 +153,8 @@ $requiredInstallerFiles = @(
   "configs\security-policy.example.json",
   "docs\MCP_CONTEXT_INSPECTOR.md",
   "scripts\06_healthcheck.ps1",
+  "scripts\setup_offline_fresh.py",
+  "scripts\export_safety.py",
   "scripts\16_check_skills_bridge.ps1",
   "scripts\20_check_corporate_mode.ps1",
   "scripts\21_export_mcp_context.ps1",

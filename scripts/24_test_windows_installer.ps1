@@ -8,6 +8,7 @@ param(
   [string]$ReleaseEvidenceDir,
   [switch]$RequireReleaseEvidence,
   [switch]$SkipOfflineSetup,
+  [switch]$UsePythonFreshSetup,
   [switch]$RequireSignature,
   [switch]$KeepArtifacts
 )
@@ -83,6 +84,8 @@ $requiredPayload = @(
     "START_HERE.ps1",
     "requirements-production.lock",
     "scripts\setup.ps1",
+    "scripts\setup_offline_fresh.py",
+    "scripts\export_safety.py",
     "tools\code-index-mcp\target\release\bsl-indexer.exe",
     "prototypes\workbench-desktop\index.html",
     "prototypes\workbench-desktop\review.html",
@@ -155,7 +158,7 @@ function Assert-Signature([string]$Path) {
 }
 
 function Invoke-OfflineSetup {
-  param([string]$ExpectedSha256)
+  param([string]$ExpectedSha256, [switch]$Fresh)
   if (-not $SkipOfflineSetup) {
     $requestPath = Join-Path $installDir "offline-payload-request.json"
     $request = Get-Content -LiteralPath $requestPath -Raw | ConvertFrom-Json
@@ -167,7 +170,18 @@ function Invoke-OfflineSetup {
       throw "Installed offline payload missing: $generationRoot"
     }
     Write-Host "[INFO] Creating runtime from bundled wheels with --no-index" -ForegroundColor Cyan
-    & (Join-Path $installDir "scripts\setup.ps1") -WorkbenchRoot $installDir -Offline -SkipBinaryDownload -IndexerSha256 $ExpectedSha256
+    if ($Fresh -and $UsePythonFreshSetup) {
+      foreach ($relative in @("scripts\setup_offline_fresh.py", "scripts\export_safety.py")) {
+        $source = Join-Path (Split-Path -Parent $PSScriptRoot) $relative
+        $installed = Join-Path $installDir $relative
+        if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $installed).Hash) {
+          throw "Installed Python setup source mismatch: $relative"
+        }
+      }
+      & python -I (Join-Path $installDir "scripts\setup_offline_fresh.py") --workbench-root $installDir --indexer-sha256 $ExpectedSha256
+    } else {
+      & (Join-Path $installDir "scripts\setup.ps1") -WorkbenchRoot $installDir -Offline -SkipBinaryDownload -IndexerSha256 $ExpectedSha256
+    }
     if ($LASTEXITCODE -ne 0) { throw "Offline setup failed with exit code $LASTEXITCODE" }
     $active = Get-Content -LiteralPath (Join-Path $installDir ".setup-runtime-active.json") -Raw | ConvertFrom-Json
     if ($active.mode -cne "offline-versioned" -or $active.generation -cne $request.generation -or
@@ -187,7 +201,7 @@ try {
   $uninstaller = Join-Path $installDir "unins000.exe"
   Assert-InstalledPayload -ExpectedSha256 $IndexerSha256
 
-  Invoke-OfflineSetup -ExpectedSha256 $IndexerSha256
+  Invoke-OfflineSetup -ExpectedSha256 $IndexerSha256 -Fresh
 
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $sentinelPath) | Out-Null
   "preserve-across-upgrade-and-uninstall" | Set-Content -LiteralPath $sentinelPath -Encoding utf8

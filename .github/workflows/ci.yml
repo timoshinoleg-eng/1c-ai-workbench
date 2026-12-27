@@ -112,6 +112,7 @@ jobs:
           tests/test_windows_acceptance_handoff.py
           tests/test_mirror_safety_contract.py
           tests/test_setup_runtime_transaction.py
+          tests/test_offline_fresh_setup.py
           tests/test_wheelhouse_generation_contract.py
           tests/test_wheel_notices.py
           tests/test_release_workflow_contract.py
@@ -431,6 +432,7 @@ jobs:
           -UpgradeInstallerPath '.\dist\installer-ci2\1c-ai-workbench-setup-0.9.0.2.exe'
           -IndexerSha256 $env:APPROVED_INDEXER_SHA256
           -UpgradeIndexerSha256 $env:APPROVED_INDEXER_SHA256
+          -UsePythonFreshSetup
           -ReleaseEvidenceDir '.\dist\release-evidence'
           -RequireReleaseEvidence
 
