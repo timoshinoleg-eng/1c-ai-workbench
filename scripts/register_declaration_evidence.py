@@ -32,6 +32,10 @@ class DeclarationEvidenceError(ValueError):
     """Metadata cannot be connected unambiguously to the frozen export."""
 
 
+class DocumentAbsentError(DeclarationEvidenceError):
+    """No declared configuration in the qualified export contains the target."""
+
+
 @dataclass
 class Node:
     name: str
@@ -178,6 +182,7 @@ def evidence_for_document(root: Path, document: object, capture: dict[str, Any])
     files = {row["path"]: row for row in capture["manifest"]["files"]}
     owners = [("", None)] + [(row["path"], row["name"]) for row in capture["declaration"]["active_extensions"]]
     evidence: dict[str, list[dict[str, Any]]] = {}
+    found = False
     for prefix, extension_name in owners:
         directory = prefix + "/" if prefix else ""
         config, _ = _verified_xml(root, directory + "Configuration.xml", files)
@@ -204,6 +209,7 @@ def evidence_for_document(root: Path, document: object, capture: dict[str, Any])
         assert doc_name is not None
         if doc_name.value != name:
             raise DeclarationEvidenceError("Имя документа в XML не совпало с запрошенным.")
+        found = True
         records = _one(properties, doc_ns + "RegisterRecords", optional=True)
         if records is None:
             continue
@@ -236,10 +242,25 @@ def evidence_for_document(root: Path, document: object, capture: dict[str, Any])
                     "quote": quote,
                 }
             )
+    if not found:
+        raise DocumentAbsentError("Запрошенный документ отсутствует во всех конфигурациях квалифицированного среза.")
     return evidence
 
 
 def attach(draft: dict[str, Any], evidence: dict[str, list[dict[str, Any]]]) -> None:
+    # The profile is just one index projection. The frozen Designer XML can
+    # supply an omitted declaration, never a confirmed write or accepted item.
+    existing = {item.get("register") for item in draft["findings"] if item.get("kind") == "register_declaration"}
+    for index, name in enumerate(sorted(evidence.keys() - existing), 1):
+        draft["findings"].append(
+            {"id": f"xml-register-{index:03d}", "kind": "register_declaration", "register": name, "status": "draft"}
+        )
+        draft["limits"]["source_gaps"].append(
+            {
+                "what": name,
+                "note": "Объявление присутствует в квалифицированном XML, но не в списке регистров профиля MCP.",
+            }
+        )
     for item in draft["findings"]:
         if item.get("kind") != "register_declaration":
             continue

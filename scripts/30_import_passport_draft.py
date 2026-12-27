@@ -66,12 +66,13 @@ def build_draft(profile: dict[str, Any], grep_code: dict[str, Any], snapshot_id:
     full_name = profile_result.get("full_name")
     if not isinstance(full_name, str) or not full_name.startswith("Document.") or full_name == "Document.":
         raise PassportImportError("get_object_profile.result.full_name должен быть Document.<Имя>.")
+    require_found_if_reported(profile_result)
     modules = _modules_by_path(profile_result.get("modules"))
     files = grep_result.get("files")
     if not isinstance(files, dict):
         raise PassportImportError("grep_code.result.files должен быть объектом путь → список строк.")
     findings: list[dict[str, Any]] = []
-    gaps: list[dict[str, str]] = []
+    gaps = _profile_gaps(profile_result)
     if grep_result.get("truncated") is True:
         gaps.append(
             {
@@ -354,6 +355,41 @@ def _extension_names(modules: object) -> list[str]:
         seen.add(extension_name)
         names.append(extension_name)
     return sorted(names, key=str.casefold)
+
+
+def require_found_if_reported(profile: dict[str, Any]) -> None:
+    # Residual rows can survive a missing header. A matching full_name is not
+    # proof that the requested object exists, even when grep/sections look valid.
+    if "found" in profile and profile["found"] is not True:
+        detail = "found: false" if profile["found"] is False else "некорректное found"
+        raise PassportImportError(
+            f"get_object_profile: {detail}; объект {profile.get('full_name', '?')} не доказан. Черновик не сформирован."
+        )
+
+
+def _profile_gaps(result: dict[str, Any]) -> list[dict[str, str]]:
+    """Keep partial and legacy profiles usable as drafts without asserting coverage."""
+    reasons = []
+    if "found" not in result:
+        reasons.append("старый ответ без found: true")
+    if result.get("complete") is not True:
+        reasons.append("complete: false" if result.get("complete") is False else "нет complete: true")
+    if result.get("warnings"):
+        reasons.append("предупреждения профиля сохранены в исходном ответе")
+    links = result.get("data_links")
+    if not isinstance(links, dict) or not isinstance(links.get("writes_to_registers"), list):
+        reasons.append("секция data_links.writes_to_registers отсутствует или не прочитана")
+    elif links.get("complete") is False or links.get("warnings"):
+        reasons.append("неполная секция data_links; предупреждения и исходные строки сохранены в ответе")
+    if not reasons:
+        return []
+    return [
+        {
+            "what": "get_object_profile",
+            "note": "; ".join(reasons)
+            + ". Полнота профиля не доказана; пропуск не означает отсутствие регистра или движения.",
+        }
+    ]
 
 
 def _register_names(profile_result: dict[str, Any]) -> list[str]:

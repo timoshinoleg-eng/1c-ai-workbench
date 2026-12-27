@@ -807,16 +807,20 @@ def test_procedure_is_not_inferred_from_incomplete_or_ambiguous_file_map() -> No
         (path, [procedure, {**procedure, "name": "ДругойМетод"}], 2, None),
         (path, [procedure, {"name": "НеизвестныйДиапазон"}], 2, None),
     ]:
-        finding = {"kind": "direct_write_candidate", "path": path, "line_start": 3, "line_end": 3}
-        captured = {
-            "request_records": {
-                "summary": {"request": {"params": {"name": "get_file_summary", "arguments": {"path": path}}}}
-            },
-            "responses": {
-                "summary": {"result": {"file": {"path": file_path}, "functions": functions, "functions_total": total}}
-            },
+        source = (DUMP / path).read_bytes()
+        finding = {
+            "kind": "direct_write_candidate",
+            "path": path,
+            "line_start": 3,
+            "line_end": 3,
+            "quote": source.decode("utf-8-sig").splitlines()[2],
         }
-        collector._attach_live_procedures({"findings": [finding]}, captured)
+        summary = {
+            "file": {"path": file_path, "language": "bsl", "lines_total": 6, "file_size": len(source)},
+            "functions": functions,
+            "functions_total": total,
+        }
+        collector._match_source_procedures([finding], summary, path, source)
         assert finding.get("procedure") == expected
 
 

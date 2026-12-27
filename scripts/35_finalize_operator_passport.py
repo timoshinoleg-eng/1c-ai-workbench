@@ -112,6 +112,8 @@ _FINDINGS_ITEM_KEYS = {
     "source",
     "handler_module",
     "handler_proc",
+    "defined_type",
+    "handler_owner",
     "matched_source",
     "matched_via",
     "handler_candidate_paths",
@@ -330,6 +332,8 @@ def _validate_findings_payload(payload: dict[str, Any]) -> None:
         ):
             raise FinalizationError("findings: неизвестный или неподходящий kind XML-доказательства.")
         subscription_fields = {
+            "defined_type",
+            "handler_owner",
             "handler_candidate_paths",
             "handler_resolution",
             "request_binding",
@@ -338,6 +342,19 @@ def _validate_findings_payload(payload: dict[str, Any]) -> None:
         if subscription_fields.intersection(item):
             if item["kind"] not in {"subscription_handler", "subscription_handler_candidate"}:
                 raise FinalizationError("Поля подписки допустимы только у находок подписок.")
+            if "defined_type" in item:
+                defined_type = item["defined_type"]
+                if not isinstance(defined_type, str) or not re.fullmatch(
+                    r"(?:(?:cfg:)?definedtype\.)?[^\W\d]\w*", defined_type, re.IGNORECASE
+                ):
+                    raise FinalizationError("findings: недопустимое значение defined_type.")
+            if "handler_owner" in item:
+                value = item["handler_owner"]
+                relative = link_checker._relative_path(value)
+                if value != "" and (
+                    not relative or relative[0] != value or len(relative[1]) != 2 or relative[1][0] != "extensions"
+                ):
+                    raise FinalizationError("findings: недопустимое значение handler_owner.")
             for key, allowed in (
                 ("handler_resolution", ("ambiguous", "candidate", "unresolved")),
                 ("request_binding", ("sha256-request-response", "explicit-source-unbound")),
@@ -606,6 +623,7 @@ def _validate_acceptance(
     event: Any,
     finding: dict[str, Any],
     row: dict[str, Any],
+    binding: dict[str, Any],
 ) -> None:
     finding_id = event.finding_id
     original_kind = finding.get("kind")
@@ -629,6 +647,17 @@ def _validate_acceptance(
         raise FinalizationError(
             f"findings: принятая находка {finding_id} не имеет допустимых доказательств: {classified.reason}."
         )
+    if accepted_kind == "register_declaration" and (
+        finding.get("evidence_kind") != link_checker.declaration_evidence.EVIDENCE_KIND
+        or finding.get("module") != link_checker.declaration_evidence.MODULE_NAME
+        or not str(finding.get("path", "")).endswith(".xml")
+        or not all(
+            binding.get(k) for k in ("preflight_sha256", "snapshot_manifest_sha256", "manifest_sha256", "module_map_sha256")
+        )
+    ):
+        raise FinalizationError(
+            f"findings: {finding_id} не имеет допустимых доказательств: нужно квалифицированное XML-объявление."
+        )
     for field in ("text", "files", "owner"):
         status = row[field]["status"]
         if status != "match":
@@ -647,6 +676,8 @@ def _reverify(
     snapshot_id: str,
     accepted_events: list[Any],
     original_binding: dict[str, Any],
+    original_rows: dict[str, dict[str, Any]],
+    original_scope: dict[str, Any],
     preflight_path: Path | None,
 ) -> tuple[bool, tuple[str, ...]]:
     missing_inputs: list[str] = []
@@ -701,6 +732,21 @@ def _reverify(
             notes.append(f"Исходный link-check не привязан к {field}; нужен новый отчёт и журнал.")
         elif current is not None and current != old:
             raise FinalizationError(f"Изменилось связанное доказательство {field}; нужен новый отчёт и журнал.")
+    if not notes:
+        # Compare observable evidence, not human wording. Only compare fully
+        # bound runs with the same inputs; partial coverage remains a draft.
+        if original_scope != fresh["scope"]:
+            raise FinalizationError("Область проверки в исходном отчёте отличается от повторной.")
+        if fresh_rows.keys() != original_rows.keys():
+            raise FinalizationError("Набор строк повторной проверки не совпал с исходным.")
+        for key, old_row in original_rows.items():
+            new_row = fresh_rows[key]
+            if (
+                old_row["path"] != new_row["path"]
+                or any(old_row[k]["status"] != new_row[k]["status"] for k in ("text", "files", "owner"))
+                or any(old_row["text"].get(k) != new_row["text"].get(k) for k in ("actual_line_start", "actual_line_end"))
+            ):
+                raise FinalizationError(f"Повторная проверка: результат строки {key} отличается от исходного отчёта.")
     notes.extend(insufficient)
     verified = not notes
     if verified:
@@ -877,7 +923,12 @@ def finalize(
     )
     for event in events:
         if event.status == "accepted":
-            _validate_acceptance(event, findings_by_id[event.finding_id], rows[event.finding_id])
+            _validate_acceptance(
+                event,
+                findings_by_id[event.finding_id],
+                rows[event.finding_id],
+                link_check_payload.get("evidence_binding", {}),
+            )
 
     latest = _latest_events(events)
     accepted_events = [latest[finding_id] for finding_id in finding_ids if latest[finding_id].status == "accepted"]
@@ -889,6 +940,8 @@ def finalize(
         findings_sha256=findings_sha256,
         snapshot_id=envelope.snapshot_id,
         accepted_events=accepted_events,
+        original_rows=rows,
+        original_scope=link_check_payload["scope"],
         original_binding=link_check_payload.get("evidence_binding", {}),
         preflight_path=preflight_path,
     )

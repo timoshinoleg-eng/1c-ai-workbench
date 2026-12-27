@@ -36,6 +36,7 @@ from types import ModuleType
 from typing import Any
 
 try:
+    import passport_procedure_identity as procedure_identity
     import register_declaration_evidence as declaration_evidence
     from export_safety import (
         UnsafeExportPath,
@@ -49,6 +50,7 @@ try:
         timed_phase,
     )
 except ModuleNotFoundError:
+    from scripts import passport_procedure_identity as procedure_identity
     from scripts import register_declaration_evidence as declaration_evidence
     from scripts.export_safety import (
         UnsafeExportPath,
@@ -624,7 +626,9 @@ def render_review(draft: dict[str, Any], link_report: dict[str, Any]) -> str:
     manual = [item for item in findings if item.get("kind") in {"manual_review_candidate", "dynamic_call_candidate"}]
     gaps = draft["limits"]["source_gaps"]
     search_incomplete = any(
-        "truncated: true" in gap.get("note", "") or "выдача неполна" in gap.get("note", "") for gap in gaps
+        gap.get("what") == "grep_code"
+        and ("truncated: true" in gap.get("note", "") or "выдача неполна" in gap.get("note", ""))
+        for gap in gaps
     )
     index_unavailable = any(gap.get("what") == "index" for gap in gaps)
     lines = [
@@ -664,6 +668,11 @@ def render_review(draft: dict[str, Any], link_report: dict[str, Any]) -> str:
     else:
         lines.extend(["Код-кандидатов в полученной выдаче нет. Это не доказательство их отсутствия.", ""])
     lines.extend(["## Переход от подписки к обработчику", ""])
+    if any(
+        gap.get("what") == "get_event_subscriptions" and gap.get("note", "").startswith("Ответ подписок неполон")
+        for gap in gaps
+    ):
+        lines.append("Ответ подписок неполон: показаны только доступные переходы; отсутствие других подписок не доказано.")
     if subscriptions:
         for item in subscriptions:
             owner = item.get("owner")
@@ -808,60 +817,76 @@ def _read_grep_responses(directory: Path) -> dict[str, Any]:
     }
 
 
-def _attach_live_procedures(draft: dict[str, Any], captured: dict[str, Any]) -> None:
-    """A candidate gets a procedure only from an exact, complete file map."""
-    for item in draft["findings"]:
-        if item.get("kind") != "direct_write_candidate" or "procedure" in item:
-            continue
-        path = item.get("path")
+def _match_source_procedures(items: list[dict[str, Any]], result: dict[str, Any], path: str, blob: bytes) -> None:
+    """A summary proposes boundaries; the exact BSL bytes independently prove them."""
+    meta, functions = result.get("file"), result.get("functions")
+    lines = blob.decode("utf-8-sig").splitlines()
+    if (
+        not isinstance(meta, dict)
+        or _candidate_path(meta.get("path")) != path
+        or meta.get("language") != "bsl"
+        or meta.get("file_size") != len(blob)
+        or meta.get("lines_total") != len(lines)
+        or result.get("complete") is False
+        or result.get("warnings")
+        or result.get("functions_truncated")
+        or result.get("truncated")
+        or not isinstance(functions, list)
+        or type(result.get("functions_total")) is not int
+        or result["functions_total"] != len(functions)
+        or any(
+            not isinstance(f, dict)
+            or not isinstance(f.get("name"), str)
+            or not f["name"].isidentifier()
+            or type(f.get("line_start")) is not int
+            or type(f.get("line_end")) is not int
+            or not 0 < f["line_start"] < f["line_end"] <= len(lines)
+            for f in functions
+        )
+    ):
+        return
+    proof = procedure_identity.parse_module(blob)
+    for item in items:
         start, end = item.get("line_start"), item.get("line_end")
-        for name, record in captured["request_records"].items():
-            request = record["request"]
-            if request.get("params", {}).get("name") != "get_file_summary":
-                continue
-            if request["params"]["arguments"].get("path") != path:
-                continue
-            try:
-                result = _normalized_tool_result(captured["responses"][name], "get_file_summary")
-                file = result.get("file")
-                functions = result.get("functions")
-                if (
-                    not isinstance(file, dict)
-                    or _candidate_path(file.get("path")) != path
-                    or not isinstance(functions, list)
-                    or result.get("functions_total") != len(functions)
-                    or result.get("functions_truncated")
-                    or result.get("truncated")
-                ):
-                    continue
-                if type(start) is not int or type(end) is not int or not 0 < start <= end:
-                    continue
-                if any(
-                    not isinstance(f, dict)
-                    or type(f.get("line_start")) is not int
-                    or type(f.get("line_end")) is not int
-                    or not 0 < f["line_start"] <= f["line_end"]
-                    or not isinstance(f.get("name"), str)
-                    or not re.fullmatch(r"[^\W\d]\w*", f["name"])
-                    for f in functions
-                ):
-                    continue
-                matches = [f for f in functions if f["line_start"] <= start <= end <= f["line_end"]]
-                if len(matches) == 1:
-                    item["procedure"] = matches[0]["name"]
-            except (importer.PassportImportError, ValueError, KeyError, TypeError):
-                continue
+        # grep_code imports one physical source line. Do not upgrade other
+        # shapes, or code-looking strings/comments, to an executable location.
+        if (
+            type(start) is not int
+            or type(end) is not int
+            or not 0 < start == end <= len(lines)
+            or item.get("quote") != lines[start - 1]
+        ):
+            continue
+        actual = proof.procedure_at(start, end)
+        if actual is None:
+            continue
+        hits = [f for f in functions if f["line_start"] <= start <= end <= f["line_end"]]
+        if len(hits) != 1:
+            continue
+        method = hits[0]
+        if (method["name"].casefold(), method["line_start"], method["line_end"]) != (
+            actual[0].casefold(),
+            actual[1],
+            actual[2],
+        ):
+            continue
+        candidate = _DIRECT_WRITE.search(lines[start - 1])
+        executable = _DIRECT_WRITE.search(proof.code_line(start))
+        if candidate and executable and candidate.span() == executable.span() and candidate.group(1) == executable.group(1):
+            item["procedure"] = actual[0]
 
 
-def _attach_saved_procedures(
+def _attach_bound_procedures(
     draft: dict[str, Any], directory: Path, export_root: Path, manifest_files: list[dict[str, Any]]
 ) -> None:
-    """Replay only exact, bound file summaries on a qualified unchanged snapshot.
-
-    Request hashes bind the bytes, not authenticity. Confirm the procedure
-    boundaries against the local source as well; leave ambiguous maps as draft
-    candidates without a procedure. No source, response, or status is rewritten.
-    """
+    """Both live and replay use the same request-bound response and checked source bytes."""
+    items_by_path: dict[str, list[dict[str, Any]]] = {}
+    for item in draft["findings"]:
+        path = _candidate_path(item.get("path"))
+        if path is not None and item.get("kind") == "direct_write_candidate":
+            items_by_path.setdefault(path, []).append(item)
+    if not items_by_path:
+        return
     try:
         manifest = json.loads(read_verified_file(directory / REQUESTS_NAME))
         if (
@@ -871,8 +896,11 @@ def _attach_saved_procedures(
             or manifest["origin"] not in {"live-stdio", "synthetic-fixture"}
             or not isinstance(manifest["responses"], dict)
         ):
-            return
+            raise ValueError("invalid summary manifest")
     except (OSError, UnicodeError, ValueError, KeyError, TypeError, UnsafeExportPath):
+        draft["limits"]["source_gaps"].append(
+            _gap("get_file_summary", "Нет пригодной привязки запросов MCP. Процедуры кандидатов на запись не доказаны.")
+        )
         return
     by_path: dict[str, list[tuple[str, dict[str, Any]]]] = {}
     for name, record in manifest["responses"].items():
@@ -886,11 +914,8 @@ def _attach_saved_procedures(
         except (KeyError, TypeError, AttributeError):
             continue
     hashes = {row["path"]: row["sha256"] for row in manifest_files}
-    records: dict[str, Any] = {}
-    responses: dict[str, Any] = {}
-    declaration = re.compile(r"^\s*(Процедура|Procedure|Функция|Function)\s+([^\W\d]\w*)\s*\(", re.I)
     for path, summaries in by_path.items():
-        if len(summaries) != 1 or path not in hashes:
+        if len(summaries) != 1 or path not in hashes or path not in items_by_path:
             continue
         name, record = summaries[0]
         try:
@@ -915,62 +940,23 @@ def _attach_saved_procedures(
             ):
                 continue
             result = _normalized_tool_result(response, "get_file_summary")
-            meta = result.get("file")
-            functions = result.get("functions")
             relative = link_checker._relative_path(path)
             source = link_checker._resolve_inside(export_root, relative)
-            if source is None or not isinstance(meta, dict) or not isinstance(functions, list):
+            if source is None:
                 continue
             blob = read_verified_file(source)
-            lines = blob.decode("utf-8-sig").splitlines()
-            if (
-                hashlib.sha256(blob).hexdigest() != hashes[path]
-                or _candidate_path(meta.get("path")) != path
-                or meta.get("language") != "bsl"
-                or meta.get("file_size") != len(blob)
-                or meta.get("lines_total") != len(lines)
-                or result.get("complete") is False
-                or result.get("truncated")
-                or result.get("functions_truncated")
-                or result.get("functions_total") != len(functions)
-            ):
-                continue
-            valid = True
-            for function in functions:
-                if not isinstance(function, dict):
-                    valid = False
-                    break
-                start, end = function.get("line_start"), function.get("line_end")
-                method = function.get("name")
-                if (
-                    type(start) is not int
-                    or type(end) is not int
-                    or not 0 < start < end <= len(lines)
-                    or not isinstance(method, str)
-                ):
-                    valid = False
-                    break
-                match = declaration.match(lines[start - 1])
-                if match is None or match[2].casefold() != method.casefold():
-                    valid = False
-                    break
-                end_pattern = (
-                    r"^\s*(КонецПроцедуры|EndProcedure)\b"
-                    if match[1].casefold() in {"процедура", "procedure"}
-                    else r"^\s*(КонецФункции|EndFunction)\b"
-                )
-                if not re.match(end_pattern, lines[end - 1], re.I) or any(
-                    declaration.match(line) for line in lines[start : end - 1]
-                ):
-                    valid = False
-                    break
-            if not valid:
-                continue
-            records[name] = record
-            responses[name] = response
+            if hashlib.sha256(blob).hexdigest() == hashes[path]:
+                _match_source_procedures(items_by_path[path], result, path, blob)
         except (OSError, UnicodeError, ValueError, KeyError, TypeError, AttributeError, UnsafeExportPath):
             continue
-    _attach_live_procedures(draft, {"request_records": records, "responses": responses})
+    for path, items in items_by_path.items():
+        if any("procedure" not in item for item in items):
+            draft["limits"]["source_gaps"].append(
+                _gap(
+                    "get_file_summary",
+                    f"{path}: привязка имени и границ процедуры к исходному BSL не доказана для части кандидатов; требуется ручная сверка.",
+                )
+            )
 
 
 def _manifest(
@@ -1550,6 +1536,7 @@ def main(argv: list[str] | None = None) -> int:
         if not any(item["what"] == "index" for item in gaps):
             try:
                 profile = _read_saved(responses / PROFILE_NAME, "get_object_profile")
+                importer.require_found_if_reported(importer._tool_result(profile, "get_object_profile"))
                 grep_code = _read_grep_responses(responses)
             except ReviewCollectionError as exc:
                 gaps.append(_gap("index", str(exc)))
@@ -1573,10 +1560,8 @@ def main(argv: list[str] | None = None) -> int:
                 subscription_binding=subscription_binding,
             )
             draft["limits"]["source_gaps"].extend(gaps)
-            if captured is not None:
-                _attach_live_procedures(draft, captured)
-            elif manifest_files is not None:
-                _attach_saved_procedures(draft, responses, export_root, manifest_files)
+            if manifest_files is not None:
+                _attach_bound_procedures(draft, responses, export_root, manifest_files)
         else:
             if not any(item["what"] == "get_event_subscriptions" for item in gaps):
                 gaps.append(
@@ -1613,6 +1598,8 @@ def main(argv: list[str] | None = None) -> int:
                 metadata = declaration_evidence.evidence_for_document(
                     export_root, draft["object"]["full_name"], json.loads(capture_bytes)
                 )
+            except declaration_evidence.DocumentAbsentError as exc:
+                raise ReviewCollectionError(str(exc)) from exc
             except (declaration_evidence.DeclarationEvidenceError, UnsafeExportPath) as exc:
                 draft["limits"]["source_gaps"].append(_gap("XML RegisterRecords", str(exc)))
             else:

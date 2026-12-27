@@ -33,7 +33,11 @@ INSTALLED_SCRIPTS = (
     "scripts/33_collect_passport_review.py",
     "scripts/34_collect_passport_review.ps1",
     "scripts/35_export_preflight.py",
+    "scripts/35_finalize_operator_passport.py",
     "scripts/export_safety.py",
+    "scripts/passport_procedure_identity.py",
+    "scripts/register_declaration_evidence.py",
+    "START_HERE.md",
 )
 PACKAGE_NAMES = (
     "1c-ai-workbench-setup-0.9.0.1.exe",

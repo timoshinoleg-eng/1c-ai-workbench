@@ -38,6 +38,17 @@ class AcceptanceHandoffTests(unittest.TestCase):
                 target.write_bytes(rel.encode("utf-8"))
                 manifest[rel] = handoff.file_identity(target)
             handoff.check_installed_scripts(root, manifest)
+            for rel in (
+                "scripts/passport_procedure_identity.py",
+                "scripts/register_declaration_evidence.py",
+                "scripts/35_finalize_operator_passport.py",
+                "START_HERE.md",
+            ):
+                self.assertIn(rel, manifest)
+                missing = dict(manifest)
+                missing.pop(rel)
+                with self.assertRaises(ValueError):
+                    handoff.check_installed_scripts(root, missing)
             (root / "scripts/34_collect_passport_review.ps1").write_text("modified")
             with self.assertRaises(ValueError):
                 handoff.check_installed_scripts(root, manifest)
@@ -79,13 +90,18 @@ class AcceptanceHandoffTests(unittest.TestCase):
             (payload / "requirements-production.lock").write_bytes(lock)
             (root / "requirements-production.lock").write_bytes(lock)
             request = {
-                "schema_version": 1, "kind": "1c-workbench-offline-payload-request",
-                "generation": generation, "production_lock_sha256": lock_sha,
+                "schema_version": 1,
+                "kind": "1c-workbench-offline-payload-request",
+                "generation": generation,
+                "production_lock_sha256": lock_sha,
             }
             active = {
-                "schema_version": 1, "kind": "1c-workbench-active-runtime",
-                "mode": "offline-versioned", "generation": generation,
-                "lock_sha256": lock_sha, "wheelhouse_manifest_sha256": generation,
+                "schema_version": 1,
+                "kind": "1c-workbench-active-runtime",
+                "mode": "offline-versioned",
+                "generation": generation,
+                "lock_sha256": lock_sha,
+                "wheelhouse_manifest_sha256": generation,
             }
             (root / "offline-payload-request.json").write_text(json.dumps(request))
             active["installed_root_lock_sha256"] = lock_sha

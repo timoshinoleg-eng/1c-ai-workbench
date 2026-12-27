@@ -693,37 +693,27 @@ def test_accepted_then_rejected_uses_latest_decision_and_preserves_history(tmp_p
     assert "отозвать принятие" in result.application_journal_markdown
 
 
-def test_register_declaration_and_direct_write_stay_in_separate_sections(tmp_path: Path) -> None:
-    overrides = {
-        "syn-base-write": {"status": "accepted", "accepted_kind": "direct_write"},
-        "syn-ext-write": {"status": "rejected", "accepted_kind": None},
-        "syn-register-declared": {"status": "accepted", "accepted_kind": "register_declaration"},
-    }
-    journal = _make_journal(DOCUMENT_FINDINGS, DOCUMENT_LINK_CHECK, overrides)
-    result = finalizer.finalize(
-        DOCUMENT_FINDINGS,
-        DOCUMENT_LINK_CHECK,
-        _journal_at(tmp_path, journal),
-        export_root=DOCUMENT_EXPORT,
-        manifest_path=DOCUMENT_MANIFEST,
-        module_map_path=DOCUMENT_MODULE_MAP,
-    )
+def test_legacy_xml_reference_is_reviewable_not_qualified(tmp_path: Path) -> None:
+    overrides = {"syn-base-write": {"status": "accepted", "accepted_kind": "direct_write"}}
 
-    assert result.verified is False  # The legacy illustrative fragment was never a full qualified export.
-    assert result.accepted_ids == ("syn-base-write", "syn-register-declared")
-    confirmed = _section(
-        result.passport_markdown,
-        "## Принято экспертом, но требует локальной сверки",
-        "## Отклонено экспертом",
-    )
-    direct = _section(confirmed, "### Прямая запись", "### Только объявление регистра")
-    declaration = confirmed.split("### Только объявление регистра", 1)[1]
-    assert "syn-base-write" in direct
-    assert "syn-register-declared" not in direct
-    assert "xr:MDObjectRef" not in direct
-    assert "syn-register-declared" in declaration
-    assert "syn-base-write" not in declaration
-    assert "xr:MDObjectRef" in declaration
+    def finish():
+        journal = _make_journal(DOCUMENT_FINDINGS, DOCUMENT_LINK_CHECK, overrides)
+        return finalizer.finalize(
+            DOCUMENT_FINDINGS,
+            DOCUMENT_LINK_CHECK,
+            _journal_at(tmp_path, journal),
+            export_root=DOCUMENT_EXPORT,
+            manifest_path=DOCUMENT_MANIFEST,
+            module_map_path=DOCUMENT_MODULE_MAP,
+        )
+
+    result = finish()
+    assert not result.verified
+    assert result.accepted_ids == ("syn-base-write",)
+    assert "syn-register-declared" in result.unresolved_ids
+    overrides["syn-register-declared"] = {"status": "accepted", "accepted_kind": "register_declaration"}
+    with pytest.raises(finalizer.FinalizationError, match="XML"):
+        finish()
 
 
 def test_unsafe_relative_path_cannot_be_accepted(tmp_path: Path) -> None:
@@ -1129,3 +1119,130 @@ def test_qualified_bsl_owner_accepts_declared_base_and_extension():
     report = link_checker.check_links(FINDINGS, EXPORT, MANIFEST, MODULE_MAP, preflight_path=PREFLIGHT)
     rows = {row["id"]: row["owner"]["status"] for row in report["results"]}
     assert rows["grep-007"] == rows["grep-011"] == "match"
+
+
+@pytest.mark.parametrize("changed", ["object", "module", "map_type", "procedure", "common", "register_type", "register_bsl"])
+def test_final_requires_source_identity(tmp_path, changed):
+    findings, mapping = _json(FINDINGS), _json(MODULE_MAP)
+    item = next(f for f in findings["findings"] if f["id"] == "grep-007")
+    target = next(m for m in mapping["modules"] if m["code_path"] == item["path"])
+    if changed == "object":
+        findings["object"]["full_name"] = "Document.Другой"
+    elif changed == "module":
+        item["module"] = "ManagerModule"
+    elif changed == "map_type":
+        item["module"] = target["module_type"] = "ManagerModule"
+    elif changed == "procedure":
+        item["procedure"] = "ДругаяПроцедура"
+    elif changed == "common":
+        item["path"] = target["code_path"] = "CommonModules/ПроведениеПоПодписке/Ext/Module.bsl"
+        item["module"] = target["module_type"] = "CommonModule"
+        source_lines = (EXPORT / item["path"]).read_text(encoding="utf-8-sig").splitlines()
+        item.update(line_start=2, line_end=2, quote=source_lines[1], procedure=source_lines[0].split()[1].split("(")[0])
+    elif changed == "register_type":
+        item["register"] = "InformationRegister." + item["register"].split(".")[-1]
+    else:
+        item.update(kind="register_declaration", register="AccumulationRegister.Другой")
+    fpath, mpath, lpath = [tmp_path / name for name in ("findings", "map", "links")]
+    _write_json(fpath, findings)
+    _write_json(mpath, mapping)
+    report = link_checker.check_links(fpath, EXPORT, MANIFEST, mpath, preflight_path=PREFLIGHT)
+    _write_json(lpath, report)
+    accepted = "register_declaration" if changed == "register_bsl" else "direct_write"
+    journal = _make_journal(fpath, lpath, {item["id"]: {"status": "accepted", "accepted_kind": accepted}})
+    with pytest.raises(finalizer.FinalizationError):
+        finalizer.finalize(fpath, lpath, _journal_at(tmp_path, journal), **{**_full_kwargs(), "module_map_path": mpath})
+
+
+@pytest.mark.parametrize("disposition", ["rejected", "unresolved"])
+def test_full_reverification_covers_nonaccepted_row_status(tmp_path, disposition):
+    original = _json(LINK_CHECK)
+    row = next(r for r in original["results"] if r["id"] == "grep-001")
+    assert row["text"]["status"] == "match"
+    row["text"]["status"] = "content_mismatch"
+    path = tmp_path / "link-check.json"
+    _write_json(path, original)
+    journal = _make_journal(FINDINGS, path, {"grep-001": {"status": disposition}})
+    with pytest.raises(finalizer.FinalizationError):
+        finalizer.finalize(FINDINGS, path, _journal_at(tmp_path, journal), **_full_kwargs())
+
+
+def test_declared_subscription_fields_accepted_only_on_subscription_and_with_types():
+    findings = _json(FINDINGS)
+    item = next(f for f in findings["findings"] if f["kind"] == "subscription_handler_candidate")
+    item.update(defined_type="DefinedType.Тип", handler_owner="extensions/Тест")
+    finalizer._validate_findings_payload(findings)
+    for key in ("defined_type", "handler_owner"):
+        with pytest.raises(finalizer.FinalizationError):
+            finalizer._validate_findings_payload({**findings, "findings": [{**item, key: ["unexpected"]}]})
+    with pytest.raises(finalizer.FinalizationError):
+        finalizer._validate_findings_payload({**findings, "findings": [{**item, "kind": "direct_write"}]})
+
+
+def test_full_reverification_ignores_human_wording_and_row_order(tmp_path):
+    report = _json(LINK_CHECK)
+    report["results"].reverse()
+    report["results"][0]["owner"]["message"] = "Иная редакция того же результата."
+    path = tmp_path / "links"
+    _write_json(path, report)
+    journal = _make_journal(FINDINGS, path, {"grep-007": {"status": "accepted", "accepted_kind": "direct_write"}})
+    result = finalizer.finalize(FINDINGS, path, _journal_at(tmp_path, journal), **_full_kwargs())
+    assert result.verified
+    assert result.accepted_ids == ("grep-007",)
+
+
+def test_comments_strings_and_wrong_literal_register_do_not_establish_write():
+    direct = finalizer.link_checker._direct_write_owner
+    parse = finalizer.link_checker.procedure_identity.parse_module
+    path = "Documents/Д/Ext/ObjectModule.bsl"
+    item = {
+        "procedure": "П",
+        "module": "ObjectModule",
+        "register": "AccumulationRegister.Р",
+        "line_start": 2,
+        "line_end": 2,
+        "path": path,
+    }
+    modules = {path: [{"module_type": "ObjectModule", "extension_name": ""}]}
+    for line, status in (
+        ("Движения.Р.Добавить();", "match"),
+        ('Сообщить("Движения.Р.Добавить();");', "not_checked"),
+        ("// Движения.Р.Добавить();", "not_checked"),
+        ("Движения.Другой.Добавить();", "not_checked"),
+    ):
+        source = ("Процедура П()\n" + line + "\nКонецПроцедуры").encode()
+        assert (
+            direct({"status": "match"}, item, "Document.Д", modules, source, parse, {"AccumulationRegister.Р": [{}]})[
+                "status"
+            ]
+            == status
+        )
+
+
+def test_collector_defined_type_replay_is_draft_input_to_finalizer(tmp_path):
+    out = tmp_path / "collected"
+    fixtures = ROOT / "tests" / "fixtures"
+    subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/33_collect_passport_review.py"),
+            "--document",
+            "Document.ЦелевойДокумент",
+            "--export-root",
+            str(fixtures / "passport-review-defined-type"),
+            "--saved-responses",
+            str(fixtures / "passport-review-defined-type-mcp"),
+            "--snapshot-id",
+            "defined-type-subscriptions",
+            "--snapshot-date",
+            "2026-12-21",
+            "--output",
+            str(out),
+        ],
+        check=True,
+    )
+    findings, links = out / "findings.json", out / "link-check.json"
+    assert any("defined_type" in item for item in _json(findings)["findings"])
+    journal = _make_journal(findings, links, {})
+    result = finalizer.finalize(findings, links, _journal_at(tmp_path, journal))
+    assert not result.verified and not result.accepted_ids

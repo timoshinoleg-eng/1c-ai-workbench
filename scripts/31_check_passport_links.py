@@ -13,16 +13,19 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import importlib.util
 import json
 import os
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 try:  # direct CLI invocation
+    import passport_procedure_identity as procedure_identity
     import register_declaration_evidence as declaration_evidence
     from export_safety import (
         UnsafeExportPath,
@@ -33,6 +36,7 @@ try:  # direct CLI invocation
         timed_phase,
     )
 except ModuleNotFoundError:  # importlib-based tests from repository root
+    from scripts import passport_procedure_identity as procedure_identity
     from scripts import register_declaration_evidence as declaration_evidence
     from scripts.export_safety import (  # type: ignore[no-redef]
         UnsafeExportPath,
@@ -323,6 +327,66 @@ def _owner_result(
     }
 
 
+def _direct_write_owner(
+    owner: dict[str, str],
+    item: dict[str, Any],
+    object_name: object,
+    modules: dict[str, list[dict[str, str]]] | None,
+    blob: bytes | None,
+    parse_source: Callable[[bytes], procedure_identity.ModuleProof],
+    evidence: dict[str, list[dict[str, Any]]] | None,
+) -> dict[str, str]:
+    """Check source identity only, not reachability, runtime execution or effect."""
+    if owner["status"] != "match" or not item.get("procedure"):
+        return owner  # An absent procedure already blocks acceptance.
+    relative = _relative_path(item.get("path"))
+    assert relative and modules is not None
+    path, parts = relative
+    module = modules[path][0]
+    if module["extension_name"]:
+        parts = parts[2:]  # qualified owner check already verified the exact prefix
+    if len(parts) != 4 or parts[0] != "Documents" or parts[2] != "Ext":
+        return {
+            "status": "not_checked",
+            "message": "Одна BSL-ссылка не доказывает принадлежность общему пути проведения документа.",
+        }
+    if object_name != "Document." + parts[1] or not parts[1].isidentifier():
+        return {"status": "mismatch", "message": "Документ в паспорте не совпал с объектом пути исходника."}
+    if not (
+        parts[3] in {"ManagerModule.bsl", "ObjectModule.bsl"}
+        and parts[3][:-4] == module["module_type"] == item.get("module")
+    ):
+        return {"status": "mismatch", "message": "Вид модуля не совпал с путём исходника и картой модулей."}
+    if blob is None or not _valid_range(item):
+        return {"status": "not_checked", "message": "Исходник или диапазон процедуры недоступен."}
+    proof = parse_source(blob)
+    start, end = item["line_start"], item["line_end"]
+    method = proof.procedure_at(start, end)
+    if method is None:
+        return {"status": "not_checked", "message": "Не доказаны границы единственной процедуры в исходнике."}
+    if not isinstance(item["procedure"], str) or method[0].casefold() != item["procedure"].casefold():
+        return {"status": "mismatch", "message": "Указанная процедура не совпала с телом в исходнике."}
+    # Current single-source classifier recognises these literal record-set
+    # operations, not variable aliases or indirect execution paths.
+    register = item.get("register")
+    short = register.rsplit(".", 1)[-1] if isinstance(register, str) else ""
+    if not short.isidentifier():
+        return {"status": "not_checked", "message": "Регистр в прямой ссылке не определён."}
+    if evidence is None:
+        return {"status": "not_checked", "message": "Тип и полное имя регистра не доказаны XML-декларацией."}
+    declared = {name for name in evidence if name.rsplit(".", 1)[-1].casefold() == short.casefold()}
+    if len(declared) > 1:
+        return {"status": "ambiguous", "message": "Короткое имя соответствует нескольким декларациям регистров."}
+    if declared != {register}:
+        return {"status": "mismatch", "message": "Полное имя регистра не совпало с квалифицированным XML."}
+    write = re.compile(
+        r"\bДвижения\s*\.\s*" + re.escape(short) + r"\s*\.\s*(?:Добавить|ДобавитьПриход|ДобавитьРасход|Записать)\s*\(", re.I
+    )
+    if not write.search("\n".join(proof.code_line(i) for i in range(start, end + 1))):
+        return {"status": "not_checked", "message": "В цитируемом коде нет однозначной операции с указанным регистром."}
+    return owner
+
+
 def _qualified_capture(root: Path, path: Path) -> tuple[dict[str, str], dict[str, Any]]:
     """Verify a declared freeze and bind its exact bytes, not just a label."""
     before = read_verified_file(path)
@@ -424,10 +488,8 @@ def check_links(
     metadata = None
     if capture_data is not None and any(
         isinstance(item, dict)
-        and (
-            item.get("evidence_kind") == declaration_evidence.EVIDENCE_KIND
-            or (item.get("kind") == "register_declaration" and str(item.get("path", "")).lower().endswith(".xml"))
-        )
+        and item.get("kind") in {"register_declaration", "direct_write", "direct_write_candidate"}
+        and item.get("path")
         for item in findings
     ):
         object_data = payload.get("object")
@@ -443,6 +505,8 @@ def check_links(
     manifest = _load_manifest(manifest_path, snapshot["id"], manifest_bytes)
     modules = _load_module_map(module_map_path, module_map_bytes)
 
+    # Cache only the most recent module, for repeated references; never across runs.
+    parse_source = functools.lru_cache(maxsize=1)(procedure_identity.parse_module)
     results: list[dict[str, Any]] = []
     seen: set[str] = set()
     for item in findings:
@@ -465,22 +529,33 @@ def check_links(
                 pass
             except (UnsafeExportPath, OSError):
                 read_error = OSError("путь или файл изменился, недоступен либо небезопасен")
+        if relative is not None and (
+            item.get("evidence_kind") == declaration_evidence.EVIDENCE_KIND
+            or (
+                item.get("kind") == "register_declaration" and (capture_data is not None or not relative[0].endswith(".xml"))
+            )
+        ):
+            owner = _xml_declaration_owner(item, modules, metadata)
+        else:
+            owner = _owner_result(item, modules, bsl_paths, extension_roots)
+            if capture_data is not None and item.get("kind") in {"direct_write", "direct_write_candidate"}:
+                object_data = payload.get("object")
+                owner = _direct_write_owner(
+                    owner,
+                    item,
+                    object_data.get("full_name") if isinstance(object_data, dict) else None,
+                    modules,
+                    blob,
+                    parse_source,
+                    metadata,
+                )
         results.append(
             {
                 "id": finding_id,
                 "path": relative[0] if relative is not None else item.get("path"),
                 "text": _text_result(item, source, blob, read_error),
                 "files": _files_result(item, source, blob, read_error, manifest),
-                "owner": (
-                    _xml_declaration_owner(item, modules, metadata)
-                    if item.get("evidence_kind") == declaration_evidence.EVIDENCE_KIND
-                    or (
-                        capture_data is not None
-                        and item.get("kind") == "register_declaration"
-                        and str(item.get("path", "")).lower().endswith(".xml")
-                    )
-                    else _owner_result(item, modules, bsl_paths, extension_roots)
-                ),
+                "owner": owner,
             }
         )
     if preflight_path is not None and _qualified_capture(root, preflight_path)[0] != capture_binding:

@@ -7,6 +7,7 @@
   const HEAD_FIELDS = ['schema', 'schema_version', 'snapshot_id', 'findings_sha256', 'link_check_sha256', 'events'];
   const EVENT_FIELDS = ['sequence', 'previous_sequence', 'id', 'status', 'accepted_kind', 'note', 'at'];
   const contexts = new WeakMap();
+  const qualifiedContexts = new WeakSet();
   const statuses = new Set(['accepted', 'rejected', 'unresolved']);
   const UTC = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?Z$/;
 
@@ -51,6 +52,10 @@
       findings_sha256: binding.actual,
       link_check_sha256: await digest(subtle, reportRaw)
     });
+    if (['preflight_sha256', 'snapshot_manifest_sha256', 'manifest_sha256', 'module_map_sha256'].every(
+      (key) => typeof report.evidence_binding?.[key] === 'string' && /^[0-9a-f]{64}$/.test(report.evidence_binding[key]))) {
+      qualifiedContexts.add(ctx);
+    }
     contexts.set(ctx, new Map(Review.viewModel(findings, joined, binding).map((row) => [row.id, row])));
     return ctx;
   }
@@ -96,7 +101,10 @@
       if (textValue(f.procedure)) kinds = ['direct_write'];
       else blockers.push('Для принятия как direct_write не указана процедура (procedure).');
     } else if (f.kind === 'register_declaration') {
-      kinds = ['register_declaration'];
+      if (qualifiedContexts.has(ctx) && f.evidence_kind === 'designer_register_declaration_v1' &&
+          f.module === 'ObjectMetadata' && typeof f.path === 'string' && f.path.endsWith('.xml')) {
+        kinds = ['register_declaration'];
+      } else blockers.push('Для принятия объявления регистра нужно квалифицированное XML-доказательство из среза.');
     } else {
       blockers.push('Вид записи «' + String(f.kind || 'не указан') + '» требует нового контракта доказательств: сейчас такие записи можно только отклонить или оставить неразрешёнными.');
     }

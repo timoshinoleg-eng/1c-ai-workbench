@@ -97,6 +97,7 @@ jobs:
           tests/test_passport_import.py
           tests/test_passport_links.py
           tests/test_passport_review_materials.py
+          tests/test_passport_collector_integrity.py
           tests/test_passport_mcp_stdio.py
           tests/test_safe_passport_collection.py
           tests/test_export_preflight.py

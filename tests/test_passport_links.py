@@ -470,3 +470,49 @@ def test_output_parent_alias_not_followed(tmp_path: Path) -> None:
     alias.symlink_to(outside, target_is_directory=True)
     assert checker.main([str(findings), "--export-root", str(export), "--output", str(alias / "report.json")]) == 1
     assert not (outside / "report.json").exists()
+
+
+def test_bounds_exclude_headers_next_line_signature_and_end_markers():
+    source = """Функция Начало()
+    Возврат 1;
+КонецФункции
+Процедура ПриОтменеПроведения
+    (Отказ)
+    // литерал ниже не является кодом
+    Сообщить("Функция Х()");
+КонецПроцедуры"""
+    proof = checker.procedure_identity.parse_module(source.encode())
+    assert proof.procedure_at(6, 7) == ("ПриОтменеПроведения", 4, 8)
+    assert proof.procedure_at(2, 2) == ("Начало", 1, 3)
+    for bad in [(2, 4), (4, 4), (5, 5), (8, 8), (-1, 0), (7, 6)]:
+        assert proof.procedure_at(*bad) is None
+    assert "Функция" not in proof.code_line(7)
+    assert not proof.code_line(6).strip()
+
+
+def test_multiline_string_does_not_create_or_close_an_enclosing_procedure():
+    source = """Procedure Real()
+    Text = "A ""quoted"" value
+| EndProcedure
+| Procedure Wrong()";
+    // EndProcedure
+    Movements = 1;
+EndProcedure"""
+    proof = checker.procedure_identity.parse_module(source.encode())
+    assert proof.procedure_at(6, 6) == ("Real", 1, 7)
+    assert not any("procedure" in proof.code_line(i).casefold() for i in (3, 4, 5))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Процедура М()\nВызов();",
+        "Procedure P()\nx=1;\nEndFunction",
+        "Procedure P()\nx=1;\nEndProcedure\nProcedure p()\ny=2;\nEndProcedure",
+        "#If Client Then\nProcedure P()\nx=1;\nEndProcedure\n#EndIf",
+        'Procedure P()\nx="unterminated;\nEndProcedure',
+        "Procedure P() bad suffix\nx=1;\nEndProcedure",
+    ],
+)
+def test_incomplete_conditional_duplicate_and_unsupported_are_unknown(source):
+    assert checker.procedure_identity.parse_module(source.encode()).methods == ()

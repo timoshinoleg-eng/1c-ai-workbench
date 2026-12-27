@@ -199,3 +199,9 @@ test('acceptanceBlockers explains disabled acceptance and matches allowedKinds e
     assert.equal(Decisions.acceptanceBlockers(qctx, item.id).length === 0, Decisions.allowedKinds(qctx, item.id).length > 0, item.id);
   }
 });
+
+test('legacy register declaration is reviewable but has no qualified XML evidence', async () => {
+  const ctx = await bound();
+  assert.deepEqual(Decisions.allowedKinds(ctx, 'syn-register-declared'), []);
+  assert.equal(add(ctx, Decisions.empty(ctx), 'syn-register-declared', 'unresolved').events.length, 1);
+});

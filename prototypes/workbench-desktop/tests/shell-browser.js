@@ -56,7 +56,7 @@ const local = (file, theme) => pathToFileURL(path.join(root, file)).href + '?the
         assert.equal(await page.locator('#export-decisions').isDisabled(), true);
         const rest = [
           ['syn-ext-write', 'accepted', 'direct_write'],
-          ['syn-register-declared', 'accepted', 'register_declaration'],
+          ['syn-register-declared', 'unresolved', ''],
           ['syn-unconfirmed-branch', 'rejected', ''],
           ['syn-missing-path', 'rejected', ''],
           ['syn-bad-range', 'unresolved', ''],
