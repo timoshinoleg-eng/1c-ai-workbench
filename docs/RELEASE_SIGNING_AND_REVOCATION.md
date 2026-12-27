@@ -87,7 +87,12 @@ timestamp и соответствие manifest. Дополнительно polic
 6. Сверить `release_profile=offline-mvp`, `indexer_features=none` и target из
    SBOM с `configs/offline-mvp-release.json`. Для offline MVP optional
    `enrichment` не включается: оба build-а используют
-   `cargo build --release --locked -p bsl-indexer --no-default-features`.
+   `cargo build --release --locked -p bsl-indexer --no-default-features --target x86_64-pc-windows-msvc`
+   с `RUSTFLAGS="-C target-feature=+crt-static"`. Оба пути проверяют PE-импорты
+   `verify_indexer_pe_imports.py` до упаковки; публикатор повторяет проверку подписанного
+   EXE. До production нужны независимая офлайн-приёмка и проверка условий Microsoft
+   для распространения статического CRT и соответствующих уведомлений
+   (см. RELEASE_CONTRACT_V1.md).
 
 ## Отзыв дефектного релиза
 

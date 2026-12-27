@@ -251,6 +251,8 @@ jobs:
           if ($manifest.indexer_sha256 -ne (Get-FileHash -LiteralPath $indexerPath -Algorithm SHA256).Hash.ToLowerInvariant()) {
             throw "Standalone indexer SHA-256 does not match the signed manifest."
           }
+          python scripts/verify_indexer_pe_imports.py $indexerPath
+          if ($LASTEXITCODE -ne 0) { throw "Offline indexer PE import gate failed." }
           $policyJson = (git show "$($manifest.commit_sha):release/allowed-signers.json") -join "`n"
           if ($LASTEXITCODE -ne 0) {
             throw "Release signer policy is missing at the candidate commit."

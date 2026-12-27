@@ -109,14 +109,23 @@ def test_offline_mvp_feature_set_is_fixed_and_candidate_matches_ci() -> None:
     assert profile["package"] == "bsl-indexer"
     assert profile["indexer_features"] == []
     assert profile["target"] == "x86_64-pc-windows-msvc"
+    assert profile["crt_linkage"] == "static-msvc"
     assert profile["python_abi"] == "cp311"
     assert profile["python_architecture"] == "windows-x64"
 
     candidate = workflow_text(CANDIDATE)
     ci = workflow_text(CI)
-    command = "cargo build --release --locked -p bsl-indexer --no-default-features"
+    command = "cargo build --release --locked -p bsl-indexer --no-default-features --target x86_64-pc-windows-msvc"
     assert command in candidate
     assert command in ci
+    for text in (candidate, ci):
+        assert 'RUSTFLAGS: "-C target-feature=+crt-static"' in text
+        assert "verify_indexer_pe_imports.py" in text
+        assert "target/x86_64-pc-windows-msvc/release/bsl-indexer.exe" in text
+        assert text.index("verify_indexer_pe_imports.py") < text.index(
+            "Copy-Item -LiteralPath", text.index("verify_indexer_pe_imports.py")
+        )
+    assert "verify_indexer_pe_imports.py $indexerPath" in workflow_text(PUBLISH)
     assert "--features enrichment" not in candidate
     assert "offline-mvp-release.json" in candidate
     assert "offline-mvp-release.json" in ci

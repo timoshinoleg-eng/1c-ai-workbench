@@ -116,6 +116,7 @@ jobs:
           tests/test_wheelhouse_generation_contract.py
           tests/test_wheel_notices.py
           tests/test_release_workflow_contract.py
+          tests/test_indexer_pe_imports.py
           tests/test_release_evidence.py
           tests/test_release_signer_policy.py
 
@@ -173,7 +174,17 @@ jobs:
       - name: Build release indexer
         if: success()
         working-directory: tools/code-index-mcp
-        run: cargo build --release --locked -p bsl-indexer --no-default-features
+        shell: pwsh
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          cargo build --release --locked -p bsl-indexer --no-default-features --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "Release indexer build failed." }
+          $exe = 'target/x86_64-pc-windows-msvc/release/bsl-indexer.exe'
+          python ../../scripts/verify_indexer_pe_imports.py $exe
+          if ($LASTEXITCODE -ne 0) { throw "Offline indexer PE import gate failed." }
+          New-Item -ItemType Directory -Force 'target/release' | Out-Null
+          Copy-Item -LiteralPath $exe -Destination 'target/release/bsl-indexer.exe' -Force
       - name: Generate Rust third-party notices
         shell: pwsh
         run: |

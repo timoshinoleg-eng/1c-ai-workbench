@@ -164,8 +164,36 @@ including revocation, is in `docs/RELEASE_SIGNING_AND_REVOCATION.md`.
 
 `configs/offline-mvp-release.json` fixes the offline MVP build to the default
 `bsl-indexer` feature set (`indexer_features=[]`, Windows x64 target). Both
-CI and the signed-candidate workflow use
-`cargo build --release --locked -p bsl-indexer --no-default-features`.
+CI and the signed-candidate workflow build with the same explicit target
+(`cargo build --release --locked -p bsl-indexer --no-default-features --target
+x86_64-pc-windows-msvc`) and `RUSTFLAGS="-C target-feature=+crt-static"`.
+The explicit target keeps these flags off host-only build tools. The resulting
+binary must pass the PE import gate (ordinary and delay imports) before it is
+copied to the existing `target/release` artifact path. Publication repeats
+the gate on the signed standalone binary without rebuilding it.
+
+This is a controlled loader-dependency experiment after the independent
+offline Sandbox returned 0xC0000135 at daemon start. The specific missing DLL
+was not confirmed; prior PE binaries import VCRUNTIME140.dll and UCRT API sets.
+The VCRUNTIME import is a non-inbox redistributable dependency; the UCRT
+API sets are normally OS components on Windows 10/11. The gate intentionally
+rejects both as an implementation check for this **static CRT** profile,
+not as a claim that the UCRT is missing. The check covers PE ordinary and
+delay-load descriptors, not arbitrary runtime `LoadLibrary` calls or transitive
+dependencies of Windows system DLLs.
+A successful import gate is not evidence of standalone installation or a
+live query: repeat exact independent Windows acceptance. Do not bundle or
+fetch runtime DLLs silently.
+
+Rust's [linkage reference](https://doc.rust-lang.org/reference/linkage.html)
+documents the static CRT target feature; the
+[Microsoft CRT documentation](https://learn.microsoft.com/en-us/cpp/c-runtime-library/crt-library-features)
+describes static runtime libraries. Static CRT code is not a Cargo package,
+so the existing Cargo-derived notices/SBOM are not a complete record of
+Microsoft runtime components. Before production promotion, verify the applicable
+Microsoft distribution terms, capture the exact toolchain/runtime version
+and any required notices, and plan rebuilds when static CRT security fixes
+ship. CI success alone does not authorize production distribution.
 Optional `enrichment` is not automatically enabled; any future enabled feature
 needs a separately reviewed profile, SBOM, signing, and acceptance cycle.
 
