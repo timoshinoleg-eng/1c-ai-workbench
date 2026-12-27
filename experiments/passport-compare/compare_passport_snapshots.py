@@ -15,6 +15,7 @@ import json
 import os
 import sys
 from collections import defaultdict
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -136,7 +137,12 @@ def _parse_path(path: str) -> dict[str, str] | None:
         parts = parts[2:]
     else:
         owner = ""
-    if len(parts) == 4 and parts[0] == "Documents" and parts[2] == "Ext" and parts[3] in {"ObjectModule.bsl", "ManagerModule.bsl"}:
+    if (
+        len(parts) == 4
+        and parts[0] == "Documents"
+        and parts[2] == "Ext"
+        and parts[3] in {"ObjectModule.bsl", "ManagerModule.bsl"}
+    ):
         document = _identifier(parts[1])
         if document is None:
             return None
@@ -162,8 +168,12 @@ def _claimed_owner(item: dict[str, Any]) -> str | None:
         extension_name = ""
     if owner == "base" and extension_name == "":
         return "base"
-    if owner == "extension" and _identifier(extension_name) is not None:
-        return f"extension:{extension_name}"
+    if owner == "extension" and isinstance(extension_name, str):
+        # The collector emits the canonical prefix; older findings used the
+        # bare name. Both still require exact agreement with the parsed path.
+        name = extension_name.removeprefix("extensions/")
+        if _identifier(name) is not None:
+            return f"extension:{name}"
     return None
 
 
@@ -180,12 +190,30 @@ def _status(block: object) -> str | None:
     return None
 
 
-def _link_verified(link: dict[str, Any]) -> bool:
-    return _status(link.get("text")) == "match" and _status(link.get("files")) == "match" and _status(link.get("owner")) == "match"
+def _link_problem(side: dict[str, Any], prepared: dict[str, Any]) -> str | None:
+    link, item = prepared["link"], prepared["item"]
+    if any(_status(link.get(field)) != "match" for field in ("text", "files", "owner")):
+        return "unverified_link_status"
+    # A status cannot make an impossible citation valid. The upstream
+    # link checker would not emit match for these ranges or quotes.
+    start, end, quote = _line(item.get("line_start")), _line(item.get("line_end")), item.get("quote")
+    if start is None or end is None or start < 1 or end < start or not isinstance(quote, str) or not quote.strip():
+        return "inconsistent_link_evidence"
+    normalized = quote.replace("\r\n", "\n")
+    if "\r" in normalized or ("\r\n" in quote and "\n" in quote.replace("\r\n", "")):
+        return "inconsistent_link_evidence"
+    if end - start + 1 != len(normalized.split("\n")):
+        return "inconsistent_link_evidence"
+    # Historical unbound link-checks can be compared as recorded evidence,
+    # never as bytes. A *bound* manifest missing the cited path contradicts
+    # files.status=match (the real checker would emit not_listed).
+    if side["manifest_binding"] == "bound" and _cited_sha(side, item) is None:
+        return "inconsistent_link_evidence"
+    return None
 
 
 def _citation_path(container: dict[str, Any]) -> object:
-    value = container.get("path", None)
+    value = container.get("path")
     if value is None:
         return None
     if isinstance(value, str):
@@ -368,8 +396,10 @@ def _classify(item: dict[str, Any], link: dict[str, Any], document: str, documen
         handler_proc = item.get("handler_proc")
         module = parsed.get("module")
         unresolved = item.get("handler_resolution") == "unresolved"
-        module_disagrees = isinstance(handler_module, str) and handler_module != "" and (
-            module is None or module.split(".")[-1] != handler_module
+        module_disagrees = (
+            isinstance(handler_module, str)
+            and handler_module != ""
+            and (module is None or module.split(".")[-1] != handler_module)
         )
         procedure_disagrees = isinstance(handler_proc, str) and handler_proc != "" and handler_proc != procedure
         if (
@@ -555,7 +585,9 @@ def _review_row(prepared: dict[str, Any], evidence: dict[str, Any], side_name: s
     row["identity_status"] = prepared["identity_status"]
     row["review_reason"] = reason
     row["semantic_key"] = prepared["key"]
-    row["semantic_id"] = semantic_id(prepared["key"]) if prepared["key"] is not None and prepared["identity_status"] == "unique" else None
+    row["semantic_id"] = (
+        semantic_id(prepared["key"]) if prepared["key"] is not None and prepared["identity_status"] == "unique" else None
+    )
     if prepared["key"] is not None and reason == "ambiguous_key":
         row["semantic_id"] = None
         row["semantic_key"] = None
@@ -643,16 +675,19 @@ def _build(previous: dict[str, Any], current: dict[str, Any]) -> tuple[dict[str,
             right = counts["current"][0]
             left_evidence = prepared_evidence[("previous", left["local_id"])]
             right_evidence = prepared_evidence[("current", right["local_id"])]
-            if not _link_verified(left["link"]) or not _link_verified(right["link"]):
+            link_problem = _link_problem(previous, left) or _link_problem(current, right)
+            if link_problem is not None:
                 row = _blank_row("review_required", "unknown", left["observation_class"])
-                row["review_reason"] = "unverified_link_status"
+                row["review_reason"] = link_problem
                 row["semantic_key"] = left["key"]
                 row["semantic_id"] = semantic_id(left["key"])
                 row["previous"] = _pointer(left, left_evidence)
                 row["current"] = _pointer(right, right_evidence)
                 rows.append(row)
                 continue
-            delta = sorted(key for key in set(left_evidence) | set(right_evidence) if left_evidence.get(key) != right_evidence.get(key))
+            delta = sorted(
+                key for key in set(left_evidence) | set(right_evidence) if left_evidence.get(key) != right_evidence.get(key)
+            )
             disposition = "matched_unchanged_evidence" if not delta else "matched_changed_evidence"
             row = _blank_row(disposition, "recorded_pair", left["observation_class"])
             row["semantic_key"] = left["key"]
@@ -660,7 +695,9 @@ def _build(previous: dict[str, Any], current: dict[str, Any]) -> tuple[dict[str,
             row["previous"] = _pointer(left, left_evidence)
             row["current"] = _pointer(right, right_evidence)
             row["evidence_delta"] = delta
-            row["file_bytes_compared"] = _cited_sha(previous, left["item"]) is not None and _cited_sha(current, right["item"]) is not None
+            row["file_bytes_compared"] = (
+                _cited_sha(previous, left["item"]) is not None and _cited_sha(current, right["item"]) is not None
+            )
             rows.append(row)
             continue
         if len(counts["previous"]) > 1 or len(counts["current"]) > 1:
@@ -673,8 +710,9 @@ def _build(previous: dict[str, Any], current: dict[str, Any]) -> tuple[dict[str,
         prepared = counts[side_name][0]
         other = evidence_by_side[other_name]
         evidence = prepared_evidence[(side_name, prepared["local_id"])]
-        if not _link_verified(prepared["link"]):
-            rows.append(_review_row(prepared, evidence, side_name, "unverified_link_status"))
+        link_problem = _link_problem(evidence_by_side[side_name], prepared)
+        if link_problem is not None:
+            rows.append(_review_row(prepared, evidence, side_name, link_problem))
             continue
         if any(_overlaps(candidate["partial"], prepared["key"]) for candidate in unkeyed[other_name]):
             rows.append(_review_row(prepared, evidence, side_name, "possible_unkeyed_counterpart"))
@@ -717,7 +755,7 @@ def _report_shell(previous: dict[str, Any], current: dict[str, Any], problem: st
         "auto_confirmed": 0,
         "code_deletion_asserted": False,
         "configuration_absence_unknown": True,
-        "counts": {name: 0 for name in DISPOSITION_ORDER},
+        "counts": dict.fromkeys(DISPOSITION_ORDER, 0),
         "decisions_carried": False,
         "deletion_asserted": False,
         "document": document,
@@ -753,11 +791,13 @@ def _render(report: dict[str, Any]) -> str:
         lines.append(f"- SHA-256 {side_name} findings: {inputs['findings_sha256']}")
         lines.append(f"- SHA-256 {side_name} link-check: {inputs['link_check_sha256']}")
         lines.append(f"- SHA-256 {side_name} citation-files: {inputs['citation_files_sha256']}")
-    lines.extend([
-        "",
-        "Отсутствие наблюдения в записанной выдаче не утверждается как удаление кода или движения.",
-        "",
-    ])
+    lines.extend(
+        [
+            "",
+            "Отсутствие наблюдения в записанной выдаче не утверждается как удаление кода или движения.",
+            "",
+        ]
+    )
     for row in report["rows"]:
         previous = (row["previous"] or {}).get("local_id")
         current = (row["current"] or {}).get("local_id")
@@ -786,27 +826,29 @@ def _write_exclusive(path: Path, data: bytes) -> None:
             view = view[written:]
     except Exception:
         os.close(descriptor)
-        try:
+        with suppress(FileNotFoundError):
             os.unlink(path)
-        except FileNotFoundError:
-            pass
         raise
     os.close(descriptor)
 
 
 def _cleanup(directory: Path, paths: list[Path]) -> None:
     for path in paths:
-        try:
+        with suppress(FileNotFoundError):
             os.unlink(path)
-        except FileNotFoundError:
-            pass
-    try:
+    with suppress(OSError):
         os.rmdir(directory)
-    except OSError:
-        pass
 
 
-def execute(previous_findings: Path, previous_link: Path, previous_manifest: Path, current_findings: Path, current_link: Path, current_manifest: Path, output_dir: Path) -> int:
+def execute(
+    previous_findings: Path,
+    previous_link: Path,
+    previous_manifest: Path,
+    current_findings: Path,
+    current_link: Path,
+    current_manifest: Path,
+    output_dir: Path,
+) -> int:
     previous = _load_side(previous_findings, previous_link, previous_manifest)
     current = _load_side(current_findings, current_link, current_manifest)
     report, code = _build(previous, current)
