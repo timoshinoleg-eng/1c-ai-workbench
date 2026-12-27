@@ -141,17 +141,28 @@ pub fn parse_exchange_plan_content_xml(content: &str) -> Result<Vec<String>> {
 
 // ── Определяемые типы: <Type><v8:Type>cfg:CatalogRef.X</v8:Type> ───────────
 
-/// Распарсить XML определяемого типа → ссылочные цели (через `classify_type`),
-/// дедуплицированные и отсортированные. `bool` — `is_universal` цели.
-/// Контейнер `<Type>` отличается от элементов `<v8:Type>` по сырому имени
-/// (как в `object_attributes`): `raw == "Type"` vs `raw.ends_with(":Type")`.
-pub fn parse_defined_type_targets_xml(content: &str) -> Result<Vec<(String, bool)>> {
+/// Один член определяемого типа с сохранением полной идентичности типа.
+/// `type_name` — как в XML (`cfg:DocumentObject.X`, `cfg:DocumentRef.X`,
+/// `cfg:DefinedType.Y`, примитив); Object и Ref не сливаются.
+/// `via_type_set` — член задан через `<v8:TypeSet>` (вложенный DefinedType).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefinedTypeMember {
+    pub type_name: String,
+    pub via_type_set: bool,
+}
+
+/// Распарсить XML определяемого типа → все члены `<Type>` без потерь:
+/// прямые `<v8:Type>` и вложенные `<v8:TypeSet>` (раньше TypeSet терялся).
+/// Порядок XML сохраняется, дубли не схлопываются здесь (это делает резолвер
+/// с диагностикой). Контейнер `<Type>` отличается от элементов по сырому
+/// имени: `raw == "Type"` vs `raw.ends_with(":Type")` / `":TypeSet"`.
+pub fn parse_defined_type_members_xml(content: &str) -> Result<Vec<DefinedTypeMember>> {
     let mut reader = Reader::from_str(content);
     reader.config_mut().trim_text(true);
     let mut buf = Vec::new();
-    let mut raw_types: Vec<String> = Vec::new();
+    let mut members: Vec<DefinedTypeMember> = Vec::new();
     let mut in_type = false;
-    let mut expect_value = false;
+    let mut expect: Option<bool> = None; // Some(via_type_set)
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -159,18 +170,22 @@ pub fn parse_defined_type_targets_xml(content: &str) -> Result<Vec<(String, bool
                 let raw = String::from_utf8_lossy(e.name().as_ref()).into_owned();
                 if raw == "Type" {
                     in_type = true;
+                } else if in_type && raw.ends_with(":TypeSet") {
+                    expect = Some(true);
                 } else if in_type && raw.ends_with(":Type") {
-                    expect_value = true;
+                    expect = Some(false);
                 }
             }
             Ok(Event::Text(t)) => {
-                if expect_value {
+                if let Some(via_type_set) = expect.take() {
                     let txt = t.unescape().map(|s| s.into_owned()).unwrap_or_default();
                     let txt = txt.trim().to_string();
                     if !txt.is_empty() {
-                        raw_types.push(txt);
+                        members.push(DefinedTypeMember {
+                            type_name: txt,
+                            via_type_set,
+                        });
                     }
-                    expect_value = false;
                 }
             }
             Ok(Event::End(e)) => {
@@ -190,12 +205,39 @@ pub fn parse_defined_type_targets_xml(content: &str) -> Result<Vec<(String, bool
         }
         buf.clear();
     }
+    Ok(members)
+}
 
-    let mut targets: Vec<(String, bool)> =
-        raw_types.iter().filter_map(|t| classify_type(t)).collect();
+/// Распарсить XML определяемого типа → ссылочные цели для `data_links`
+/// (через `classify_type`), дедуплицированные и отсортированные.
+/// `bool` — `is_universal` цели. Вложенные TypeSet/DefinedType теперь
+/// дают цель `*DefinedType.<Имя>`; Object-члены (`DocumentObject.X`)
+/// классифицируются в объектную цель, а не теряются (classify_type сам
+/// ориентирован на Ref и Object не понимает).
+pub fn parse_defined_type_targets_xml(content: &str) -> Result<Vec<(String, bool)>> {
+    let members = parse_defined_type_members_xml(content)?;
+    let mut targets: Vec<(String, bool)> = members
+        .iter()
+        .filter_map(|m| classify_defined_member(&m.type_name))
+        .collect();
     targets.sort();
     targets.dedup();
     Ok(targets)
+}
+
+/// Классификация члена DefinedType для data_links: сначала штатный
+/// classify_type (Ref/AnyRef/DefinedType), затем Object-форма.
+fn classify_defined_member(s: &str) -> Option<(String, bool)> {
+    if let Some(t) = classify_type(s) {
+        return Some(t);
+    }
+    let rest = s.trim().strip_prefix("cfg:")?;
+    let (kind_object, name) = rest.split_once('.')?;
+    let kind = kind_object.strip_suffix("Object")?;
+    if kind.is_empty() || name.is_empty() {
+        return None;
+    }
+    Some((format!("{}.{}", kind, name), false))
 }
 
 // ── Функциональные опции: <Location>InformationRegister.X.Resource.Y ───────
@@ -400,6 +442,13 @@ pub fn parse_defined_type_targets_file(path: &Path) -> Result<Vec<(String, bool)
     }
 }
 
+pub fn parse_defined_type_members_file(path: &Path) -> Result<Vec<DefinedTypeMember>> {
+    match read_to_string_opt(path)? {
+        Some(c) => parse_defined_type_members_xml(&c),
+        None => Ok(Vec::new()),
+    }
+}
+
 pub fn parse_functional_option_location_file(path: &Path) -> Result<Option<(String, String)>> {
     match read_to_string_opt(path)? {
         Some(c) => parse_functional_option_location_xml(&c),
@@ -588,6 +637,30 @@ mod tests {
                 ("Enum.ВидыДат".to_string(), false),
             ]
         );
+    }
+
+    #[test]
+    fn defined_type_members_keep_nested_type_set_and_object_identity() {
+        let xml = r#"<?xml version="1.0"?>
+<MetaDataObject xmlns:v8="c"><DefinedType><Properties><Name>ДокументыПродажи</Name>
+<Type>
+  <v8:Type>cfg:DocumentObject.ЗаказКлиента</v8:Type>
+  <v8:Type>cfg:DocumentRef.РеализацияТоваровУслуг</v8:Type>
+  <v8:TypeSet>cfg:DefinedType.ВложенныйТип</v8:TypeSet>
+  <v8:Type>cfg:DefinedType.ПрямойВложенный</v8:Type>
+</Type></Properties></DefinedType></MetaDataObject>"#;
+        let m = parse_defined_type_members_xml(xml).unwrap();
+        assert_eq!(m.len(), 4);
+        assert_eq!(m[0].type_name, "cfg:DocumentObject.ЗаказКлиента");
+        assert!(!m[0].via_type_set);
+        assert_eq!(m[2].type_name, "cfg:DefinedType.ВложенныйТип");
+        assert!(m[2].via_type_set);
+        // data_links-цели: Object не теряется, вложенные дают *DefinedType.
+        let t = parse_defined_type_targets_xml(xml).unwrap();
+        assert!(t.contains(&("Document.ЗаказКлиента".to_string(), false)));
+        assert!(t.contains(&("Document.РеализацияТоваровУслуг".to_string(), false)));
+        assert!(t.contains(&("*DefinedType.ВложенныйТип".to_string(), true)));
+        assert!(t.contains(&("*DefinedType.ПрямойВложенный".to_string(), true)));
     }
 
     #[test]

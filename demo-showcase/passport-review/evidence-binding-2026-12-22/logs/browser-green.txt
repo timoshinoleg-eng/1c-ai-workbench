@@ -1,0 +1,5 @@
+
+> workbench-desktop-offline-review@0.0.0 test:browser
+> node tests/review-browser.js
+
+PASS browser: bound pair, legacy, altered/reordered/mixed runs, invalid/unavailable SHA-256, ambiguous owner, draft subscription, UTF-8, LF/CRLF, keyboard, clipboard fallback, offline, 900×640

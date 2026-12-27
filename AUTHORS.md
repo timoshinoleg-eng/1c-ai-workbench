@@ -19,6 +19,8 @@ community. In particular:
 - **1c-syntax** team for BSL Language Server and the BSL tooling ecosystem.
 - **Nikolay Shirokov** for the `cc-1c-skills` reference project, which informed
   the design of the skills-bridge.
+- **Regsorm** for `code-index-mcp` ([upstream](https://github.com/Regsorm/code-index-mcp)),
+  the MIT-licensed indexer vendored at `v0.45.0` and locally adapted.
 - **EvilBeaver** for OneScript, the de-facto automation runtime in the
   1C ecosystem.
 - **Pr-Mex** and the Vanessa-Automation team for BDD methodology and tooling.

@@ -1,0 +1,10 @@
+{
+  "schema": "1c-document-passport-citation-files",
+  "schema_version": 1,
+  "snapshot_id": "synthetic-prihod-2026-12-20",
+  "files": {
+    "Documents/ПриходТовара/Ext/ObjectModule.bsl": "6733a5599e130edf4608393ceab4d685e38277339161e329327a879f143c8b21",
+    "Documents/ПриходТовара.xml": "f86fd3886edf0bc0aa740aa4a9084c4965ec02fb1ea75c2f5655be7664ab42d2",
+    "extensions/Расш_Склад/Documents/ПриходТовара/Ext/ObjectModule.bsl": "3b5c3f1416229469f9d3ab01cee689dfbb154cb09f6834cf13f387edb8fee879"
+  }
+}

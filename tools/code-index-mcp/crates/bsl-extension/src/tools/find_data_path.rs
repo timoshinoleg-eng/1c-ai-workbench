@@ -196,10 +196,19 @@ impl IndexTool for FindDataPathTool {
                     cur = prev;
                 }
                 edges.reverse();
-                json!({ "from": from, "to": to, "found": true, "path": edges })
+                // data_links has no edge-owner provenance. Counts from forms
+                // or subscriptions cannot prove a data path belongs to one owner.
+                // Preserve the path as a candidate; do not certify completeness.
+                json!({ "from": from, "to": to, "found": true, "path": edges,
+                        "complete": false,
+                        "warnings": ["data_links не хранит владельца: принадлежность рёбер не доказана"] })
             } else {
+                // Отсутствие пути на неполном/устаревшем индексе не сертифицируется:
+                // та же честность, что в ветке found=true.
                 json!({
                     "from": from, "to": to, "found": false, "path": [], "max_depth": max_depth,
+                    "complete": false,
+                    "warnings": ["data_links не хранит владельца: отсутствие пути не доказано"],
                 })
             };
             crate::tools::wrap_with_meta("find_data_path", result_value, Vec::new())

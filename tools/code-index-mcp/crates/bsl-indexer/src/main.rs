@@ -39,7 +39,7 @@ fn build_registry() -> ProcessorRegistry {
 /// Делаем это через простой match по argv[1], чтобы не размывать публичную
 /// CLI-обёртку core 1С-специфичной командой `enrich` (она имеет смысл только
 /// при сборке с feature `enrichment` или приватной сборке `bsl-indexer`).
-const BSL_SUBCOMMANDS: &[&str] = &["enrich"];
+const BSL_SUBCOMMANDS: &[&str] = &["enrich", "audit-intercepts"];
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -56,6 +56,7 @@ async fn main() -> anyhow::Result<()> {
             let rest: Vec<String> = argv[2..].to_vec();
             return match sub.as_str() {
                 "enrich" => bsl_extension::enrichment::run_cli(rest).await,
+                "audit-intercepts" => bsl_extension::intercept_audit::run_cli(rest),
                 _ => unreachable!("BSL_SUBCOMMANDS должен покрывать ветки match"),
             };
         }
