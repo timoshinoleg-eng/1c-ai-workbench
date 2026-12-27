@@ -86,7 +86,6 @@ export interface ServerTestResult {
 }
 
 export interface LlmConfig {
-  apiKey?: string;
   baseUrl?: string;
   model?: string;
 }

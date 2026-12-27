@@ -12,15 +12,14 @@
 
 ## Статус
 
-Проект готов для локальных read-only сценариев и контролируемых пилотов.
+Проект развивается как локальный read-only стенд. Кандидат, подтверждённый тестами CI, не равен подписанному клиентскому релизу или принятому платному пилоту.
 
-| Проверка | Текущий результат |
+| Контур | Граница |
 | --- | --- |
-| Healthcheck | `6/6 Ready` |
-| Python test suite | `68 passed` in Linux CI preflight |
-| E2E smoke | `PASS 8 / FAIL 0 / SKIP 1` |
-| Rust indexer | `bsl-indexer.exe`, 25.6 MB |
-| Release model | signed candidate → clean Windows verification → publish verified artifact |
+| CI | Проверять результат по точному commit/tree и относящемуся к ним workflow. |
+| Независимая Windows-приёмка | Отдельный тест точного пакета в чистом офлайн-окружении. |
+| Реальная 1С и benchmark | Не следуют из синтетического теста или успешного CI. |
+| Production | Signed candidate, независимая проверка и публикация тех же файлов. |
 
 Публичный production-release проходит отдельный двухфазный signed-candidate процесс. Контракт выпуска описан в [docs/RELEASE_CONTRACT_V1.md](docs/RELEASE_CONTRACT_V1.md).
 
@@ -87,17 +86,27 @@ MCP client
 - Windows 10/11;
 - PowerShell 5.1+;
 - Git for Windows;
-- Python 3.10+;
+- Python 3.10+ для исходной разработки; установленный офлайн-пакет требует отдельно одобренный CPython 3.11 x64;
 - XML-выгрузка конфигурации 1С;
 - подписанный release artifact с prebuilt `bsl-indexer.exe` либо Rust toolchain для локальной сборки.
 
 ### Установка и проверка
 
+Для установленного офлайн-пакета начните с [START_HERE.md](START_HERE.md) и
+[руководства Windows installer](docs/WINDOWS_EXE_INSTALLER.md).
+Обычный ярлык открывает папку установки. Инструкция в ней называется
+`START_HERE.md` (не `START_HERE.ps1`). Свежая установка через CPython
+предусмотрена отдельно; не меняйте политику исполнения и не обходите контроль
+приложений. Если политика предприятия запрещает PowerShell-скрипты, следующий
+раздел не запускайте; обновление и PowerShell-меню требуют разрешённой среды.
+
+Для разработчика в среде, где уже разрешено выполнение этих скриптов:
+
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 cd <workbench-root>
 
-.\scripts\setup.ps1
+# Подставьте SHA-256 из независимо проверенного манифеста/записи сборки.
+.\scripts\setup.ps1 -IndexerSha256 '<approved-sha256>'
 .\scripts\16_check_skills_bridge.ps1
 .\scripts\17_check_ibcmd_bridge.ps1
 .\scripts\18_check_prompt_gallery.ps1
@@ -106,13 +115,13 @@ cd <workbench-root>
 .\scripts\22_run_e2e_smoke.ps1 -DumpRoot "C:\1c-ai-client\dump" -SkipIndex
 ```
 
-После первичной настройки можно использовать интерактивный launcher:
+После первичной настройки в разрешённой для PowerShell среде можно использовать интерактивный launcher:
 
 ```powershell
 .\START_HERE.ps1
 ```
 
-`scripts/setup.ps1` создаёт `.venv`, устанавливает зависимости bridge-серверов и принимает только зафиксированную версию `code-index 0.45.0`. Автозагрузка разрешена только при явных `-ReleaseTag` и `-IndexerSha256`; отсутствие pin приводит к fail-closed поведению.
+`scripts/setup.ps1` создаёт `.venv`, устанавливает зависимости bridge-серверов и принимает только зафиксированную версию `code-index 0.45.0`. Как существующий, так и скачанный индексатор сверяется с независимо утверждённым `-IndexerSha256` до запуска, включая `--version`. Без pin или при несовпадении setup останавливается; несовпавший файл не удаляется и не заменяется. Если индексатора нет, автозагрузка дополнительно требует явного `-ReleaseTag`. Online-пункт 1 launcher запрашивает эти значения; для офлайн-установки используйте пункт 12. `-SkipBinaryDownload` без pin/tag в online-режиме предназначен только для подготовки Python: индексатор не проверяется и не запускается.
 
 ## MCP-серверы
 
@@ -222,6 +231,28 @@ Workflow находится в `.gitverse/workflows/cloudru-ci.yml`.
 - named support.
 
 Подробнее: [docs/COMMERCIAL.md](docs/COMMERCIAL.md).
+
+## Сводка пилотного журнала
+
+Синтетический пример, не прогон на 1С (`NOT_RUN`):
+
+```bash
+python scripts/29_score_pilot_journal.py --journal tests/fixtures/pilot-journal/synthetic-honest-pass.json
+```
+
+Правила подсчёта: [docs/PILOT_JOURNAL_SCORE.md](docs/PILOT_JOURNAL_SCORE.md).
+
+Сбор журнала в PowerShell. Манифест реального прогона передаётся явно; синтетический файл подставлять вместо него нельзя. Без `--manifest` агрегатор по-прежнему читает только зафиксированный синтетический манифест.
+
+```powershell
+python scripts\30_collect_pilot_journal.py --manifest path\to\manifest.json --template .\pilot-journal.csv
+python scripts\30_collect_pilot_journal.py --manifest path\to\manifest.json --edt-template .\pilot-edt.csv
+python scripts\30_collect_pilot_journal.py --manifest path\to\manifest.json --csv .\pilot-journal.csv --status
+python scripts\30_collect_pilot_journal.py --manifest path\to\manifest.json --csv .\pilot-journal.csv --export .\pilot-journal.json --run-id 2026-12-24-hp-01
+python scripts\29_score_pilot_journal.py --journal .\pilot-journal.json --manifest path\to\manifest.json
+```
+
+Порядок реального прогона на HP, чтобы 30% не возникли из памяти оператора или пропущенной сверки: [docs/PILOT_HP_RUN.md](docs/PILOT_HP_RUN.md).
 
 ## Демо
 

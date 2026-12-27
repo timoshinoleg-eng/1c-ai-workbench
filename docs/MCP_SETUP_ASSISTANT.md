@@ -26,15 +26,11 @@ C:\1c-ai-workbench\generated\reports\readiness-report.html
 - Проверка:
 
 ```powershell
-cd C:\1c-ai-workbench
+cd <каталог workbench>
 opencode mcp list
 ```
 
-Ожидаемо:
-
-```text
-1c-code-index connected
-```
+`connected` означает только, что процесс `1c-code-index` запустился. Это проверка одного сервера, не полная установка. Штатный запуск клиента и локальный тест на публичной фикстуре описаны раздельно в `docs\OPENCODE_SETUP_RU.md`. Если индекса нет, демон остановлен или тот же `CODE_INDEX_HOME` уже занят, в ответе должна быть причина и следующий шаг.
 
 ### Внешний MCP-клиент
 

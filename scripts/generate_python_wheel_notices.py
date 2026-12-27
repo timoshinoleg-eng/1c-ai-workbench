@@ -36,6 +36,7 @@ KNOWN_LICENSES = (
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Inventory licenses embedded in a Python wheelhouse.")
     parser.add_argument("wheelhouse", type=Path)
+    parser.add_argument("--lock", type=Path, default=None, help="Requirements lock file whose SHA-256 binds this inventory")
     return parser.parse_args()
 
 
@@ -133,9 +134,17 @@ def main() -> int:
             print(f"[LICENSE ERROR] {error}", file=sys.stderr)
         return 1
 
+    lock_sha256 = None
+    if args.lock is not None:
+        try:
+            lock_sha256 = hashlib.sha256(args.lock.read_bytes()).hexdigest()
+        except OSError as exc:
+            print(f"[LICENSE ERROR] Cannot read lock file {args.lock}: {exc}", file=sys.stderr)
+            return 1
     inventory = {
         "schema_version": 1,
         "policy": "License evidence present; GPL-family dependencies denied pending manual legal review.",
+        "source_lock_sha256": lock_sha256,
         "wheel_count": len(records),
         "packages": records,
     }

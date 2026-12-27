@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "provider": "deepseek",
+  "cloud_mode": false,
+  "wire": "openai_chat_tools",
+  "chat_base_url": "https://api.deepseek.com",
+  "model": "deepseek-flash",
+  "secret_env": "DEEPSEEK_API_KEY",
+  "thinking": "disabled",
+  "allowed_tools": ["read_fixture_line"],
+  "contracts": [
+    "https://api-docs.deepseek.com/",
+    "https://api-docs.deepseek.com/guides/tool_calls/",
+    "https://api-docs.deepseek.com/api/create-chat-completion/"
+  ]
+}

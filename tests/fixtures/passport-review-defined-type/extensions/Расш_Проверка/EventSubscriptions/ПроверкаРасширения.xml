@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns:v8="http://v8.1c.ru/8.3/data/core">
+  <EventSubscription uuid="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbb103">
+    <Properties>
+      <Name>ПроверкаРасширения</Name>
+      <Source>
+        <Type><v8:TypeSet>cfg:DefinedType.РасширяемыйПроверяемыйДокумент</v8:TypeSet></Type>
+      </Source>
+      <Event>Posting</Event>
+      <Handler>ПроверкаРасширения.ОбработчикРасширения</Handler>
+    </Properties>
+  </EventSubscription>
+</MetaDataObject>

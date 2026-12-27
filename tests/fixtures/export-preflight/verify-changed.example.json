@@ -1,0 +1,55 @@
+{
+  "schema": "1c-export-preflight-report",
+  "schema_version": 1,
+  "operation": "verify",
+  "status": "snapshot_changed",
+  "completeness_confirmed": false,
+  "format": "1c-designer-xml-hierarchical",
+  "baseline_status": "ok",
+  "baseline_declaration_sha256": "ab288a944e99ea001377a5a77811b61980c04bcf9d03f430f56daf8400125844",
+  "baseline_manifest_sha256": "d0368fff7645540a007feb740a0579bf2e67f4992a220c9ee2f522cb01478b9a",
+  "current_manifest_sha256": "ff65ff14614f0f30bb423de668e15df50eb53471a3dac9626bb81d65a2d31a63",
+  "file_count": 3,
+  "changes": {
+    "added": [
+      "CommonModules/Общий/Ext/New.bsl"
+    ],
+    "removed": [
+      "CommonModules/Общий/Ext/Module.bsl"
+    ],
+    "modified": [
+      "Configuration.xml"
+    ]
+  },
+  "issues": [],
+  "current_manifest": {
+    "schema": "1c-export-file-manifest",
+    "schema_version": 1,
+    "files": [
+      {
+        "path": "CommonModules/Общий/Ext/New.bsl",
+        "size": 15,
+        "sha256": "6f40b00668ccc887da40ddb79e94a8d49b67e8c70b929e85e04041f0f0e257e9"
+      },
+      {
+        "path": "Configuration.xml",
+        "size": 171,
+        "sha256": "6554cef2b84485bdc9c025d1e8235ac4aae87f7b7ea8cc09a3afd026805f7afa"
+      },
+      {
+        "path": "extensions/Расш_Склад/Configuration.xml",
+        "size": 137,
+        "sha256": "9ba511d3144127c4f77beedbac96dd8a6f0b0ca5382ebb74c9e081e22e2eb38f"
+      }
+    ],
+    "file_count": 3,
+    "sha256": "ff65ff14614f0f30bb423de668e15df50eb53471a3dac9626bb81d65a2d31a63",
+    "canonicalization": "UTF-8 JSON; sort_keys=true; separators=(',', ':'); paths sorted; file SHA-256 over original bytes"
+  },
+  "evidence_limits": {
+    "sha256": "SHA-256 доказывает только тождество учтённых исходных байтов; это не доказательство истинности метаданных, свежести или полноты выгрузки.",
+    "extensions": "Активность расширений остаётся декларацией оператора из capture; verify её не проверяет и не повышает доверие.",
+    "versions": "Версии не сверяются с живой базой или метаданными при повторной проверке.",
+    "format": "EDT, DT, CF и CFE не поддерживаются; содержимое BSL не анализируется и в отчёт не включается."
+  }
+}
