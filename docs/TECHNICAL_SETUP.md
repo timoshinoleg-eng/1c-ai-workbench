@@ -13,7 +13,7 @@ A local MVP stand for asking an MCP-capable AI client questions about a 1C confi
 - Windows 10/11.
 - PowerShell 5.1+.
 - Git for Windows.
-- Python 3.10+.
+- Python 3.10+ for source development; separately approved CPython 3.11 x64 for the installed offline package.
 - GitHub Releases access for `scripts\setup.ps1` to download the prebuilt
   Windows `bsl-indexer.exe`, or an already unpacked partner/release ZIP.
 - A 1C configuration dump in `C:\1c-ai-client\dump`.
@@ -32,10 +32,17 @@ Use a copy/export only. Do not point 1C AI Dev Workbench at a live 1C database. 
 
 ## 4. Run scripts in order
 
-Open PowerShell:
+The commands below apply to a developer environment where execution of these
+PowerShell scripts is already permitted. Do not alter execution policy or
+application-control restrictions. For a fresh installed offline package,
+including a Restricted environment where CPython and the approved binary are
+permitted, use the separate native entry documented in
+[Windows EXE Installer](WINDOWS_EXE_INSTALLER.md). It does not enable the
+PowerShell menu or support upgrade/recovery.
+
+Open an approved PowerShell console:
 
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 cd <workbench-root>
 .\scripts\setup.ps1 -IndexerSha256 '<approved-sha256>'
 .\scripts\01_check_env.ps1

@@ -7,8 +7,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 UI_FOLDER = r"prototypes\workbench-desktop"
@@ -39,7 +39,54 @@ class InstallerOfflineContract(unittest.TestCase):
         parent = {"PSModulePath": "incompatible-parent-path", "PATH": "preserved"}
         with patch.dict(os.environ, parent, clear=True):
             self.assertEqual(windows_powershell_test_env(), {"PATH": "preserved"})
-            self.assertEqual(os.environ["PSModulePath"], parent["PSModulePath"])
+            self.assertEqual(os.environ["PSModulePath"], parent["PSModulePath"])  # noqa: SIM112 - intentionally mixed-case
+
+    def test_default_installed_shortcuts_open_passive_guide_without_policy_override(self):
+        iss = read("installer/1c-ai-workbench.iss")
+        icons = iss.split("[Icons]", 1)[1].split("[Run]", 1)[0]
+        run = iss.split("[Run]", 1)[1].split("[UninstallDelete]", 1)[0]
+        for section in (icons, run):
+            self.assertNotRegex(section, r"(?i)-ExecutionPolicy\b|Unblock-File|Set-ExecutionPolicy")
+        for name in (r"{group}\1C AI Workbench", r"{autodesktop}\1C AI Workbench"):
+            line = next(line for line in icons.splitlines() if line.startswith(f'Name: "{name}";'))
+            self.assertIn(r"{sys}\notepad.exe", line)
+            self.assertIn(r"{app}\START_HERE.md", line)
+        self.assertIn(r"{sys}\notepad.exe", run)
+        self.assertIn(r"{app}\START_HERE.md", run)
+        self.assertNotIn("START_HERE.ps1", run)
+        self.assertIn("skipifsilent unchecked", run)
+        menus = [line for line in icons.splitlines() if "START_HERE.ps1" in line]
+        self.assertEqual(1, len(menus))
+        self.assertIn("approved policy", menus[0])
+        self.assertIn("-NoProfile -File", menus[0])
+
+    def test_first_launch_guides_do_not_request_execution_policy_changes(self):
+        for path in (
+            "README.md",
+            "START_HERE.md",
+            "docs/TECHNICAL_SETUP.md",
+            "docs/TROUBLESHOOTING_WINDOWS.md",
+            "docs/WINDOWS_EXE_INSTALLER.md",
+        ):
+            with self.subTest(path=path):
+                text = read(path)
+                self.assertNotRegex(text, r"(?im)^\s*(?:Set-ExecutionPolicy|Unblock-File)\b")
+                self.assertNotRegex(text, r"(?i)-ExecutionPolicy\s+Bypass")
+        start = read("START_HERE.md")
+        self.assertIn("Restricted", start)
+        self.assertIn("setup_offline_fresh.py", start)
+        self.assertIn("WINDOWS_EXE_INSTALLER.md", start)
+
+    def test_passive_guide_is_required_and_verified_in_the_installer(self):
+        required = ("START_HERE.md", r"docs\WINDOWS_EXE_INSTALLER.md")
+        build = read("scripts/19_build_windows_installer.ps1")
+        smoke = read("scripts/24_test_windows_installer.ps1")
+        for guide in required:
+            self.assertIn(f'"{guide}"', build)
+            self.assertIn(f'"{guide}"', smoke)
+        self.assertIn("Installed first-launch guide SHA256 mismatch", smoke)
+        self.assertIn("Get-FileHash -LiteralPath $sourceGuide", smoke)
+        self.assertIn("Get-FileHash -LiteralPath $installedGuide", smoke)
 
     def test_runtime_ui_is_explicit_and_complete(self):
         iss = read("installer/1c-ai-workbench.iss")
@@ -185,7 +232,13 @@ class InstallerOfflineContract(unittest.TestCase):
         menu = launcher.split('Read-Host "Choose item"', 1)[1]
         self.assertLess(menu.index("Assert-LauncherRuntimeSettled"), menu.index("switch ($choice)"))
         ignores = read(".gitignore")
-        for pattern in ("/.venv-backup-*/", "/.venv-failed-*/", "/.setup-runtime.lock", "/.setup-runtime-*.json", "/.setup-runtime.pending.json"):
+        for pattern in (
+            "/.venv-backup-*/",
+            "/.venv-failed-*/",
+            "/.setup-runtime.lock",
+            "/.setup-runtime-*.json",
+            "/.setup-runtime.pending.json",
+        ):
             self.assertIn(pattern, ignores)
 
     @unittest.skipUnless(
@@ -206,9 +259,16 @@ class InstallerOfflineContract(unittest.TestCase):
             journal.write_bytes(original)
             result = subprocess.run(
                 [
-                    "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-File",
-                    str(ROOT / "START_HERE.ps1"), "-WorkbenchRoot", str(root),
-                    "-DumpPath", str(root / "dump"),
+                    "powershell.exe",
+                    "-NoLogo",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-File",
+                    str(ROOT / "START_HERE.ps1"),
+                    "-WorkbenchRoot",
+                    str(root),
+                    "-DumpPath",
+                    str(root / "dump"),
                 ],
                 capture_output=True,
                 text=True,

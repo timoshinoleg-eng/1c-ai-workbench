@@ -12,15 +12,14 @@
 
 ## Статус
 
-Проект готов для локальных read-only сценариев и контролируемых пилотов.
+Проект развивается как локальный read-only стенд. Кандидат, подтверждённый тестами CI, не равен подписанному клиентскому релизу или принятому платному пилоту.
 
-| Проверка | Текущий результат |
+| Контур | Граница |
 | --- | --- |
-| Healthcheck | `6/6 Ready` |
-| Python test suite | `68 passed` in Linux CI preflight |
-| E2E smoke | `PASS 8 / FAIL 0 / SKIP 1` |
-| Rust indexer | `bsl-indexer.exe`, 25.6 MB |
-| Release model | signed candidate → clean Windows verification → publish verified artifact |
+| CI | Проверять результат по точному commit/tree и относящемуся к ним workflow. |
+| Независимая Windows-приёмка | Отдельный тест точного пакета в чистом офлайн-окружении. |
+| Реальная 1С и benchmark | Не следуют из синтетического теста или успешного CI. |
+| Production | Signed candidate, независимая проверка и публикация тех же файлов. |
 
 Публичный production-release проходит отдельный двухфазный signed-candidate процесс. Контракт выпуска описан в [docs/RELEASE_CONTRACT_V1.md](docs/RELEASE_CONTRACT_V1.md).
 
@@ -87,14 +86,22 @@ MCP client
 - Windows 10/11;
 - PowerShell 5.1+;
 - Git for Windows;
-- Python 3.10+;
+- Python 3.10+ для исходной разработки; установленный офлайн-пакет требует отдельно одобренный CPython 3.11 x64;
 - XML-выгрузка конфигурации 1С;
 - подписанный release artifact с prebuilt `bsl-indexer.exe` либо Rust toolchain для локальной сборки.
 
 ### Установка и проверка
 
+Для установленного офлайн-пакета начните с [START_HERE.md](START_HERE.md) и
+[руководства Windows installer](docs/WINDOWS_EXE_INSTALLER.md).
+Обычный ярлык открывает инструкцию. Свежая установка через CPython
+предусмотрена отдельно; не меняйте политику исполнения и не обходите контроль
+приложений. Если политика предприятия запрещает PowerShell-скрипты, следующий
+раздел не запускайте; обновление и PowerShell-меню требуют разрешённой среды.
+
+Для разработчика в среде, где уже разрешено выполнение этих скриптов:
+
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 cd <workbench-root>
 
 # Подставьте SHA-256 из независимо проверенного манифеста/записи сборки.
@@ -107,7 +114,7 @@ cd <workbench-root>
 .\scripts\22_run_e2e_smoke.ps1 -DumpRoot "C:\1c-ai-client\dump" -SkipIndex
 ```
 
-После первичной настройки можно использовать интерактивный launcher:
+После первичной настройки в разрешённой для PowerShell среде можно использовать интерактивный launcher:
 
 ```powershell
 .\START_HERE.ps1

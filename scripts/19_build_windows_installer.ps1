@@ -143,6 +143,8 @@ $releaseEvidenceNames = @(
 )
 $requiredInstallerFiles = @(
   "README.md",
+  "START_HERE.md",
+  "docs\WINDOWS_EXE_INSTALLER.md",
   "AUTHORS.md",
   "LICENSE",
   "NOTICE",

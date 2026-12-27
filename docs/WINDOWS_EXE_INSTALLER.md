@@ -20,6 +20,16 @@ $approvedIndexerSha256 = '<64 hex digits from verified build/release>'
 .\scripts\setup.ps1 -Offline -SkipBinaryDownload -IndexerSha256 $approvedIndexerSha256
 ```
 
+### First launch and shortcuts
+
+Normal Start-menu and optional desktop shortcuts open installed `START_HERE.md`
+in Notepad (or open the file manually in an approved viewer). The optional
+post-install action opens the same guide; it is unchecked and skipped during
+silent installation. Neither entry executes Workbench scripts. The separate
+PowerShell menu shortcut uses the existing policy, without a policy override;
+if it is blocked, do not weaken the policy. The offline setup command above
+is for a machine where these scripts are already approved.
+
 ### Fresh installation without PowerShell scripts
 
 Clean Windows Sandbox testing of the earlier candidate found a real blocker:

@@ -82,6 +82,8 @@ $requiredPayload = @(
     "tools\cc-1c-skills\LICENSE",
     "tools\code-index-mcp\LICENSE",
     "START_HERE.ps1",
+    "START_HERE.md",
+    "docs\WINDOWS_EXE_INSTALLER.md",
     "requirements-production.lock",
     "scripts\setup.ps1",
     "scripts\setup_offline_fresh.py",
@@ -105,6 +107,13 @@ function Assert-InstalledPayload {
   foreach ($relativePath in $requiredPayload) {
     $path = Join-Path $installDir $relativePath
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Installed payload missing: $path" }
+  }
+  foreach ($relative in @("START_HERE.md", "docs\WINDOWS_EXE_INSTALLER.md")) {
+    $sourceGuide = Join-Path (Split-Path -Parent $PSScriptRoot) $relative
+    $installedGuide = Join-Path $installDir $relative
+    if ((Get-FileHash -LiteralPath $sourceGuide -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $installedGuide -Algorithm SHA256).Hash) {
+      throw "Installed first-launch guide SHA256 mismatch: $relative"
+    }
   }
   # Check the original license accompanies the binary and the packaged NOTICE
   # includes the entire upstream text, not only a reference to it.
