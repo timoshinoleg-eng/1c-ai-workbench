@@ -795,6 +795,126 @@ class ComparePassportSnapshotsTest(unittest.TestCase):
             self.assertTrue(report["file_bytes_compared"])
             self.assertEqual(0, report["auto_confirmed"])
 
+    def test_real_saved_collector_chain_with_synthetic_comment_shift(self) -> None:
+        """No test-injected procedure in findings: the collector attaches it."""
+        import shutil
+
+        fixture = ROOT / "tests/fixtures/passport-demo-dump"
+        replay = ROOT / "tests/fixtures/passport-review-live-replay-67"
+        path = "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"
+        with self._tmp() as directory:
+            source = directory / "changed-export"
+            raw = directory / "changed-raw"
+            shutil.copytree(fixture, source)
+            shutil.copytree(replay / "raw", raw)
+            changed_file = source / path
+            changed_bytes = "// Синтетический сдвиг строк\n".encode() + changed_file.read_bytes()
+            changed_file.write_bytes(changed_bytes)
+
+            # Explicit synthetic replay: update only the affected exact records
+            # for the public line shift, not a claim of live MCP on this side.
+            grep_path = raw / "grep_code.target-002.stdio.json"
+            grep = json.loads(grep_path.read_text(encoding="utf-8"))
+            grep_payload = json.loads(grep["result"]["content"][0]["text"])
+            lines = grep_payload["result"]["files"][path]
+            grep_payload["result"]["files"][path] = [
+                f"{int(line.split(': ', 1)[0]) + 1}: {line.split(': ', 1)[1]}" for line in lines
+            ]
+            grep["result"]["content"][0]["text"] = json.dumps(grep_payload, ensure_ascii=False, separators=(",", ":"))
+            dump(grep_path, grep)
+            summary_path = raw / "file-summary-1002.stdio.json"
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            summary_payload = json.loads(summary["result"]["content"][0]["text"])
+            result = summary_payload["result"]
+            self.assertEqual(path, result["file"]["path"])
+            result["file"]["file_size"] = len(changed_bytes)
+            result["file"]["lines_total"] += 1
+            for procedure in result["functions"]:
+                procedure["line_start"] += 1
+                procedure["line_end"] += 1
+            summary["result"]["content"][0]["text"] = json.dumps(summary_payload, ensure_ascii=False, separators=(",", ":"))
+            dump(summary_path, summary)
+            requests_path = raw / "mcp-requests.json"
+            requests = json.loads(requests_path.read_text(encoding="utf-8"))
+            requests["origin"] = "synthetic-fixture"
+            for name, record in requests["responses"].items():
+                record["response_sha256"] = hashlib.sha256((raw / name).read_bytes()).hexdigest()
+            dump(requests_path, requests)
+            capture = directory / "capture.json"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts/35_export_preflight.py"),
+                    "capture",
+                    "--export-root",
+                    str(source),
+                    "--declaration",
+                    str(ROOT / "tests/fixtures/export-preflight/declaration.passport-demo-dump.json"),
+                    "--output",
+                    str(capture),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(0, proc.returncode, proc.stderr)
+            sides = []
+            for name, export, responses, qualified in (
+                ("before", fixture, replay / "raw", replay / "capture.json"),
+                ("after", source, raw, capture),
+            ):
+                output = directory / name
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "scripts/33_collect_passport_review.py"),
+                        "--document",
+                        "Document.ПеремещениеПроб",
+                        "--export-root",
+                        str(export),
+                        "--saved-responses",
+                        str(responses),
+                        "--preflight",
+                        str(qualified),
+                        "--snapshot-id",
+                        name,
+                        "--snapshot-date",
+                        "2026-12-27",
+                        "--output",
+                        str(output),
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(0, proc.returncode, proc.stderr)
+                run = json.loads((output / "run.json").read_text(encoding="utf-8"))
+                self.assertEqual("saved-mcp", run["mode"])
+                self.assertEqual(0, run["automatic_confirmations"])
+                findings = json.loads((output / "findings.json").read_text(encoding="utf-8"))
+                self.assertTrue(all(item["status"] == "draft" for item in findings["findings"]))
+                sides.append(tuple(output / file for file in ("findings.json", "link-check.json", "citation-files.json")))
+            output = directory / "diff"
+            before = hashes(sides[0] + sides[1])
+            self.assertEqual(0, run_compare(*sides, output))
+            report, _ = load_report(output)
+            self.assertEqual(before, hashes(sides[0] + sides[1]))
+            self.assertEqual(1, report["counts"]["matched_changed_evidence"])
+            self.assertEqual(3, report["counts"]["matched_unchanged_evidence"])
+            self.assertEqual(12, report["counts"]["review_required"])
+            self.assertEqual(0, report["auto_confirmed"])
+            self.assertFalse(report["decisions_carried"])
+            changed = next(row for row in report["rows"] if row["disposition"] == "matched_changed_evidence")
+            self.assertEqual("extension:Расш_Пробы", changed["semantic_key"]["owner"])
+            self.assertEqual(["cited_file_sha256", "line_end", "line_start"], changed["evidence_delta"])
+            self.assertEqual(
+                2,
+                sum(
+                    row["observation_class"] == "register_declaration" and row["disposition"] == "matched_unchanged_evidence"
+                    for row in report["rows"]
+                ),
+            )
+
     def test_conflicting_extension_owner_does_not_get_semantic_key(self) -> None:
         item = direct("foreign-owner", owner="extension", extension_name="extensions/Чужое", path=PATH_EXT)
         with self._tmp() as root:
