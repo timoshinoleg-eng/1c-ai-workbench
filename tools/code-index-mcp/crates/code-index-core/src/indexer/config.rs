@@ -6,6 +6,9 @@ use std::path::Path;
 /// Конфигурация индексатора для проекта
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexConfig {
+    /// Input bytes per parse batch. An oversized file runs alone.
+    #[serde(default = "default_chunk_budget")]
+    pub chunk_budget_bytes: usize,
     /// Дополнительные директории для исключения (кроме стандартных)
     #[serde(default)]
     pub exclude_dirs: Vec<String>,
@@ -91,6 +94,10 @@ pub struct IndexConfig {
     pub flush_interval_sec: u64,
 }
 
+fn default_chunk_budget() -> usize {
+    32 * 1024 * 1024
+}
+
 fn default_storage_mode() -> String {
     "auto".to_string()
 }
@@ -143,6 +150,7 @@ fn default_languages() -> Vec<String> {
 impl Default for IndexConfig {
     fn default() -> Self {
         Self {
+            chunk_budget_bytes: default_chunk_budget(),
             exclude_dirs: vec![],
             exclude_file_patterns: vec![],
             extra_text_extensions: vec![],

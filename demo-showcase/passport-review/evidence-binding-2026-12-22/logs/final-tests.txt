@@ -1,0 +1,40 @@
+.......................................................                  [100%]
+55 passed in 2.85s
+
+> workbench-desktop-offline-review@0.0.0 test
+> node --test tests/review-core.test.js
+
+✔ imports the published normal findings and link-check artifacts (14.0461ms)
+✔ a legacy report imports only as unverified assertions (1.4166ms)
+✔ keeps quote match separate from operator review (0.6022ms)
+✔ an ambiguous owner requires review even when text and operator status match (0.6961ms)
+✔ rejects empty and malformed JSON with a readable error (0.8968ms)
+✔ rejects unsupported findings and report versions (0.5845ms)
+✔ rejects wrong schemas and invalid roots (0.4112ms)
+✔ joins only a complete exact id set without duplicates (0.6677ms)
+✔ refuses a report from another snapshot or provenance (0.7635ms)
+✔ refuses a report row whose path does not match its finding (0.6291ms)
+✔ does not create links for arbitrary protocols, absolute paths or traversal (0.2758ms)
+✔ normalizes safe Windows separators without opening the path (0.1158ms)
+✔ a missing report never confirms a citation (0.2293ms)
+✔ public invalid references remain visible but cannot produce a link (0.5275ms)
+✔ altered quote, lines and owner cannot keep positive statuses on a hash mismatch (9.0541ms)
+✔ reordered or reserialized JSON rows have a different byte binding (2.0351ms)
+✔ mixing two runs cannot establish a content binding (1.1059ms)
+✔ a present invalid findings hash is rejected (0.8176ms)
+✔ unavailable local SHA-256 is explicit and never counts as a match (0.5288ms)
+✔ UTF-8 and LF versus CRLF are hashed as exact bytes (3.5239ms)
+✔ a draft subscription without a quote never completes review (2.7575ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 234.6872
+
+> workbench-desktop-offline-review@0.0.0 test:browser
+> node tests/review-browser.js
+
+PASS browser: bound pair, fresh public replay, real mixed replays, legacy, altered/reordered/mixed runs, invalid/unavailable SHA-256, ambiguous owner, draft subscription, UTF-8, LF/CRLF, keyboard, clipboard fallback, offline, 900×640

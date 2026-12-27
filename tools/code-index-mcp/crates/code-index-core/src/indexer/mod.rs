@@ -19,6 +19,36 @@ use crate::storage::Storage;
 use config::IndexConfig;
 use file_types::{categorize_file, FileCategory};
 
+// Adapted from Regsorm/code-index-mcp 0e4583b (MIT, see LICENSE).
+struct FileEntry {
+    abs_path: std::path::PathBuf,
+    rel_path: String,
+    category: FileCategory,
+    mtime: i64,
+    file_size: i64,
+}
+fn chunk_by_budget<'e>(entries: &'e [&'e FileEntry], budget: usize) -> Vec<&'e [&'e FileEntry]> {
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let budget = budget as u64;
+    let mut chunks = Vec::new();
+    let mut start = 0usize;
+    let mut acc: u64 = 0;
+    for (i, entry) in entries.iter().enumerate() {
+        let size = entry.file_size.max(1) as u64;
+        if i > start && (acc.saturating_add(size) > budget || i - start >= 2048) {
+            chunks.push(&entries[start..i]);
+            start = i;
+            acc = 0;
+        }
+        acc += size;
+    }
+    if start < entries.len() {
+        chunks.push(&entries[start..]);
+    }
+    chunks
+}
 /// Результат одного прохода индексации
 #[derive(Debug)]
 pub struct IndexResult {
@@ -120,6 +150,17 @@ impl<'a> Indexer<'a> {
         force: bool,
         collector: Option<&dyn crate::extension::ParseExtrasCollector>,
     ) -> Result<IndexResult> {
+        let result = self.stage_reindex(root, force, collector)?;
+        self.storage.finish_index_epoch()?;
+        Ok(result)
+    }
+
+    pub(crate) fn stage_reindex(
+        &mut self,
+        root: &Path,
+        force: bool,
+        collector: Option<&dyn crate::extension::ParseExtrasCollector>,
+    ) -> Result<IndexResult> {
         let start = std::time::Instant::now();
         let mut result = IndexResult {
             files_scanned: 0,
@@ -130,6 +171,11 @@ impl<'a> Indexer<'a> {
             elapsed_ms: 0,
         };
 
+        // A crash may leave stale FTS and partially populated extras, including
+        // connection-local staging. Replay from disk, ignoring even equal mtimes.
+        let interrupted = self.storage.index_unfinished()?;
+        let force = force || interrupted;
+        self.storage.begin_index_epoch()?;
         // ── Этап 0: загрузка состояния БД ─────────────────────────────────────
         // Тип: path → (id, content_hash, mtime, file_size)
         let existing_files: HashMap<String, (i64, String, Option<i64>, Option<i64>)> = self
@@ -159,334 +205,376 @@ impl<'a> Indexer<'a> {
             None
         };
 
-        // ── Этап 1: сбор кандидатов (параллельный read+hash) ─────────────────
-        let candidates_start = std::time::Instant::now();
-        let (candidate_files, seen_paths, metadata_updates) =
-            self.collect_candidates(root, force, &existing_files, &mut result)?;
-        let candidates_ms = candidates_start.elapsed().as_millis();
-        eprintln!(
-            "[timing] Сбор кандидатов: {} мс ({} файлов)",
-            candidates_ms,
-            candidate_files.len()
-        );
+        let (entries, mut seen_paths) = self.collect_entries(root, &mut result)?;
+        // ── Фаза 1b: быстрая фильтрация по mtime+size (без чтения файлов) ──
+        let (entries_to_read, mtime_skipped): (Vec<&FileEntry>, usize) = if force {
+            (entries.iter().collect(), 0)
+        } else {
+            let mut to_read = Vec::new();
+            let mut skipped = 0usize;
+            for entry in &entries {
+                match existing_files.get(&entry.rel_path) {
+                    Some((_, _, Some(stored_mtime), Some(stored_size)))
+                        if *stored_mtime == entry.mtime && *stored_size == entry.file_size =>
+                    {
+                        skipped += 1;
+                    }
+                    _ => to_read.push(entry),
+                }
+            }
+            (to_read, skipped)
+        };
+        result.files_skipped += mtime_skipped;
 
-        // Включаем bulk-load если количество файлов для индексации превышает порог
-        let bulk_mode = candidate_files.len() > self.config.bulk_threshold;
-
-        // В bulk-режиме построчный DELETE в фазе записи пропускаем:
-        //   • свежая БД — удалять нечего;
-        //   • обновление непустой БД — старые строки кандидатов чистим одним
-        //     пакетным проходом ниже, пока индексы idx_*_file ещё живы.
+        let bulk_mode = interrupted
+            || ((force || is_fresh_db) && entries_to_read.len() > self.config.bulk_threshold);
         let skip_delete = bulk_mode || is_fresh_db;
-
-        if bulk_mode && is_fresh_db {
-            // Первичная индексация: таблицы уже созданы через initialize(),
-            // дропаем индексы которые были созданы вместе со схемой
-            eprintln!(
-                "[bulk] Первичная индексация {} файлов (порог {}): удаляем индексы",
-                candidate_files.len(),
-                self.config.bulk_threshold
-            );
-            self.storage.prepare_bulk_load()?;
-        } else if bulk_mode {
-            // Обновление существующей БД. Порядок критичен для скорости:
-            //   1) снять FTS-триггеры functions/classes, чтобы пакетный DELETE
-            //      не дёргал их построчно (второй скрытый тормоз);
-            //   2) удалить старые строки кандидатов одним пакетным проходом,
-            //      ПОКА вторичные индексы idx_*_file живы (иначе построчный
-            //      DELETE вырождается в полный скан таблиц на каждый файл —
-            //      квадратичная деградация);
-            //   3) дропнуть B-tree индексы перед массовой вставкой.
-            eprintln!(
-                "[bulk] Обновление {} файлов (порог {}): пакетное удаление старых строк + удаление индексов",
-                candidate_files.len(),
-                self.config.bulk_threshold
-            );
-            self.storage.drop_fts_triggers()?;
-            // Только те кандидаты, что реально есть в БД (у новых файлов старых
-            // строк нет). file_id берём из уже загруженной карты existing_files.
-            let victim_ids: Vec<i64> = candidate_files
-                .iter()
-                .filter_map(|c| existing_files.get(c.0.as_str()).map(|e| e.0))
-                .collect();
-            eprintln!(
-                "[bulk] Пакетное удаление старых строк: {} из {} кандидатов уже были в БД",
-                victim_ids.len(),
-                candidate_files.len()
-            );
-            self.storage.delete_file_data_bulk(&victim_ids)?;
+        if bulk_mode {
+            if !is_fresh_db {
+                self.storage.drop_fts_triggers()?;
+                let ids: Vec<_> = existing_files.values().map(|v| v.0).collect();
+                self.storage.delete_file_data_bulk(&ids)?;
+            }
             self.storage.prepare_bulk_load()?;
         }
-
+        if let Some(c) = collector {
+            c.begin(self.storage)?;
+        }
         // Создаём реестр парсеров из конфигурации — один раз для всего прохода.
         // ParserRegistry содержит HashMap<String, Arc<dyn LanguageParser>>.
         // LanguageParser: Send + Sync, Arc: Send + Sync, HashMap: Send+Sync →
         // ParserRegistry: Send + Sync, что требуется для par_iter.
         let registry = ParserRegistry::from_languages(&self.config.languages);
 
-        // ── Этап 2: параллельный парсинг (CPU-bound) ─────────────────────────
-        // tree-sitter парсинг выполняется в нескольких потоках через rayon.
-        // Чтение файлов уже выполнено в collect_candidates — здесь только AST.
-        let parse_start = std::time::Instant::now();
-        let parse_results: Vec<ParsedFile> = candidate_files
-            .par_iter()
-            .map(|(rel_path, content, hash, category, mtime, file_size)| {
-                match category {
-                    FileCategory::Code(language) => {
-                        // Определяем парсер по расширению файла
-                        let ext = Path::new(rel_path.as_str())
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .unwrap_or("")
-                            .to_lowercase();
-
-                        match registry.get_parser(&ext) {
-                            Some(parser) => match parser.parse(content, rel_path) {
-                                Ok(pr) => ParsedFile::Code {
-                                    rel_path: rel_path.clone(),
-                                    content_hash: hash.clone(),
-                                    language: language.clone(),
-                                    lines_total: pr.lines_total,
-                                    ast_hash: pr.ast_hash.clone(),
-                                    parse_result: pr,
-                                    mtime: *mtime,
-                                    file_size: *file_size,
-                                    text_for_fts:
-                                        if super::indexer::file_types::is_dual_indexed_language(
-                                            language,
-                                        ) {
-                                            Some(content.clone())
-                                        } else {
-                                            None
-                                        },
-                                    raw_content: content.clone(),
-                                },
-                                Err(e) => ParsedFile::Error {
-                                    rel_path: rel_path.clone(),
-                                    error: e.to_string(),
-                                },
-                            },
-                            None => ParsedFile::Error {
-                                rel_path: rel_path.clone(),
-                                error: format!("Нет парсера для расширения: {}", ext),
-                            },
+        for entries_to_read in
+            chunk_by_budget(&entries_to_read, self.config.chunk_budget_bytes.max(1))
+        {
+            let batch_start = std::time::Instant::now();
+            // ── Фаза 1c: параллельное чтение + хеш изменённых файлов (rayon) ────
+            let read_results: Vec<_> = entries_to_read
+                .par_iter()
+                .map(|entry| {
+                    match hasher::file_hash(&entry.abs_path) {
+                        Ok((content, hash, is_binary)) => {
+                            // Двоичный контент под видом code-файла (EDT-защищённые
+                            // модули поставщика — .bsl с двоичным образом) переводим
+                            // в Binary, чтобы не отдавать в tree-sitter.
+                            let category = if is_binary {
+                                FileCategory::Binary
+                            } else {
+                                entry.category.clone()
+                            };
+                            Ok((
+                                entry.rel_path.clone(),
+                                content,
+                                hash,
+                                category,
+                                entry.mtime,
+                                entry.file_size,
+                            ))
                         }
+                        Err(e) => Err((entry.rel_path.clone(), e.to_string())),
                     }
-                    FileCategory::Text => {
-                        // Проверяем: это XML-файл выгрузки 1С?
-                        let ext = Path::new(rel_path.as_str())
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .unwrap_or("");
-                        if ext == "xml" {
-                            let xml_parser = crate::parser::xml_1c::Xml1CParser;
-                            if let Ok(pr) = xml_parser.parse(content, rel_path) {
-                                if !pr.functions.is_empty()
-                                    || !pr.classes.is_empty()
-                                    || !pr.variables.is_empty()
-                                {
-                                    return ParsedFile::Code {
-                                        rel_path: rel_path.clone(),
-                                        content_hash: hash.clone(),
-                                        language: "xml_1c".to_string(),
-                                        lines_total: pr.lines_total,
-                                        ast_hash: pr.ast_hash.clone(),
-                                        parse_result: pr,
-                                        mtime: *mtime,
-                                        file_size: *file_size,
-                                        text_for_fts: None,
-                                        raw_content: content.clone(),
-                                    };
+                })
+                .collect();
+
+            // ── Фаза 1d: фильтрация по hash + metadata-only updates ────────────
+            let mut candidates = Vec::new();
+            let mut metadata_updates: Vec<(String, i64, i64)> = Vec::new();
+            for item in read_results {
+                match item {
+                    Ok((rel_path, content, hash, category, mtime, file_size)) => {
+                        // Двоичные файлы (в т.ч. распознанные по контенту в file_hash)
+                        // в индекс не идут — ни парсинга, ни записи.
+                        if matches!(category, FileCategory::Binary) {
+                            // Present on disk, absent from the index. Let the normal
+                            // cleanup remove previous code, text and FTS records.
+                            seen_paths.remove(&rel_path);
+                            result.files_skipped += 1;
+                            continue;
+                        }
+                        if !force {
+                            if let Some((_, existing_hash, _, _)) = existing_files.get(&rel_path) {
+                                if *existing_hash == hash {
+                                    // Содержимое не изменилось, но mtime/size мог — обновим метаданные
+                                    metadata_updates.push((rel_path, mtime, file_size));
+                                    result.files_skipped += 1;
+                                    continue;
                                 }
                             }
                         }
-                        // Fallback: текстовая индексация
-                        let text_result = TextParser::parse(content);
-                        ParsedFile::Text {
-                            rel_path: rel_path.clone(),
-                            content_hash: hash.clone(),
-                            lines_total: text_result.lines_total,
-                            content: text_result.content,
-                            mtime: *mtime,
-                            file_size: *file_size,
-                        }
+                        candidates.push((rel_path, content, hash, category, mtime, file_size));
                     }
-                    FileCategory::Binary => unreachable!("бинарные файлы не должны попасть сюда"),
+                    Err((rel_path, error)) => {
+                        result.errors.push((rel_path, error));
+                    }
                 }
-            })
-            .collect();
-        let parse_ms = parse_start.elapsed().as_millis();
-        eprintln!(
-            "[timing] Парсинг (rayon): {} мс ({} файлов)",
-            parse_ms,
-            parse_results.len()
-        );
-
-        // ── Этап 2b: сбор extras-сырья (bsl-indexer) ─────────────────────────
-        // Пока parse_results ещё горячие в RAM — параллельно отдаём каждый
-        // файл сборщику расширения (обращения к объектам, комментарии, XML).
-        // Диск не перечитывается. Для универсальной сборки collector = None →
-        // проход пропускается, накладных расходов ноль.
-        if let Some(collector) = collector {
-            use crate::extension::ParsedFileCtx;
-            parse_results.par_iter().for_each(|pf| match pf {
-                ParsedFile::Code {
-                    rel_path,
-                    language,
-                    parse_result,
-                    raw_content,
-                    ..
-                } => {
-                    collector.on_parsed(ParsedFileCtx {
-                        rel_path,
-                        language,
-                        content: raw_content,
-                        parse_result: Some(parse_result),
-                    });
-                }
-                ParsedFile::Text {
-                    rel_path, content, ..
-                } => {
-                    collector.on_parsed(ParsedFileCtx {
-                        rel_path,
-                        language: "text",
-                        content,
-                        parse_result: None,
-                    });
-                }
-                ParsedFile::Error { .. } => {}
-            });
-        }
-
-        // ── Этап 3: последовательная запись в SQLite ──────────────────────────
-        // SQLite не поддерживает параллельную запись — пишем из основного потока.
-        let write_start = std::time::Instant::now();
-        let batch_size = self.config.batch_size;
-        let mut batch_count = 0usize;
-
-        // Открываем первую транзакцию перед началом цикла
-        self.storage.begin_batch()?;
-
-        for parsed in &parse_results {
-            // Прогресс-лог каждые batch_size файлов
-            let total_processed = result.files_indexed + result.errors.len();
-            if total_processed > 0 && total_processed % batch_size == 0 {
-                eprintln!(
-                    "[{}/{}] Проиндексировано {}, пропущено {}...",
-                    total_processed,
-                    parse_results.len(),
-                    result.files_indexed,
-                    result.files_skipped
-                );
             }
 
-            match parsed {
-                ParsedFile::Code {
-                    rel_path,
-                    content_hash,
-                    language,
-                    lines_total,
-                    ast_hash,
-                    parse_result,
-                    mtime,
-                    file_size,
-                    text_for_fts,
-                    raw_content,
-                } => {
-                    match self.write_code_to_db(
+            let candidate_files = candidates;
+            eprintln!(
+                "[timing] read/hash {} ms ({} files)",
+                batch_start.elapsed().as_millis(),
+                candidate_files.len()
+            );
+            // ── Этап 2: параллельный парсинг (CPU-bound) ─────────────────────────
+            // tree-sitter парсинг выполняется в нескольких потоках через rayon.
+            // Чтение файлов уже выполнено в текущей порции — здесь только AST.
+            let parse_start = std::time::Instant::now();
+            let parse_results: Vec<ParsedFile> = candidate_files
+                .into_par_iter()
+                .map(|(rel_path, content, hash, category, mtime, file_size)| {
+                    match category {
+                        FileCategory::Code(language) => {
+                            // Определяем парсер по расширению файла
+                            let ext = Path::new(rel_path.as_str())
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .unwrap_or("")
+                                .to_lowercase();
+
+                            match registry.get_parser(&ext) {
+                                Some(parser) => match parser.parse(&content, &rel_path) {
+                                    Ok(pr) => ParsedFile::Code {
+                                        rel_path: rel_path.clone(),
+                                        content_hash: hash.clone(),
+                                        language: language.clone(),
+                                        lines_total: pr.lines_total,
+                                        ast_hash: pr.ast_hash.clone(),
+                                        parse_result: pr,
+                                        mtime,
+                                        file_size,
+                                        text_for_fts:
+                                            if super::indexer::file_types::is_dual_indexed_language(
+                                                &language,
+                                            ) {
+                                                Some(content.clone())
+                                            } else {
+                                                None
+                                            },
+                                        raw_content: content,
+                                    },
+                                    Err(e) => ParsedFile::Error {
+                                        rel_path: rel_path.clone(),
+                                        error: e.to_string(),
+                                    },
+                                },
+                                None => ParsedFile::Error {
+                                    rel_path: rel_path.clone(),
+                                    error: format!("Нет парсера для расширения: {}", ext),
+                                },
+                            }
+                        }
+                        FileCategory::Text => {
+                            // Проверяем: это XML-файл выгрузки 1С?
+                            let ext = Path::new(rel_path.as_str())
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .unwrap_or("");
+                            if ext == "xml" {
+                                let xml_parser = crate::parser::xml_1c::Xml1CParser;
+                                if let Ok(pr) = xml_parser.parse(&content, &rel_path) {
+                                    if !pr.functions.is_empty()
+                                        || !pr.classes.is_empty()
+                                        || !pr.variables.is_empty()
+                                    {
+                                        return ParsedFile::Code {
+                                            rel_path: rel_path.clone(),
+                                            content_hash: hash.clone(),
+                                            language: "xml_1c".to_string(),
+                                            lines_total: pr.lines_total,
+                                            ast_hash: pr.ast_hash.clone(),
+                                            parse_result: pr,
+                                            mtime,
+                                            file_size,
+                                            text_for_fts: None,
+                                            raw_content: content,
+                                        };
+                                    }
+                                }
+                            }
+                            // Fallback: текстовая индексация
+                            let text_result = TextParser::parse(&content);
+                            ParsedFile::Text {
+                                rel_path: rel_path.clone(),
+                                content_hash: hash.clone(),
+                                lines_total: text_result.lines_total,
+                                content: text_result.content,
+                                mtime,
+                                file_size,
+                            }
+                        }
+                        FileCategory::Binary => {
+                            unreachable!("бинарные файлы не должны попасть сюда")
+                        }
+                    }
+                })
+                .collect();
+
+            let parse_ms = parse_start.elapsed().as_millis();
+            eprintln!(
+                "[timing] Парсинг (rayon): {} мс ({} файлов)",
+                parse_ms,
+                parse_results.len()
+            );
+
+            // ── Этап 2b: сбор extras-сырья (bsl-indexer) ─────────────────────────
+            // Пока parse_results ещё горячие в RAM — параллельно отдаём каждый
+            // файл сборщику расширения (обращения к объектам, комментарии, XML).
+            // Диск не перечитывается. Для универсальной сборки collector = None →
+            // проход пропускается, накладных расходов ноль.
+            if let Some(collector) = collector {
+                use crate::extension::ParsedFileCtx;
+                parse_results.par_iter().for_each(|pf| match pf {
+                    ParsedFile::Code {
+                        rel_path,
+                        language,
+                        parse_result,
+                        raw_content,
+                        ..
+                    } => {
+                        collector.on_parsed(ParsedFileCtx {
+                            rel_path,
+                            language,
+                            content: raw_content,
+                            parse_result: Some(parse_result),
+                        });
+                    }
+                    ParsedFile::Text {
+                        rel_path, content, ..
+                    } => {
+                        collector.on_parsed(ParsedFileCtx {
+                            rel_path,
+                            language: "text",
+                            content,
+                            parse_result: None,
+                        });
+                    }
+                    ParsedFile::Error { .. } => {}
+                });
+            }
+
+            // ── Этап 3: последовательная запись в SQLite ──────────────────────────
+            // SQLite не поддерживает параллельную запись — пишем из основного потока.
+            let write_start = std::time::Instant::now();
+            let batch_size = self.config.batch_size;
+            let mut batch_count = 0usize;
+
+            // Открываем первую транзакцию перед началом цикла
+            self.storage.begin_batch()?;
+
+            for parsed in &parse_results {
+                // Прогресс-лог каждые batch_size файлов
+                let total_processed = result.files_indexed + result.errors.len();
+                if total_processed > 0 && total_processed % batch_size == 0 {
+                    eprintln!(
+                        "[{}/{}] Проиндексировано {}, пропущено {}...",
+                        total_processed,
+                        parse_results.len(),
+                        result.files_indexed,
+                        result.files_skipped
+                    );
+                }
+
+                match parsed {
+                    ParsedFile::Code {
                         rel_path,
                         content_hash,
                         language,
-                        *lines_total,
+                        lines_total,
                         ast_hash,
                         parse_result,
-                        skip_delete,
-                        Some(*mtime),
-                        Some(*file_size),
-                        text_for_fts.as_deref(),
-                        Some(raw_content.as_str()),
-                    ) {
-                        Ok(_) => {
-                            result.files_indexed += 1;
-                            batch_count += 1;
-                        }
-                        Err(e) => {
-                            result.errors.push((rel_path.clone(), e.to_string()));
+                        mtime,
+                        file_size,
+                        text_for_fts,
+                        raw_content,
+                    } => {
+                        match self.write_code_to_db(
+                            rel_path,
+                            content_hash,
+                            language,
+                            *lines_total,
+                            ast_hash,
+                            parse_result,
+                            skip_delete,
+                            Some(*mtime),
+                            Some(*file_size),
+                            text_for_fts.as_deref(),
+                            Some(raw_content.as_str()),
+                        ) {
+                            Ok(_) => {
+                                result.files_indexed += 1;
+                                batch_count += 1;
+                            }
+                            Err(e) => {
+                                result.errors.push((rel_path.clone(), e.to_string()));
+                            }
                         }
                     }
-                }
-                ParsedFile::Text {
-                    rel_path,
-                    content_hash,
-                    lines_total,
-                    content,
-                    mtime,
-                    file_size,
-                } => {
-                    match self.write_text_to_db(
+                    ParsedFile::Text {
                         rel_path,
                         content_hash,
-                        *lines_total,
+                        lines_total,
                         content,
-                        skip_delete,
-                        Some(*mtime),
-                        Some(*file_size),
-                    ) {
-                        Ok(_) => {
-                            result.files_indexed += 1;
-                            batch_count += 1;
-                        }
-                        Err(e) => {
-                            result.errors.push((rel_path.clone(), e.to_string()));
+                        mtime,
+                        file_size,
+                    } => {
+                        match self.write_text_to_db(
+                            rel_path,
+                            content_hash,
+                            *lines_total,
+                            content,
+                            skip_delete,
+                            Some(*mtime),
+                            Some(*file_size),
+                        ) {
+                            Ok(_) => {
+                                result.files_indexed += 1;
+                                batch_count += 1;
+                            }
+                            Err(e) => {
+                                result.errors.push((rel_path.clone(), e.to_string()));
+                            }
                         }
                     }
+                    ParsedFile::Error { rel_path, error } => {
+                        result.errors.push((rel_path.clone(), error.clone()));
+                    }
                 }
-                ParsedFile::Error { rel_path, error } => {
-                    result.errors.push((rel_path.clone(), error.clone()));
+
+                // Коммитим накопленный батч и открываем новую транзакцию
+                if batch_count >= batch_size {
+                    self.storage.commit_batch()?;
+                    self.storage.begin_batch()?;
+                    batch_count = 0;
                 }
             }
 
-            // Коммитим накопленный батч и открываем новую транзакцию
-            if batch_count >= batch_size {
-                self.storage.commit_batch()?;
-                self.storage.begin_batch()?;
-                batch_count = 0;
-            }
-        }
-
-        // Коммитим оставшиеся записи последнего неполного батча
-        self.storage.commit_batch()?;
-        let write_ms = write_start.elapsed().as_millis();
-        eprintln!(
-            "[timing] Запись в БД: {} мс ({} файлов)",
-            write_ms, result.files_indexed
-        );
-
-        // Сброс накопленного сборщиком extras сырья (серийно, после фазы
-        // записи ядра). Для универсальной сборки collector = None.
-        if let Some(collector) = collector {
-            collector.write(&mut *self.storage)?;
-        }
-
-        // Обновляем mtime/file_size для файлов с неизменённым содержимым.
-        if !metadata_updates.is_empty() {
-            self.storage.begin_batch()?;
-            for (path, mtime, file_size) in &metadata_updates {
-                let _ = self.storage.update_file_metadata(path, *mtime, *file_size);
-            }
+            // Коммитим оставшиеся записи последнего неполного батча
             self.storage.commit_batch()?;
-        }
+            let write_ms = write_start.elapsed().as_millis();
+            eprintln!(
+                "[timing] Запись в БД: {} мс ({} файлов)",
+                write_ms, result.files_indexed
+            );
 
-        // ── Этап 4: индексы + FTS rebuild ────────────────────────────────────
-        // Завершаем bulk-load: пересоздаём индексы, триггеры, rebuild FTS
-        if bulk_mode {
-            let idx_start = std::time::Instant::now();
-            eprintln!("[bulk] Создание B-tree индексов и перестройка FTS...");
-            self.storage.finish_bulk_load()?;
-            let idx_ms = idx_start.elapsed().as_millis();
-            eprintln!("[timing] Индексы + FTS rebuild: {} мс", idx_ms);
+            drop(parse_results);
+            if let Some(c) = collector {
+                c.flush(self.storage)?;
+            }
+            // Обновляем mtime/file_size для файлов с неизменённым содержимым.
+            if !metadata_updates.is_empty() {
+                self.storage.begin_batch()?;
+                for (path, mtime, file_size) in &metadata_updates {
+                    self.storage
+                        .update_file_metadata(path, *mtime, *file_size)?;
+                }
+                self.storage.commit_batch()?;
+            }
         }
-
+        if let Some((path, error)) = result.errors.first() {
+            anyhow::bail!("index incomplete: {path}: {error}");
+        }
         // ── Этап 5: удаление устаревших записей ──────────────────────────────
         // seen_paths уже собран в Этапе 1 — повторный обход дерева не нужен
         let cleanup_start = std::time::Instant::now();
@@ -506,6 +594,16 @@ impl<'a> Indexer<'a> {
                 "[timing] Удаление устаревших: {} мс ({} файлов)",
                 cleanup_ms, result.files_deleted
             );
+        }
+
+        // ── Этап 4: индексы + FTS rebuild ────────────────────────────────────
+        // Завершаем bulk-load: пересоздаём индексы, триггеры, rebuild FTS
+        if bulk_mode {
+            let idx_start = std::time::Instant::now();
+            eprintln!("[bulk] Создание B-tree индексов и перестройка FTS...");
+            self.storage.finish_bulk_load()?;
+            let idx_ms = idx_start.elapsed().as_millis();
+            eprintln!("[timing] Индексы + FTS rebuild: {} мс", idx_ms);
         }
 
         // ── Этап 6: Phase 2 backfill для file_contents ──────────────────────
@@ -555,6 +653,10 @@ impl<'a> Indexer<'a> {
                 }
             }
             self.storage.commit_batch()?;
+            anyhow::ensure!(
+                backfill_errors == 0,
+                "incomplete backfill: {backfill_errors}"
+            );
             let backfill_ms = backfill_start.elapsed().as_millis();
             eprintln!(
                 "[timing] file_contents backfill: {} мс ({} наполнено из {} кандидатов, {} ошибок)",
@@ -563,6 +665,12 @@ impl<'a> Indexer<'a> {
                 backfill_candidates.len(),
                 backfill_errors
             );
+        }
+
+        // Сброс накопленного сборщиком extras сырья (серийно, после фазы
+        // записи ядра). Для универсальной сборки collector = None.
+        if let Some(collector) = collector {
+            collector.write(&mut *self.storage)?;
         }
 
         result.elapsed_ms = start.elapsed().as_millis() as u64;
@@ -769,28 +877,11 @@ impl<'a> Indexer<'a> {
         Ok(())
     }
 
-    /// Первый проход: обойти директорию, собрать список файлов для индексации.
-    ///
-    /// Трёхфазный сбор:
-    /// 1a. WalkDir — быстрый обход, собрать пути + metadata (mtime/size) без чтения содержимого
-    /// 1b. mtime/size pre-filter — пропустить файлы, где mtime+size совпадают с БД
-    /// 1c. rayon par_iter — параллельное чтение + SHA-256 хеш только изменённых файлов
-    /// 1d. hash comparison — пропустить файлы с неизменённым хешем, собрать metadata_updates
-    ///
-    /// Возвращает (candidates, seen_paths, metadata_updates).
-    /// seen_paths используется для очистки удалённых файлов без повторного обхода дерева.
-    /// metadata_updates содержит файлы, у которых хеш не изменился, но mtime/size обновились.
-    fn collect_candidates(
+    fn collect_entries(
         &self,
         root: &Path,
-        force: bool,
-        existing_files: &HashMap<String, (i64, String, Option<i64>, Option<i64>)>,
         result: &mut IndexResult,
-    ) -> Result<(
-        Vec<(String, String, String, FileCategory, i64, i64)>,
-        HashSet<String>,
-        Vec<(String, i64, i64)>,
-    )> {
+    ) -> Result<(Vec<FileEntry>, HashSet<String>)> {
         let config_for_filter = self.config.clone();
         let file_matcher = self.config.build_file_exclude_matcher();
 
@@ -804,17 +895,11 @@ impl<'a> Indexer<'a> {
             true
         });
 
-        struct FileEntry {
-            abs_path: std::path::PathBuf,
-            rel_path: String,
-            category: FileCategory,
-            mtime: i64,
-            file_size: i64,
-        }
         let mut entries: Vec<FileEntry> = Vec::new();
         let mut seen_paths: HashSet<String> = HashSet::new();
 
-        for entry in walker.filter_map(|e| e.ok()) {
+        for entry in walker {
+            let entry = entry?;
             if !entry.file_type().is_file() {
                 continue;
             }
@@ -840,27 +925,20 @@ impl<'a> Indexer<'a> {
             }
 
             // Получаем метаданные для всех файлов
-            let meta = entry.metadata().ok();
-
-            // Лимит размера — только для текстовых файлов, код индексируем всегда
-            if !matches!(category, FileCategory::Code(_)) {
-                if let Some(ref m) = meta {
-                    if m.len() as usize > self.config.max_file_size {
-                        result.files_skipped += 1;
-                        continue;
-                    }
-                }
+            let meta = entry.metadata()?;
+            if !matches!(category, FileCategory::Code(_))
+                && meta.len() > self.config.max_file_size as u64
+            {
+                result.files_skipped += 1;
+                continue;
             }
-
-            // mtime и file_size для быстрой проверки изменений
             let mtime = meta
-                .as_ref()
-                .and_then(|m| m.modified().ok())
+                .modified()
+                .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0);
-            let file_size_val = meta.as_ref().map(|m| m.len() as i64).unwrap_or(0);
-
+            let file_size_val = meta.len() as i64;
             let rel_path = path
                 .strip_prefix(root)
                 .unwrap_or(path)
@@ -878,85 +956,7 @@ impl<'a> Indexer<'a> {
             });
         }
 
-        // ── Фаза 1b: быстрая фильтрация по mtime+size (без чтения файлов) ──
-        let (entries_to_read, mtime_skipped): (Vec<&FileEntry>, usize) = if force {
-            (entries.iter().collect(), 0)
-        } else {
-            let mut to_read = Vec::new();
-            let mut skipped = 0usize;
-            for entry in &entries {
-                match existing_files.get(&entry.rel_path) {
-                    Some((_, _, Some(stored_mtime), Some(stored_size)))
-                        if *stored_mtime == entry.mtime && *stored_size == entry.file_size =>
-                    {
-                        skipped += 1;
-                    }
-                    _ => to_read.push(entry),
-                }
-            }
-            (to_read, skipped)
-        };
-        result.files_skipped += mtime_skipped;
-
-        // ── Фаза 1c: параллельное чтение + хеш изменённых файлов (rayon) ────
-        let read_results: Vec<_> = entries_to_read
-            .par_iter()
-            .map(|entry| {
-                match hasher::file_hash(&entry.abs_path) {
-                    Ok((content, hash, is_binary)) => {
-                        // Двоичный контент под видом code-файла (EDT-защищённые
-                        // модули поставщика — .bsl с двоичным образом) переводим
-                        // в Binary, чтобы не отдавать в tree-sitter.
-                        let category = if is_binary {
-                            FileCategory::Binary
-                        } else {
-                            entry.category.clone()
-                        };
-                        Ok((
-                            entry.rel_path.clone(),
-                            content,
-                            hash,
-                            category,
-                            entry.mtime,
-                            entry.file_size,
-                        ))
-                    }
-                    Err(e) => Err((entry.rel_path.clone(), e.to_string())),
-                }
-            })
-            .collect();
-
-        // ── Фаза 1d: фильтрация по hash + metadata-only updates ────────────
-        let mut candidates = Vec::new();
-        let mut metadata_updates: Vec<(String, i64, i64)> = Vec::new();
-        for item in read_results {
-            match item {
-                Ok((rel_path, content, hash, category, mtime, file_size)) => {
-                    // Двоичные файлы (в т.ч. распознанные по контенту в file_hash)
-                    // в индекс не идут — ни парсинга, ни записи.
-                    if matches!(category, FileCategory::Binary) {
-                        result.files_skipped += 1;
-                        continue;
-                    }
-                    if !force {
-                        if let Some((_, existing_hash, _, _)) = existing_files.get(&rel_path) {
-                            if *existing_hash == hash {
-                                // Содержимое не изменилось, но mtime/size мог — обновим метаданные
-                                metadata_updates.push((rel_path, mtime, file_size));
-                                result.files_skipped += 1;
-                                continue;
-                            }
-                        }
-                    }
-                    candidates.push((rel_path, content, hash, category, mtime, file_size));
-                }
-                Err((rel_path, error)) => {
-                    result.errors.push((rel_path, error));
-                }
-            }
-        }
-
-        Ok((candidates, seen_paths, metadata_updates))
+        Ok((entries, seen_paths))
     }
 }
 
@@ -1607,5 +1607,159 @@ class App:
                 .is_empty(),
             "старый текстовый маркер не должен оставаться в contentless-указателе"
         );
+    }
+    #[test]
+    fn input_budget_is_hard_except_single_oversize() {
+        let entries = [40, 40, 40, 500, 60, 40].map(|file_size| FileEntry {
+            abs_path: Default::default(),
+            rel_path: String::new(),
+            category: FileCategory::Text,
+            mtime: 0,
+            file_size,
+        });
+        let refs = entries.iter().collect::<Vec<_>>();
+        let sizes = chunk_by_budget(&refs, 100)
+            .iter()
+            .map(|chunk| chunk.len())
+            .collect::<Vec<_>>();
+        assert_eq!(sizes, [2, 1, 1, 2]);
+    }
+
+    #[test]
+    fn failed_flush_replays_even_equal_mtime_and_repairs_fts() -> Result<()> {
+        struct Fail;
+        impl crate::extension::ParseExtrasCollector for Fail {
+            fn on_parsed(&self, _: crate::extension::ParsedFileCtx) {}
+            fn flush(&self, _: &mut Storage) -> Result<()> {
+                anyhow::bail!("stop after commit")
+            }
+            fn write(&self, _: &mut Storage) -> Result<()> {
+                panic!("cannot publish")
+            }
+        }
+        let tmp = TempDir::new()?;
+        let root = tmp.path().join("src");
+        fs::create_dir(&root)?;
+        let db = tmp.path().join("index.db");
+        for i in 0..12 {
+            fs::write(
+                root.join(format!("{i}.py")),
+                format!("def old{i}(): pass\n"),
+            )?;
+        }
+        let mut storage = Storage::open_file(&db)?;
+        let cfg = IndexConfig {
+            chunk_budget_bytes: 1,
+            ..Default::default()
+        };
+        let err = Indexer::with_config(&mut storage, cfg)
+            .full_reindex_with_collector(&root, false, Some(&Fail))
+            .unwrap_err();
+        assert!(err.to_string().contains("stop after commit"));
+        assert!(storage.index_unfinished()?);
+        let files = storage.get_all_files()?;
+        assert_eq!(files.len(), 1);
+        let path = root.join(&files[0].path);
+        let time = fs::metadata(&path)?.modified()?;
+        fs::write(&path, fs::read_to_string(&path)?.replace("old", "new"))?;
+        fs::File::options()
+            .write(true)
+            .open(&path)?
+            .set_modified(time)?;
+        drop(storage);
+        let mut storage = Storage::open_file(&db)?;
+        let result = Indexer::new(&mut storage).full_reindex(&root, false)?;
+        assert_eq!(result.files_indexed, 12);
+        assert!(!storage.index_unfinished()?);
+        let count = |query: &str| {
+            storage.conn().query_row(
+                "SELECT count(*) FROM fts_functions WHERE fts_functions MATCH ?1",
+                [query],
+                |r| r.get::<_, i64>(0),
+            )
+        };
+        assert_eq!(count("new*")?, 1);
+        assert_eq!(count("old*")?, 11);
+        fs::remove_file(path)?;
+        assert_eq!(
+            Indexer::new(&mut storage)
+                .full_reindex(&root, false)?
+                .files_deleted,
+            1
+        );
+        assert_eq!(storage.get_all_files()?.len(), 11);
+        Ok(())
+    }
+
+    #[test]
+    fn binary_replacement_evicts_old_content_and_keeps_sibling() -> Result<()> {
+        for mode in ["changed", "force", "recovery"] {
+            let tmp = TempDir::new()?;
+            let root = tmp.path();
+            fs::write(
+                root.join("Probe.bsl"),
+                "Процедура UniqueOldMarker() Экспорт\nКонецПроцедуры\n",
+            )?;
+            fs::write(
+                root.join("Keep.bsl"),
+                "Процедура KeepMarker() Экспорт\nКонецПроцедуры\n",
+            )?;
+            fs::write(root.join("probe.txt"), "UniqueTextMarker")?;
+            let mut db = Storage::open_in_memory()?;
+            let cfg = IndexConfig {
+                bulk_threshold: 1,
+                chunk_budget_bytes: 1,
+                ..Default::default()
+            };
+            Indexer::with_config(&mut db, cfg.clone()).full_reindex(root, false)?;
+            let matches = |db: &Storage, table: &str, word: &str| {
+                db.conn().query_row(
+                    &format!("SELECT count(*) FROM {table} WHERE {table} MATCH ?1"),
+                    [word],
+                    |r| r.get::<_, i64>(0),
+                )
+            };
+            assert_eq!(matches(&db, "fts_functions", "UniqueOldMarker")?, 1);
+            assert_eq!(matches(&db, "fts_text_files", "UniqueTextMarker")?, 1);
+            fs::write(root.join("Probe.bsl"), b"\0\xffBinary protected sample\0")?;
+            fs::write(root.join("probe.txt"), b"\xff\xff\xff\x7fcontainer")?;
+            if mode == "recovery" {
+                db.conn()
+                    .execute_batch("CREATE TABLE _index_unfinished(id INTEGER PRIMARY KEY)")?;
+            }
+            let result = Indexer::with_config(&mut db, cfg).full_reindex(root, mode == "force")?;
+            assert_eq!(result.files_deleted, 2, "{mode}");
+            assert!(!db.index_unfinished()?);
+            assert_eq!(db.get_all_files()?.len(), 1);
+            assert!(db.get_file_by_path("Keep.bsl")?.is_some());
+            assert_eq!(matches(&db, "fts_functions", "UniqueOldMarker")?, 0);
+            assert_eq!(matches(&db, "fts_text_files", "UniqueTextMarker")?, 0);
+            assert_eq!(matches(&db, "fts_functions", "KeepMarker")?, 1);
+            for (table, expected) in [("file_contents", 1), ("text_contents", 0)] {
+                assert_eq!(
+                    db.conn()
+                        .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                            .get::<_, i64>(0))?,
+                    expected
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn failed_binary_eviction_keeps_unfinished_marker() -> Result<()> {
+        let tmp = TempDir::new()?;
+        let path = tmp.path().join("old.txt");
+        fs::write(&path, "old")?;
+        let mut db = Storage::open_in_memory()?;
+        Indexer::new(&mut db).full_reindex(tmp.path(), false)?;
+        db.conn().execute_batch("CREATE TRIGGER refuse_delete BEFORE DELETE ON files BEGIN SELECT RAISE(ABORT,'delete failed'); END")?;
+        fs::write(path, b"\0binary")?;
+        assert!(Indexer::new(&mut db)
+            .full_reindex(tmp.path(), false)
+            .is_err());
+        assert!(db.index_unfinished()?);
+        Ok(())
     }
 }

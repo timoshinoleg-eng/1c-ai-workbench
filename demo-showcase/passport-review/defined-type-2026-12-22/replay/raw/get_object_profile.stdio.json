@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"result\":{\"full_name\":\"Document.ЦелевойДокумент\",\"modules\":[],\"data_links\":{\"writes_to_registers\":[]}}}"
+      }
+    ],
+    "isError": false
+  }
+}
