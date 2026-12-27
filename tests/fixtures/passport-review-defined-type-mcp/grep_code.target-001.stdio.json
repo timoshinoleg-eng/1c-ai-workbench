@@ -5,7 +5,7 @@
     "content": [
       {
         "type": "text",
-        "text": "{\"result\":{\"files\":{},\"shown\":0,\"limit\":100,\"truncated\":false,\"complete\":true}}"
+        "text": "{\"result\":{\"files\":{},\"limit\":100,\"shown\":0,\"truncated\":false,\"complete\":true}}"
       }
     ],
     "isError": false

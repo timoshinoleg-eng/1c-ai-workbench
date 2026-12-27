@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": 11,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"result\":{\"files\":{},\"limit\":100,\"shown\":0,\"truncated\":false,\"complete\":true}}"
+      }
+    ],
+    "isError": false
+  }
+}

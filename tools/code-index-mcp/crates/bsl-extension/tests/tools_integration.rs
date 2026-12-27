@@ -627,6 +627,79 @@ async fn independent_muse_unknown_owner_subscriptions_incomplete() {
 }
 
 #[tokio::test]
+async fn get_event_subscriptions_byte_cap_preserves_evidence_and_reports_incomplete() {
+    let (_tmp, storage) = fresh_storage();
+    {
+        let s = storage.get().await.unwrap();
+        for i in 0..48 {
+            s.conn()
+                .execute(
+                    "INSERT INTO event_subscriptions \
+                     (repo, owner, name, event, handler_module, handler_proc, sources_json) \
+                     VALUES (?, '', ?, 'E', ?, 'P', '[\"cfg:DocumentObject.X\"]')",
+                    params![REPO, format!("Sub{i:02}"), "M".repeat(1024)],
+                )
+                .unwrap();
+        }
+    }
+    // По лимиту строк проходят все 48. Бюджет 48 000 байт оставляет 24.
+    let ctx = ToolContext {
+        repo: REPO,
+        root_path: None,
+        language: Some("bsl"),
+        storage: &storage,
+    };
+    let raw = GetEventSubscriptionsTool
+        .execute(
+            serde_json::json!({"repo": REPO, "source": "Document.X"}),
+            ctx,
+        )
+        .await;
+    let res = &raw["result"];
+    let rows = res["subscriptions"].as_array().unwrap();
+    assert_eq!(rows.len(), 24);
+    assert_eq!(raw["response_truncated"], true);
+    assert_eq!(res["subscriptions_truncated"], true);
+    assert_eq!(res["subscriptions_total"], 48);
+    assert_eq!(res["total"], 48);
+    assert_eq!(res["complete"], false);
+    assert_eq!(res["truncated"], true);
+    assert_eq!(res["count"], rows.len());
+    assert_eq!(rows[23]["name"], "Sub23");
+    assert_eq!(rows[23]["matched_source"], "cfg:DocumentObject.X");
+    assert_eq!(rows[23]["complete"], true);
+}
+
+#[tokio::test]
+async fn get_event_subscriptions_cap_on_sources_marks_the_affected_row() {
+    let (_tmp, storage) = fresh_storage();
+    {
+        let s = storage.get().await.unwrap();
+        let sources = serde_json::to_string(&vec!["cfg:DocumentObject.X"; 1500]).unwrap();
+        s.conn()
+            .execute(
+                "INSERT INTO event_subscriptions \
+                 (repo, owner, name, event, handler_module, handler_proc, sources_json) \
+                 VALUES (?, '', 'Sub', 'E', 'M', 'P', ?)",
+                params![REPO, sources],
+            )
+            .unwrap();
+    }
+    let res = run_tool(
+        &GetEventSubscriptionsTool,
+        &storage,
+        serde_json::json!({"repo": REPO}),
+    )
+    .await;
+    assert_eq!(res["count"], 1);
+    assert_eq!(res["total"], 1);
+    assert_eq!(res["subscriptions"][0]["source_details_truncated"], true);
+    assert_eq!(res["subscriptions"][0]["complete"], false);
+    assert_eq!(res["complete"], false);
+    assert_eq!(res["truncated"], true);
+}
+
+#[tokio::test]
 async fn get_event_subscriptions_lists_all_when_no_filters() {
     let (_tmp, storage) = fresh_storage();
     {

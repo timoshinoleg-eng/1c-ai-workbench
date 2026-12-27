@@ -7,3 +7,7 @@ query-0.9.0.2, exact candidate 79141d8055b03861180aa619ce97df460ce3b685
 Source is the repository public synthetic fixture passport-demo-dump only.
 The captured request/response files and capture report are byte-identical.
 No human decisions, real 1C data, or benchmark result are included.
+
+Replay this capture with `--pattern 'Движения|Регистры|Выполнить|Вычислить'`.
+The captured search was case-sensitive. The collector now checks the requested
+pattern against every stored grep request and defaults to case-insensitive search.

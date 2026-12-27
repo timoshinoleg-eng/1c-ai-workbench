@@ -185,46 +185,70 @@ def _request_entry(request: dict[str, Any], raw_response: bytes) -> dict[str, An
     return {"request": request, "response_sha256": hashlib.sha256(raw_response).hexdigest()}
 
 
-def _subscription_binding(directory: Path, document: str, raw: bytes) -> tuple[str, str]:
-    """Return bound/unbound/invalid; no hash implies no provenance for type matches."""
+def _request_records(directory: Path) -> dict[str, Any] | None:
     path = directory / REQUESTS_NAME
-    if not path.is_file():
+    if not path.exists():
+        return None
+    try:
+        manifest = link_checker._read_json(path, read_verified_file(path))
+        if (
+            manifest["schema"] != REQUESTS_SCHEMA
+            or type(manifest["schema_version"]) is not int
+            or manifest["schema_version"] != 1
+            or manifest["origin"] not in ("live-stdio", "synthetic-fixture")
+            or not isinstance(manifest["responses"], dict)
+        ):
+            raise ValueError("неизвестная схема или происхождение")
+        profile_files = {p.name for p in directory.glob("get_object_profile*.stdio.json")}
+        profile_records = {name for name in manifest["responses"] if name.startswith("get_object_profile")}
+        if profile_files != {PROFILE_NAME} or profile_records != {PROFILE_NAME}:
+            raise ValueError("ожидается ровно один запрос и ответ get_object_profile")
+        return manifest["responses"]
+    except (OSError, ValueError, KeyError) as exc:
+        raise ReviewCollectionError(f"Некорректный манифест запросов: {exc}") from exc
+
+
+def _bound_call(name: str, raw: bytes, records: dict[str, Any], tool: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Validate and parse the very same response buffer. A pair is not a server signature."""
+    try:
+        entry = records[name]
+        request = entry["request"]
+        params = request["params"]
+        if entry["response_sha256"] != hashlib.sha256(raw).hexdigest():
+            raise ValueError("SHA-256 исходного ответа не совпал")
+        response = link_checker._read_json(Path(name), raw)
+        if (
+            request["jsonrpc"] != "2.0"
+            or response.get("jsonrpc") != "2.0"
+            or type(request["id"]) not in (int, str)
+            or type(response.get("id")) is not type(request["id"])
+            or response["id"] != request["id"]
+            or "error" in response
+        ):
+            raise ValueError("некорректный ответ JSON-RPC или несовпадение id")
+        if request["method"] != "tools/call" or params["name"] != tool or not isinstance(params["arguments"], dict):
+            raise ValueError(f"ожидается запрос tools/call {tool}")
+        return response, params["arguments"]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ReviewCollectionError(f"{name}: некорректная привязка запроса к ответу: {exc}") from exc
+
+
+def _subscription_binding(records: dict[str, Any] | None, document: str, raw: bytes) -> tuple[str, str]:
+    """Return bound/unbound/invalid; no hash implies no provenance for type matches."""
+    if records is None:
         return (
             "unbound",
             "Нет сохранённой привязки запроса к ответу подписок; только явный точный источник остаётся черновым.",
         )
     try:
-        manifest = json.loads(path.read_bytes())
+        _, args = _bound_call(SUBSCRIPTIONS_NAME, raw, records, "get_event_subscriptions")
         if (
-            manifest["schema"] != REQUESTS_SCHEMA
-            or manifest["schema_version"] != 1
-            or manifest["origin"] not in {"live-stdio", "synthetic-fixture"}
-        ):
-            raise ValueError("неизвестная схема/происхождение")
-        entry = manifest["responses"][SUBSCRIPTIONS_NAME]
-        request = entry["request"]
-        args = request["params"]["arguments"]
-        if (
-            request["jsonrpc"] != "2.0"
-            or request["method"] != "tools/call"
-            or request["params"]["name"] != "get_event_subscriptions"
-            or args["repo"] != "onec"
+            args["repo"] != "onec"
             or _canonical_document_source(args["source"]) != _canonical_document_source(document)
             or _canonical_document_source(document) is None
         ):
-            raise ValueError("запрос относится к иному инструменту, репозиторию или документу")
-        if entry["response_sha256"] != hashlib.sha256(raw).hexdigest():
-            raise ValueError("SHA-256 исходного ответа не совпал")
-        response = json.loads(raw)
-        if (
-            response.get("jsonrpc") != "2.0"
-            or not isinstance(request["id"], (int, str))
-            or isinstance(request["id"], bool)
-            or type(response.get("id")) is not type(request["id"])
-            or response.get("id") != request["id"]
-        ):
-            raise ValueError("JSON-RPC id не совпал")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ValueError("запрос относится к иному репозиторию или документу")
+    except (ValueError, KeyError) as exc:
         return "invalid", f"Некорректная привязка ответа подписок: {exc}; связь не создана."
     return "bound", "Ответ связан с сохранённым запросом и его SHA-256; это не доказательство подлинности MCP."
 
@@ -401,13 +425,21 @@ def _add_subscription_transition(
                 "Нет сохранённой привязки запроса; только явный точный источник рассматривается как черновик.",
             )
         )
-    incomplete = []
-    if result.get("truncated") is True:
-        incomplete.append("truncated: true")
+    # Older servers capped the serialized response after computing count,
+    # complete and truncated. Check the delivered rows and both layers.
+    incomplete = [
+        f"{flag}: true"
+        for flag in ("truncated", "subscriptions_has_more", "subscriptions_truncated", "response_truncated")
+        if result.get(flag) is True or subscriptions.get(flag) is True
+    ]
     if result.get("complete") is False:
         incomplete.append("complete: false")
-    if result.get("subscriptions_has_more") is True:
-        incomplete.append("subscriptions_has_more: true")
+    delivered = len(result["subscriptions"])
+    for field in ("count", "total", "subscriptions_total"):
+        if field in result and (type(result[field]) is not int or result[field] != delivered):
+            incomplete.append(f"{field} не соответствует числу полученных строк ({delivered})")
+    if any(not isinstance(row, dict) for row in result["subscriptions"]):
+        incomplete.append("есть неразобранные строки")
     if incomplete:
         gaps.append(
             _gap(
@@ -417,6 +449,7 @@ def _add_subscription_transition(
                 + "). Видимые строки остаются черновыми; полнота не утверждается.",
             )
         )
+        gaps.append(_gap("grep_code", "Поиск по обработчикам ограничен видимыми подписками, выдача неполна."))
     if result.get("warnings"):
         gaps.append(
             _gap(
@@ -569,15 +602,9 @@ def build_review_draft(
         else:
             item["kind"] = "manual_review_candidate"
     grep_result = importer._tool_result(grep_code, "grep_code")
-    if grep_result.get("complete") is False:
+    if grep_result.get("complete") is None:
         draft["limits"]["source_gaps"].append(
-            _gap("grep_code", "complete: false; выдача неполна, отсутствие кода не утверждается.")
-        )
-    elif grep_result.get("complete") is not True:
-        draft["limits"]["source_gaps"].append(_gap("grep_code", "Полнота ответа не установлена: нет complete: true."))
-    if grep_result.get("warnings"):
-        draft["limits"]["source_gaps"].append(
-            _gap("grep_code", "Предупреждения индексатора сохранены в raw; полнота требует сверки.")
+            _gap("grep_code", "Нет complete: true. Охват модулей не подтверждён, выдача неполна.")
         )
     _add_subscription_transition(
         draft,
@@ -780,17 +807,40 @@ def _response_error(path: Path) -> str:
     return "сохранённый ответ не разобран"
 
 
-def _read_saved(path: Path, tool: str) -> dict[str, Any]:
+def _read_saved(
+    path: Path, tool: str, records: dict[str, Any] | None = None, expected: dict[str, Any] | None = None
+) -> dict[str, Any]:
     try:
-        return importer.read_saved_tool_json(path)
+        if records is None:
+            return importer.read_saved_tool_json(path)
+        response, args = _bound_call(path.name, read_verified_file(path), records, tool)
+        if args != expected or ("limit" in args and type(args["limit"]) is not int):
+            raise ReviewCollectionError(f"{path.name}: аргументы {tool} не соответствуют плану запроса.")
+        return importer.parse_saved_tool_envelope(response)
     except (OSError, UnicodeError, json.JSONDecodeError, importer.PassportImportError) as exc:
         raise ReviewCollectionError(
             f"{tool}: индекс недоступен или ответ не читается: {_response_error(path)}; {exc}"
         ) from exc
 
 
-def _read_grep_responses(directory: Path) -> dict[str, Any]:
+def _read_grep_responses(
+    directory: Path, records: dict[str, Any] | None = None, plan: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
     paths = sorted(directory.glob("grep_code*.stdio.json"))
+    expected = {item["name"]: item["arguments"] for item in plan or []}
+    if records is not None:
+        recorded = {name for name in records if name.startswith("grep_code")}
+        for name, entry in records.items():
+            try:
+                tool = entry["request"]["params"]["name"]
+            except (KeyError, TypeError):
+                continue  # initialize, tools/list, or an unrelated malformed optional record
+            if tool == "grep_code":
+                recorded.add(name)
+            if tool == "get_object_profile" and name != PROFILE_NAME:
+                raise ReviewCollectionError("Лишняя запись get_object_profile в манифесте.")
+        if not expected or recorded != expected.keys() or {path.name for path in paths} != expected.keys():
+            raise ReviewCollectionError("Набор целей grep_code в плане, манифесте и каталоге ответов не совпал.")
     if not paths:
         paths = [directory / GREP_NAME]
     files: dict[str, list[Any]] = {}
@@ -799,13 +849,19 @@ def _read_grep_responses(directory: Path) -> dict[str, Any]:
     complete: bool | None = True
     warnings: list[Any] = []
     for path in paths:
-        result = importer._tool_result(_read_saved(path, "grep_code"), "grep_code")
-        truncated = truncated or result.get("truncated") is True
+        args = expected.get(path.name)
+        payload = _read_saved(path, "grep_code", records, args)
+        result = importer._tool_result(payload, "grep_code")
+        if args is not None and "limit" in result and (type(result["limit"]) is not int or result["limit"] != args["limit"]):
+            raise ReviewCollectionError(f"{path.name}: limit ответа не соответствует запросу grep_code.")
+        truncated = truncated or result.get("truncated") is True or payload.get("response_truncated") is True
         if result.get("complete") is False:
             complete = False
         elif result.get("complete") is not True and complete is True:
             complete = None
         for warning in result.get("warnings", []) if isinstance(result.get("warnings"), list) else []:
+            if len(warnings) >= 10:
+                break
             if warning not in warnings:
                 warnings.append(warning)
         raw_files = result.get("files")
@@ -813,6 +869,8 @@ def _read_grep_responses(directory: Path) -> dict[str, Any]:
             raise ReviewCollectionError("grep_code.result.files должен быть объектом.")
         for relative, lines in raw_files.items():
             canonical = _candidate_path(relative) or relative
+            if args is not None and "path_glob" in args and canonical != args["path_glob"]:
+                raise ReviewCollectionError(f"{path.name}: ответ grep_code содержит путь вне path_glob.")
             if not isinstance(lines, list):
                 raise ReviewCollectionError("grep_code.result.files содержит не список строк.")
             for line in lines:
@@ -823,7 +881,7 @@ def _read_grep_responses(directory: Path) -> dict[str, Any]:
                         continue
                     seen.add(key)
                 files.setdefault(canonical, []).append(line)
-    if truncated:
+    if truncated or warnings:
         complete = False
     return {
         "result": {
@@ -897,7 +955,11 @@ def _match_source_procedures(items: list[dict[str, Any]], result: dict[str, Any]
 
 
 def _attach_bound_procedures(
-    draft: dict[str, Any], directory: Path, export_root: Path, manifest_files: list[dict[str, Any]]
+    draft: dict[str, Any],
+    directory: Path,
+    export_root: Path,
+    manifest_files: list[dict[str, Any]],
+    records: dict[str, Any] | None,
 ) -> None:
     """Both live and replay use the same request-bound response and checked source bytes."""
     items_by_path: dict[str, list[dict[str, Any]]] = {}
@@ -907,59 +969,32 @@ def _attach_bound_procedures(
             items_by_path.setdefault(path, []).append(item)
     if not items_by_path:
         return
-    try:
-        manifest = json.loads(read_verified_file(directory / REQUESTS_NAME))
-        if (
-            manifest["schema"] != REQUESTS_SCHEMA
-            or type(manifest["schema_version"]) is not int
-            or manifest["schema_version"] != 1
-            or manifest["origin"] not in {"live-stdio", "synthetic-fixture"}
-            or not isinstance(manifest["responses"], dict)
-        ):
-            raise ValueError("invalid summary manifest")
-    except (OSError, UnicodeError, ValueError, KeyError, TypeError, UnsafeExportPath):
+    if records is None:
         draft["limits"]["source_gaps"].append(
             _gap("get_file_summary", "Нет пригодной привязки запросов MCP. Процедуры кандидатов на запись не доказаны.")
         )
         return
-    by_path: dict[str, list[tuple[str, dict[str, Any]]]] = {}
-    for name, record in manifest["responses"].items():
+    by_path: dict[str, list[str]] = {}
+    for name, record in records.items():
         try:
             request = record["request"]
             if request["params"]["name"] != "get_file_summary":
                 continue
             path = _candidate_path(request["params"]["arguments"]["path"])
             if path is not None:
-                by_path.setdefault(path, []).append((name, record))
+                by_path.setdefault(path, []).append(name)
         except (KeyError, TypeError, AttributeError):
             continue
     hashes = {row["path"]: row["sha256"] for row in manifest_files}
     for path, summaries in by_path.items():
         if len(summaries) != 1 or path not in hashes or path not in items_by_path:
             continue
-        name, record = summaries[0]
+        name = summaries[0]
         try:
-            request = record["request"]
-            args = request["params"]["arguments"]
-            if (
-                not re.fullmatch(r"file-summary-\d+\.stdio\.json", name)
-                or request["jsonrpc"] != "2.0"
-                or request["method"] != "tools/call"
-                or args != {"repo": "onec", "path": path}
-                or type(request["id"]) not in (str, int)
-            ):
+            if not re.fullmatch(r"file-summary-\d+\.stdio\.json", name):
                 continue
-            raw = read_verified_file(directory / name)
-            if hashlib.sha256(raw).hexdigest() != record["response_sha256"]:
-                continue
-            response = json.loads(raw)
-            if (
-                response.get("jsonrpc") != "2.0"
-                or type(response.get("id")) is not type(request["id"])
-                or response.get("id") != request["id"]
-            ):
-                continue
-            result = _normalized_tool_result(response, "get_file_summary")
+            payload = _read_saved(directory / name, "get_file_summary", records, {"repo": "onec", "path": path})
+            result = importer._tool_result(payload, "get_file_summary")
             relative = link_checker._relative_path(path)
             source = link_checker._resolve_inside(export_root, relative)
             if source is None:
@@ -1409,7 +1444,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--pattern",
         default="(?i:Движения|Регистры|Выполнить|Вычислить)",
-        help="Regex для существующего grep_code в живом режиме",
+        help="Regex для grep_code и проверки сохранённых запросов при replay",
     )
     parser.add_argument("--binary-origin", default="operator-provided", help="Происхождение бинарника для run.json")
     parser.add_argument(
@@ -1498,7 +1533,7 @@ def main(argv: list[str] | None = None) -> int:
             for source in sorted(source_directory.glob("*.stdio.json")):
                 link_checker._create_new_file(responses / source.name, read_verified_file(source))
             request_manifest = source_directory / REQUESTS_NAME
-            if request_manifest.is_file():
+            if os.path.lexists(request_manifest):
                 link_checker._create_new_file(responses / REQUESTS_NAME, read_verified_file(request_manifest))
         else:
             responses = output / "raw"
@@ -1553,22 +1588,61 @@ def main(argv: list[str] | None = None) -> int:
         grep_code: dict[str, Any] | None = None
         subscriptions: dict[str, Any] | None = None
         subscription_binding = "unbound"
+        search_binding = "unbound"
+        records = None
+        plan: list[dict[str, Any]] = []
         if not any(item["what"] == "index" for item in gaps):
             try:
-                profile = _read_saved(responses / PROFILE_NAME, "get_object_profile")
-                importer.require_found_if_reported(importer._tool_result(profile, "get_object_profile"))
-                grep_code = _read_grep_responses(responses)
+                records = _request_records(responses)
+                if records is None:
+                    gaps.append(
+                        _gap(
+                            "grep_code",
+                            "get_object_profile и grep_code: unbound. Область поиска не доказана без mcp-requests.json, выдача неполна.",
+                        )
+                    )
+                profile = _read_saved(
+                    responses / PROFILE_NAME, "get_object_profile", records, {"repo": "onec", "full_name": args.document}
+                )
+                profile_result = importer._tool_result(profile, "get_object_profile")
+                importer.require_found_if_reported(profile_result)
+                if records is not None and profile_result.get("full_name") != args.document:
+                    raise ReviewCollectionError("Ответ get_object_profile относится к иному документу.")
+                subscription_path = responses / SUBSCRIPTIONS_NAME
+                if subscription_path.is_file():
+                    try:
+                        raw_subscription = read_verified_file(subscription_path)
+                        subscriptions = importer.parse_saved_tool_envelope(json.loads(raw_subscription))
+                        subscription_binding, binding_note = _subscription_binding(records, args.document, raw_subscription)
+                        gaps.append(_gap("get_event_subscriptions", binding_note))
+                    except (OSError, ValueError, AttributeError) as exc:
+                        gaps.append(_gap("get_event_subscriptions", f"Ответ подписок недоступен: {exc}"))
+                if records is not None:
+                    observed = manifest_files
+                    if observed is None and subscription_binding == "bound":
+                        # Exploratory replay also needs actual handler paths. This scan does not qualify a capture.
+                        observed, issues = preflight.scan_snapshot(export_root)
+                        if issues:
+                            raise ReviewCollectionError("Не удалось проверить область поиска обработчиков в выгрузке.")
+                    plan = plan_grep_requests(
+                        profile,
+                        subscriptions if subscription_binding == "bound" else None,
+                        args.document,
+                        args.pattern,
+                        request_bound=subscription_binding == "bound",
+                        candidate_paths=_observed_module_paths(observed or []),
+                    )
+                grep_code = _read_grep_responses(responses, records, plan)
+                if records is not None:
+                    search_binding = "bound"
             except ReviewCollectionError as exc:
-                gaps.append(_gap("index", str(exc)))
-        subscription_path = responses / SUBSCRIPTIONS_NAME
-        if subscription_path.is_file():
-            try:
-                raw_subscription = subscription_path.read_bytes()
-                subscriptions = importer.parse_saved_tool_envelope(json.loads(raw_subscription))
-                subscription_binding, binding_note = _subscription_binding(responses, args.document, raw_subscription)
-                gaps.append(_gap("get_event_subscriptions", binding_note))
-            except (OSError, UnicodeError, json.JSONDecodeError, importer.PassportImportError, ReviewCollectionError) as exc:
-                gaps.append(_gap("get_event_subscriptions", f"Ответ подписок недоступен: {exc}"))
+                profile = None
+                detail = " ".join(str(exc).splitlines())
+                if (responses / REQUESTS_NAME).exists():
+                    search_binding = "invalid"
+                    detail = f"{REQUESTS_NAME}: отказ в привязке get_object_profile и grep_code. {detail}"
+                    print(detail, file=sys.stderr)
+                gaps.append(_gap("index", detail))
         if profile is not None and grep_code is not None:
             draft = build_review_draft(
                 profile,
@@ -1581,7 +1655,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             draft["limits"]["source_gaps"].extend(gaps)
             if manifest_files is not None:
-                _attach_bound_procedures(draft, responses, export_root, manifest_files)
+                _attach_bound_procedures(draft, responses, export_root, manifest_files, records)
         else:
             if not any(item["what"] == "get_event_subscriptions" for item in gaps):
                 gaps.append(
@@ -1659,6 +1733,8 @@ def main(argv: list[str] | None = None) -> int:
                 "snapshot_manifest_sha256": snapshot_manifest_digest,
                 "full_call_graph": False,
                 "subscription_request_binding": subscription_binding,
+                "profile_request_binding": search_binding,
+                "grep_request_binding": search_binding,
                 **live_metadata,
             },
         )

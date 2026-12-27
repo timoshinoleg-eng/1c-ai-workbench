@@ -5,7 +5,7 @@
 // `index_extras::index_event_subscriptions` (этап 4c) из
 // EventSubscriptions/<Name>.xml.
 //
-// Защита контекста: ответ ограничен `limit` строками (default 200, max 2000).
+// Защита контекста: ответ ограничен `limit` строками (default 50, max 2000).
 // При превышении возвращаются первые `limit` подписок, рядом — `total`
 // (полное число) и `truncated=true`, чтобы модель сузила фильтр
 // (handler_module/event) или дослала больший limit. Без этого
@@ -497,7 +497,9 @@ impl IndexTool for GetEventSubscriptionsTool {
          requested_source, matches_source, matched_source, matched_via \
          (exact/defined_type/type_set), defined_type, complete, truncated, \
          warnings. DocumentObject и DocumentRef различаются. Ответ ограничен \
-         limit (default 50, max 2000). For BSL/1C repositories only."
+         limit (default 50, max 2000). При усечении по числу строк или \
+         размеру ответа возвращаются complete=false и truncated=true. \
+         count — число отданных подписок, total — до усечения. For BSL/1C repositories only."
     }
 
     fn input_schema(&self) -> Value {
@@ -834,7 +836,7 @@ impl IndexTool for GetEventSubscriptionsTool {
             let count = out.len();
             all_warnings.sort();
             all_warnings.dedup();
-            crate::tools::wrap_with_meta(
+            let mut response = crate::tools::wrap_with_meta(
                 "get_event_subscriptions",
                 json!({
                     "subscriptions": out,
@@ -847,7 +849,32 @@ impl IndexTool for GetEventSubscriptionsTool {
                     "limit": limit,
                 }),
                 Vec::new(),
-            )
+            );
+            // После лимита строк возможен ещё и байтовый кап. total относится
+            // ко всей выборке, count — только к реально отданным строкам.
+            if response["response_truncated"].as_bool() == Some(true) {
+                let result = &mut response["result"];
+                result["complete"] = json!(false);
+                result["truncated"] = json!(true);
+                if let Some(rows) = result["subscriptions"].as_array_mut() {
+                    // Доказательство в сохранённой строке остаётся полным,
+                    // если не обрезаны её собственные массивы.
+                    for row in rows.iter_mut() {
+                        if [
+                            "sources_truncated",
+                            "source_details_truncated",
+                            "warnings_truncated",
+                        ]
+                        .iter()
+                        .any(|key| row[*key].as_bool() == Some(true))
+                        {
+                            row["complete"] = json!(false);
+                        }
+                    }
+                    result["count"] = json!(rows.len());
+                }
+            }
+            response
         })
     }
 }

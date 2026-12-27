@@ -150,7 +150,7 @@ def test_truncated_output_and_ambiguous_owner_remain_visible() -> None:
 def test_missing_subscription_tool_is_a_limit_not_an_empty_graph(tmp_path: Path) -> None:
     responses = tmp_path / "responses"
     responses.mkdir()
-    for name in ("get_object_profile.stdio.json", "grep_code.stdio.json"):
+    for name in (collector.PROFILE_NAME, "grep_code.target-001.stdio.json"):
         shutil.copy2(RESPONSES / name, responses / name)
     output = tmp_path / "materials"
     assert collector.main(saved_args(output, responses)) == 0
@@ -368,7 +368,7 @@ def subscription_transitions(draft: dict[str, Any]) -> list[dict[str, Any]]:
 
 def test_subscription_selects_exact_target_row_not_first() -> None:
     profile = collector.importer.read_saved_tool_json(RESPONSES / "get_object_profile.stdio.json")
-    grep = collector.importer.read_saved_tool_json(RESPONSES / "grep_code.stdio.json")
+    grep = collector._read_grep_responses(RESPONSES)
     subscriptions = collector.importer.read_saved_tool_json(SUBSCRIPTION_SOURCE)
     draft = collector.build_review_draft(profile, grep, subscriptions, OBJECT, "source-filter", "2026-12-22")
     transitions = subscription_transitions(draft)
@@ -512,31 +512,21 @@ def test_output_cannot_be_created_inside_export(tmp_path: Path, capsys: Any) -> 
     assert tree_bytes(export) == before
 
 
-def _fixture_request(directory: Path, document: str, *, response_directory: Path | None = None) -> None:
-    """Authored test request; do not pretend it was captured from live MCP."""
-    source = (response_directory or directory) / collector.SUBSCRIPTIONS_NAME
-    blob = source.read_bytes()
-    response = json.loads(blob)
-    record = {
-        "schema": "1c-passport-mcp-requests",
-        "schema_version": 1,
-        "origin": "synthetic-fixture",
-        "responses": {
-            collector.SUBSCRIPTIONS_NAME: {
-                "request": {
-                    "jsonrpc": "2.0",
-                    "id": response["id"],
-                    "method": "tools/call",
-                    "params": {
-                        "name": "get_event_subscriptions",
-                        "arguments": {"repo": "onec", "source": document, "limit": 50},
-                    },
-                },
-                "response_sha256": hashlib.sha256(blob).hexdigest(),
-            }
-        },
-    }
-    (directory / "mcp-requests.json").write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+def _fixture_request(directory: Path, document: str) -> None:
+    """Isolate a bad subscription binding. Without a trusted handler or profile module, the plan is unscoped."""
+    path = directory / collector.REQUESTS_NAME
+    manifest = json.loads(path.read_bytes())
+    records = manifest["responses"]
+    records[collector.SUBSCRIPTIONS_NAME]["request"]["params"]["arguments"]["source"] = document
+    for target in directory.glob("grep_code.target-*.stdio.json"):
+        pair = records.pop(target.name)
+        if target.name == "grep_code.target-001.stdio.json":
+            del pair["request"]["params"]["arguments"]["path_glob"]
+            records[collector.GREP_NAME] = pair
+            target.rename(directory / collector.GREP_NAME)
+        else:
+            target.unlink()
+    path.write_text(json.dumps(manifest), encoding="utf-8")
 
 
 def test_foreign_defined_type_response_with_other_document_request_is_not_attributed(tmp_path: Path) -> None:
@@ -714,20 +704,16 @@ def test_live_materials_preserve_exact_response_bytes_and_request_pair(tmp_path:
     # No daemon/binary executed: fake captured responses test the production write,
     # hash, re-read, and attribution path. CRLF detects accidental reserialization.
     raw = {p.name: p.read_bytes().replace(b"\n", b"\r\n") for p in RESPONSES.glob("*.stdio.json")}
-    request = {
-        "jsonrpc": "2.0",
-        "id": json.loads(raw[collector.SUBSCRIPTIONS_NAME])["id"],
-        "method": "tools/call",
-        "params": {"name": "get_event_subscriptions", "arguments": {"repo": "onec", "source": OBJECT}},
-    }
-    record = collector._request_entry(request, raw[collector.SUBSCRIPTIONS_NAME])
+    records = json.loads((RESPONSES / collector.REQUESTS_NAME).read_bytes())["responses"]
+    for name, blob in raw.items():
+        records[name]["response_sha256"] = hashlib.sha256(blob).hexdigest()
     monkeypatch.setattr(
         collector,
         "run_live_stdio",
         lambda *_, **_kwargs: {
             "responses": {k: json.loads(v) for k, v in raw.items()},
             "raw_responses": raw,
-            "request_records": {collector.SUBSCRIPTIONS_NAME: record},
+            "request_records": records,
             "warnings": [],
             "binary_version": "test fixture",
             "binary_sha256": "0" * 64,
@@ -742,7 +728,7 @@ def test_live_materials_preserve_exact_response_bytes_and_request_pair(tmp_path:
     for name, expected in raw.items():
         assert (output / "raw" / name).read_bytes() == expected
     manifest = json.loads((output / "raw" / "mcp-requests.json").read_bytes())
-    assert manifest["responses"][collector.SUBSCRIPTIONS_NAME] == record
+    assert manifest["responses"] == records
     assert len(subscription_transitions(json.loads((output / "findings.json").read_bytes()))) == 1
 
 
@@ -828,6 +814,7 @@ def test_replay_uses_bound_live_file_maps_without_confirming_findings(tmp_path: 
     fixture = ROOT / "tests" / "fixtures" / "passport-review-live-replay-67"
     output = tmp_path / "review"
     args = [*saved_args(output, fixture / "raw"), "--preflight", str(fixture / "capture.json")]
+    args += ["--pattern", "Движения|Регистры|Выполнить|Вычислить"]
     assert collector.main(args) == 0
     draft = json.loads((output / "findings.json").read_text(encoding="utf-8"))
     direct = [f for f in draft["findings"] if f["kind"] == "direct_write_candidate"]
@@ -868,7 +855,7 @@ def test_replay_refuses_unbound_stale_or_ambiguous_file_maps(tmp_path: Path) -> 
             manifest["responses"][summary]["response_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
         binding.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
         output = tmp_path / case / "review"
-        args = saved_args(output, raw)
+        args = [*saved_args(output, raw), "--pattern", "Движения|Регистры|Выполнить|Вычислить"]
         if case != "no_capture":
             args += ["--preflight", str(fixture / "capture.json")]
         assert collector.main(args) == 0
@@ -901,7 +888,7 @@ def test_default_grep_and_explicit_pattern(tmp_path):
 def test_replay_register_case_and_collision(tmp_path, collision):
     raw = tmp_path / f"raw-{collision}"
     shutil.copytree(RESPONSES, raw)
-    grep = raw / collector.GREP_NAME
+    grep = raw / "grep_code.target-001.stdio.json"
     grep.write_text(
         grep.read_text(encoding="utf8").replace("Движения.ОстаткиПроб.Добавить(", "движения.остаткипроб.добавить("),
         encoding="utf8",
@@ -914,6 +901,11 @@ def test_replay_register_case_and_collision(tmp_path, collision):
         payload["result"]["data_links"]["writes_to_registers"].append(f"InformationRegister.{collision}")
         part["text"] = json.dumps(payload)
         profile.write_text(json.dumps(envelope), encoding="utf8")
+    sidecar = raw / collector.REQUESTS_NAME
+    manifest = json.loads(sidecar.read_bytes())
+    for name in (collector.PROFILE_NAME, grep.name):
+        manifest["responses"][name]["response_sha256"] = hashlib.sha256((raw / name).read_bytes()).hexdigest()
+    sidecar.write_text(json.dumps(manifest), encoding="utf-8")
     out = tmp_path / f"out-{collision}"
     export = tmp_path / "export"
     shutil.copytree(DUMP, export)
@@ -925,9 +917,9 @@ def test_replay_register_case_and_collision(tmp_path, collision):
     args[args.index("--export-root") + 1] = str(export)
     assert collector.main(args) == 0
     links = json.loads((out / "link-check.json").read_bytes())
-    assert next(row for row in links["results"] if row["id"] == "grep-007")["text"]["status"] == "match"
     draft = json.loads((out / "findings.json").read_bytes())
-    item = next(row for row in draft["findings"] if row["id"] == "grep-007")
+    item = next(row for row in draft["findings"] if row.get("owner") == "base" and row.get("line_start") == 3)
+    assert next(row for row in links["results"] if row["id"] == item["id"])["text"]["status"] == "match"
     assert "движения.остаткипроб.добавить(" in item["quote"]
     if collision:
         assert "register" not in item

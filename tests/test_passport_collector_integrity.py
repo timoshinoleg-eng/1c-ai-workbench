@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 """The collector may label a method only when the bound summary agrees with actual BSL."""
 
+import hashlib
 import importlib.util
 import json
 import shutil
@@ -88,9 +89,9 @@ def collect(
         DEFAULT_PROFILE if profile is None else profile,
     )
     add(
-        collector.GREP_NAME,
+        "grep_code.target-001.stdio.json",
         "grep_code",
-        {},
+        {"repo": "onec", "regex": "(?i:Движения|Регистры|Выполнить|Вычислить)", "limit": 100, "path_glob": MODULE},
         {"files": ({MODULE: [f"{hit}: {lines[hit-1]}"]} if hit else {}), "complete": True},
     )
     if functions is None:
@@ -217,3 +218,122 @@ def test_subscription_summary_distinguishes_partial_empty_from_absence():
     review = collector.render_review(draft, {"results": []})
     section = review.split("## Переход от подписки к обработчику", 1)[1].split("##", 1)[0]
     assert "неполон" in section and "отсутствие" in section
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "bound",
+        "legacy",
+        "schema",
+        "profile-bytes",
+        "extra-profile",
+        "profile-id",
+        "profile-document",
+        "grep-bytes",
+        "grep-tool",
+        "grep-id",
+        "repo",
+        "regex",
+        "path_glob",
+        "limit",
+        "language",
+        "missing-file",
+        "missing-record",
+        "extra-file",
+        "extra-record",
+        "missing-handler",
+        "wrong-hit-path",
+        "custom-pattern",
+        "custom-mismatch",
+    ],
+)
+def test_planned_request_binding(tmp_path, case):
+    raw = tmp_path / "raw"
+    shutil.copytree(FIX / "passport-review-mcp", raw)
+    sidecar = raw / collector.REQUESTS_NAME
+    manifest = json.loads(sidecar.read_bytes())
+    records = manifest["responses"]
+    profile = records[collector.PROFILE_NAME]["request"]
+    target = raw / "grep_code.target-002.stdio.json"
+    request = records[target.name]["request"]
+    extra = raw / "grep_code.unplanned.stdio.json"
+    pattern = []
+    if case == "legacy":
+        sidecar.unlink()
+    elif case == "schema":
+        manifest["schema_version"] = True
+    elif case in {"profile-bytes", "grep-bytes"}:
+        path = raw / collector.PROFILE_NAME if case == "profile-bytes" else target
+        path.write_bytes(path.read_bytes() + b"\n")
+    elif case == "extra-profile":
+        shutil.copyfile(raw / collector.PROFILE_NAME, raw / "get_object_profile.extra.stdio.json")
+    elif case == "profile-id":
+        profile["id"] = float(profile["id"])
+    elif case == "profile-document":
+        profile["params"]["arguments"]["full_name"] = "Document.Чужой"
+    elif case == "grep-tool":
+        request["params"]["name"] = "grep_text"
+    elif case == "grep-id":
+        request["id"] = str(request["id"])
+    elif case in {"repo", "regex", "path_glob", "limit", "language"}:
+        request["params"]["arguments"][case] = 100.0 if case == "limit" else "other"
+    elif case == "missing-file":
+        target.unlink()
+    elif case == "missing-record":
+        del records[target.name]
+    elif case == "extra-file":
+        extra.write_bytes(target.read_bytes())
+    elif case == "extra-record":
+        records[extra.name] = records[target.name]
+    elif case == "missing-handler":
+        handler = raw / "grep_code.target-003.stdio.json"
+        del records[handler.name]
+        handler.unlink()
+    elif case == "wrong-hit-path":
+        envelope = json.loads(target.read_bytes())
+        payload = json.loads(envelope["result"]["content"][0]["text"])
+        files = payload["result"]["files"]
+        files[MODULE] = files.pop(request["params"]["arguments"]["path_glob"])
+        envelope["result"]["content"][0]["text"] = json.dumps(payload)
+        target.write_text(json.dumps(envelope), encoding="utf-8")
+        records[target.name]["response_sha256"] = hashlib.sha256(target.read_bytes()).hexdigest()
+    elif case.startswith("custom-"):
+        pattern = ["--pattern", "Движения|Выполнить"]
+        if case == "custom-pattern":
+            for name, entry in records.items():
+                if name.startswith("grep_code"):
+                    entry["request"]["params"]["arguments"]["regex"] = pattern[1]
+    if case != "legacy":
+        sidecar.write_text(json.dumps(manifest), encoding="utf-8")
+    out = tmp_path / "review"
+    rc = collector.main(
+        [
+            "--document",
+            DOCUMENT,
+            "--export-root",
+            str(FIX / "passport-demo-dump"),
+            "--saved-responses",
+            str(raw),
+            "--snapshot-id",
+            "scope",
+            "--snapshot-date",
+            "2026-12-27",
+            "--output",
+            str(out),
+            *pattern,
+        ]
+    )
+    run = json.loads((out / "run.json").read_bytes())
+    findings = json.loads((out / "findings.json").read_bytes())
+    review = (out / "review.md").read_text(encoding="utf-8")
+    if case in {"bound", "custom-pattern", "legacy"}:
+        assert rc == 0 and findings["findings"]
+        expected = "unbound" if case == "legacy" else "bound"
+        if case == "legacy":
+            assert "unbound" in review
+    else:
+        expected = "invalid"
+        assert rc == 2 and not findings["findings"]
+        assert "mcp-requests.json" in review and "код записи в полученной выдаче не найден" not in review
+    assert run["profile_request_binding"] == run["grep_request_binding"] == expected

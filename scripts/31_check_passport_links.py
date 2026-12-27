@@ -388,9 +388,20 @@ def _direct_write_owner(
     write = re.compile(
         r"\bДвижения\s*\.\s*" + re.escape(short) + r"\s*\.\s*(?:Добавить|ДобавитьПриход|ДобавитьРасход|Записать)\s*\(", re.I
     )
-    if not write.search("\n".join(proof.code_line(i) for i in range(start, end + 1))):
-        return {"status": "not_checked", "message": "В цитируемом коде нет однозначной операции с указанным регистром."}
-    return owner
+    code = "\n".join(proof.code_line(i) for i in range(start, end + 1))
+    # A member-access dot can precede the citation, even across blank lines and comments.
+    for call in write.finditer(code):
+        pos = call.start()
+        while pos and code[pos - 1].isspace():
+            pos -= 1
+        previous = code[pos - 1] if pos else ""
+        line = start - 1
+        while not previous and line > method[1]:
+            previous = proof.code_line(line).rstrip()[-1:]
+            line -= 1
+        if previous != ".":
+            return owner
+    return {"status": "not_checked", "message": "В цитируемом коде нет однозначной операции с указанным регистром."}
 
 
 def _qualified_capture(root: Path, path: Path) -> tuple[dict[str, str], dict[str, Any]]:

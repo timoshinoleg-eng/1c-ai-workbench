@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_passport_collector_integrity import collect as collect_bsl
 
 ROOT = Path(__file__).resolve().parents[1]
 FIX = ROOT / "tests/fixtures"
@@ -109,18 +110,23 @@ def _collect(tmp_path, *, orphan=False):
         out,
         "--saved-responses",
         FIX / "passport-review-live-replay-67/raw",
+        "--pattern",
+        "Движения|Регистры|Выполнить|Вычислить",
     )
-    binding = [
+    return out, _binding(tmp_path, out)
+
+
+def _binding(tmp_path, out):
+    return [
         "--export-root",
-        dump,
+        tmp_path / "export",
         "--manifest",
         out / "citation-files.json",
         "--module-map",
         out / "module-map.json",
         "--preflight",
-        capture,
+        tmp_path / "capture.json",
     ]
-    return out, binding
 
 
 def _finalize(tmp_path, findings, report, item, accepted_kind, options, label):
@@ -241,3 +247,51 @@ def test_xml_declaration_never_establishes_a_bsl_procedure(tmp_path, procedure):
         assert result.returncode == 1
         assert _allowed(findings, previous, item) == []
     assert _allowed(findings, report, item) == (["register_declaration"] if procedure is None else [])
+
+
+@pytest.mark.parametrize(
+    ("hit", "eligible"),
+    [
+        pytest.param(3, False, id="structure-member"),
+        pytest.param(7, False, id="dot-before-comments-and-blank-line"),
+        pytest.param(8, False, id="explicit-self"),
+        pytest.param(9, True, id="standalone"),
+        pytest.param(13, True, id="continued-assignment"),
+        pytest.param(14, True, id="standalone-after-member"),
+    ],
+)
+def test_direct_write_receiver(tmp_path, monkeypatch, hit, eligible):
+    call = "Движения.ОстаткиПроб.Добавить();"
+    lines = [
+        "Процедура ОбработкаПроведения(Отказ)",
+        '    Контейнер = Новый Структура("Движения", Новый Структура("ОстаткиПроб", Новый ТаблицаЗначений));',
+        f"    Контейнер.{call}",
+        "    Контейнер. // продолжение",
+        "",
+        "        // поле структуры",
+        f"        {call}",
+        f"    ЭтотОбъект.{call}",
+        f"    Движение = {call}",
+        "    Движение =",
+        "",
+        "        // Контейнер.",
+        f"        {call}",
+        f"    Контейнер.{call} Движение = {call}",
+        "КонецПроцедуры",
+    ]
+    rc, out = collect_bsl(tmp_path, monkeypatch, lines=lines, hit=hit)
+    assert rc == 0
+    findings, report = out / "findings.json", out / "link-check.json"
+    item = _find_item(_read(findings), "direct_write_candidate", DOC_MODULE)
+    assert item["procedure"] == "ОбработкаПроведения" and item["quote"] == lines[hit - 1]
+    assert item["line_start"] == item["line_end"] == hit
+    row = _report_row(_read(report), item)
+    assert row["text"]["status"] == row["files"]["status"] == "match"
+    result = _finalize(tmp_path, findings, report, item, "direct_write", _binding(tmp_path, out), "decision")
+    expected = ("match", 0) if eligible else ("not_checked", 1)
+    assert (row["owner"]["status"], result.returncode) == expected, result.stdout + result.stderr
+    if eligible:
+        assert "STATUS=FINAL" in result.stdout
+    else:
+        assert "owner.status='not_checked'" in result.stderr
+    assert _allowed(findings, report, item) == (["direct_write"] if eligible else [])

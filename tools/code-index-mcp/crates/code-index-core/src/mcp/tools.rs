@@ -1739,9 +1739,8 @@ fn compact_listed_files(files: &[crate::storage::models::ListedFile]) -> Vec<ser
 /// grep_code (Phase 2, v0.8.0): regex-поиск по содержимому **code-файлов** через
 /// `file_contents` (zstd). Закрывает слепые зоны `grep_body` (ищет только в телах
 /// функций/классов): module-level код, имена символов как идентификаторы,
-/// комментарии вне тел, макросы, use-импорты. Файлы с `oversize=true` пропускаются —
-/// для них нет content в индексе, нужно увеличить `max_code_file_size_bytes` либо
-/// читать с диска.
+/// комментарии вне тел, макросы, use-импорты. Недоступный код в области
+/// поиска помечается complete=false с примерами пропущенных путей.
 pub async fn grep_code(
     entry: &RepoEntry,
     regex: String,
@@ -1753,7 +1752,7 @@ pub async fn grep_code(
     bail_if_not_ready!(entry);
     let storage = acquire_storage!(entry);
     let want = limit.unwrap_or(GREP_CODE_DEFAULT_LIMIT);
-    match storage.grep_code_filtered(
+    match storage.grep_code_with_coverage(
         &regex,
         path_glob.as_deref(),
         language.as_deref(),
@@ -1761,19 +1760,22 @@ pub async fn grep_code(
         context_lines.unwrap_or(0),
         GREP_TOTAL_BYTES_CAP,
     ) {
-        Ok((matches, truncated)) => {
+        Ok(scan) => {
+            let matches = &scan.matches;
             let deps: Vec<String> = matches.iter().map(|m| m.path.clone()).collect();
             let shown = matches.len();
             // Компактная выдача: значение files[path] — плоский массив строк
             // "N: content" (см. compact_text_matches). Путь — один раз как ключ.
-            let files = compact_text_matches(&matches);
+            let files = compact_text_matches(matches);
             let payload = serde_json::json!({
                 "files": files,
                 "shown": shown,
                 "limit": want,
-                "truncated": truncated,
+                "truncated": scan.truncated,
+                "complete": scan.complete(),
+                "warnings": scan.warnings,
             });
-            let hint = if shown == 0 {
+            let hint = if shown == 0 && scan.complete() {
                 Some(grep_code_empty_hint(entry.language.as_deref()))
             } else {
                 None

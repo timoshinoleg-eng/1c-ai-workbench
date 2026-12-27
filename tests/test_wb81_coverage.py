@@ -48,6 +48,8 @@ def test_partial_profile_replay_keeps_unassigned_candidates_visible(tmp_path):
                 str(FIX / "passport-demo-dump"),
                 "--saved-responses",
                 str(raw),
+                "--pattern",
+                "Движения|Регистры|Выполнить|Вычислить",
                 "--preflight",
                 str(fixture / "capture.json"),
                 "--snapshot-id",
@@ -147,3 +149,46 @@ def test_wrapper_stock_fixture_is_indexable_designer_xml_not_citation_fixture(tm
     )
     assert list(evidence) == ["AccumulationRegister.ОстаткиТоваров"]
     assert len(evidence["AccumulationRegister.ОстаткиТоваров"]) == 1
+
+
+@pytest.mark.parametrize(
+    "flag",
+    ["subscriptions_truncated", "response_truncated", "subscriptions_has_more", "subscriptions_total", "count", "total"],
+)
+def test_subscription_cap_keeps_visible_handler_and_marks_search_incomplete(flag):
+    raw = FIX / "passport-review-live-replay-67/raw"
+    profile = collector.importer.read_saved_tool_json(raw / collector.PROFILE_NAME)
+    subscriptions = collector.importer.read_saved_tool_json(raw / collector.SUBSCRIPTIONS_NAME)
+    result = subscriptions["result"]
+    delivered = len(result["subscriptions"])
+    result.update(complete=True, truncated=False, count=delivered, total=delivered)
+    if flag == "response_truncated":
+        subscriptions[flag] = True
+    else:
+        result[flag] = delivered + 1 if flag in ("subscriptions_total", "count", "total") else True
+    draft = collector.build_review_draft(
+        profile,
+        {"result": {"files": {}, "complete": True}},
+        subscriptions,
+        "Document.ПеремещениеПроб",
+        "cap",
+        "2026-12-27",
+        subscription_binding="bound",
+    )
+    assert sum(row["kind"] == "subscription_handler_candidate" for row in draft["findings"]) == delivered == 1
+    review = collector.render_review(draft, {"results": []})
+    assert "Ответ подписок неполон" in review and flag in review
+    assert "выдача неполна" in review and "код записи в полученной выдаче не найден" not in review
+
+
+def test_module_gap_keeps_hits_and_identifies_unchecked_target():
+    raw = FIX / "passport-review-live-replay-67/raw"
+    profile = collector.importer.read_saved_tool_json(raw / collector.PROFILE_NAME)
+    grep = collector.importer.read_saved_tool_json(raw / "grep_code.target-001.stdio.json")
+    target = "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl"
+    grep["result"].update(complete=False, warnings=[f"missing_module: {target}"])
+    draft = collector.build_review_draft(profile, grep, None, "Document.ПеремещениеПроб", "scope", "2026-12-27")
+    assert any(row["kind"] == "direct_write_candidate" for row in draft["findings"])
+    assert any(target in gap["note"] for gap in draft["limits"]["source_gaps"] if gap["what"] == "grep_code")
+    review = collector.render_review(draft, {"results": []})
+    assert "выдача неполна" in review and "код записи в полученной выдаче не найден" not in review

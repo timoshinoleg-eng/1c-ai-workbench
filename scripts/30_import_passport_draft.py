@@ -83,6 +83,29 @@ def build_draft(profile: dict[str, Any], grep_code: dict[str, Any], snapshot_id:
                 ),
             }
         )
+    if grep_result.get("complete") is False or grep_result.get("warnings") or grep_code.get("response_truncated") is True:
+        gaps.append(
+            {
+                "what": "grep_code",
+                "note": (
+                    ("complete: false. " if grep_result.get("complete") is False else "")
+                    + "Охват поиска ограничен, выдача неполна. Отсутствие кода не установлено."
+                ),
+            }
+        )
+        # Keep a bounded sample of recognized module diagnostics. Arbitrary
+        # server text remains in raw, outside the generated operator report.
+        warnings = grep_result.get("warnings")
+        for warning in warnings[:10] if isinstance(warnings, list) else []:
+            if not isinstance(warning, str):
+                continue
+            cause, _, target = warning.partition(": ")
+            if (
+                cause in {"oversize", "missing_content", "missing_module", "unreadable_content"}
+                and target.isprintable()
+                and _relative_path(target)
+            ):
+                gaps.append({"what": "grep_code", "note": f"Модуль не проверен ({cause}): {target[:256]}"})
     for path in sorted(files, key=str):
         raw_lines = files[path]
         if not isinstance(path, str) or not isinstance(raw_lines, list):
