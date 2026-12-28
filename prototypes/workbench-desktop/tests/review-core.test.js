@@ -300,3 +300,95 @@ test('a draft subscription without a quote never completes review', async () => 
   assert.equal(row.operatorReviewed, false);
   assert.equal(row.needsReview, true);
 });
+
+// WB-82-UI-01: review boundaries are statements of findings.json only.
+test('limits model exposes findings.limits boundaries with record counts, never a completeness share', () => {
+  const findings = Review.parseFindings(findingsText);
+  const model = Review.limitsModel(findings, { status: 'matched' });
+  assert.equal(model.state, 'listed');
+  assert.equal(model.present, true);
+  assert.equal(model.counts.sourceGaps, 1);
+  assert.equal(model.counts.closedModules, 1);
+  assert.equal(model.counts.total, 2);
+  assert.equal(model.unusable, 0);
+  assert.equal(model.reportBound, true);
+  assert.equal(model.sourceGaps[0].kind, 'source_gaps');
+  assert.equal(model.sourceGaps[0].what, 'модуль менеджера документа');
+  assert.equal(model.closedModules[0].kind, 'closed_modules');
+  assert.equal(model.closedModules[0].module, 'FormModule');
+  assert.equal(model.closedModules[0].path, 'Documents/ПриходТовара/Forms/ФормаДокумента/Ext/Form/Module.bsl');
+  assert.equal(JSON.stringify(model).includes('%'), false, 'boundaries are counted, not a percentage');
+});
+
+test('absent, unreadable and empty limits stay distinguishable from completeness', () => {
+  const absentPayload = JSON.parse(findingsText);
+  delete absentPayload.limits;
+  const absent = Review.limitsModel(absentPayload, { status: 'matched' });
+  assert.equal(absent.state, 'absent');
+  assert.equal(absent.present, false);
+  assert.equal(absent.counts.total, 0);
+
+  const unreadable = Review.limitsModel({ ...JSON.parse(findingsText), limits: 'нет' }, { status: 'matched' });
+  assert.equal(unreadable.state, 'unreadable');
+  assert.equal(unreadable.counts.total, 0);
+
+  const empty = Review.limitsModel({ ...JSON.parse(findingsText), limits: { source_gaps: [], closed_modules: [] } }, { status: 'matched' });
+  assert.equal(empty.state, 'empty');
+  assert.equal(empty.counts.total, 0);
+
+  const malformed = Review.limitsModel({ ...JSON.parse(findingsText), limits: { source_gaps: 'нет', closed_modules: [null, 7] } }, { status: 'matched' });
+  assert.equal(malformed.state, 'empty');
+  assert.equal(malformed.malformed, true);
+  assert.equal(malformed.unusable, 3);
+  assert.equal(malformed.counts.total, 0);
+});
+
+test('an unbound or invalid pair never marks boundaries as confirmed by the report', () => {
+  const findings = Review.parseFindings(findingsText);
+  for (const status of ['no-report', 'pending', 'mismatch', 'legacy', 'unavailable', 'invalid', 'not-applied']) {
+    const model = Review.limitsModel(findings, { status });
+    assert.equal(model.reportBound, false, status);
+    assert.equal(model.bindingStatus, status);
+    assert.equal(model.state, 'listed');
+  }
+  assert.equal(Review.limitsModel(findings, null).bindingStatus, 'no-report');
+  assert.equal(Review.limitsModel(null, { status: 'matched' }).state, 'absent');
+});
+
+test('limit warnings fire only on exact path or name equality', () => {
+  const findings = Review.parseFindings(findingsText);
+  const payload = JSON.parse(findingsText);
+  payload.limits = {
+    source_gaps: [
+      { what: 'AccumulationRegister.ОстаткиТоваров', note: 'Профиль MCP сообщил имя регистра, но не источник.' },
+      { what: 'Documents/ПриходТовара.xml', note: 'Путь без однозначного владельца.' },
+      { what: 'get_event_subscriptions', note: 'Ответ подписок неполон.' }
+    ],
+    closed_modules: [
+      { module: 'ObjectModule', path: 'Documents/ПриходТовара/Ext/ObjectModule.bsl', note: 'Модуль не индексирован.' }
+    ]
+  };
+  const model = Review.limitsModel(payload, { status: 'matched' });
+  const base = findings.findings.find((item) => item.id === 'syn-base-write');
+  const warnings = Review.limitWarnings(model, base);
+  assert.deepEqual(warnings.map((item) => item.kind), ['source_gap', 'closed_module']);
+  assert.equal(warnings[0].what, 'AccumulationRegister.ОстаткиТоваров');
+  assert.equal(warnings[1].path, 'Documents/ПриходТовара/Ext/ObjectModule.bsl');
+
+  const other = findings.findings.find((item) => item.id === 'syn-missing-path');
+  assert.deepEqual(Review.limitWarnings(model, other), [], 'no fuzzy match on a different register');
+  assert.deepEqual(Review.limitWarnings(null, base), []);
+  assert.deepEqual(Review.limitWarnings(Review.limitsModel(findings, { status: 'matched' }), base), []);
+  assert.deepEqual(Review.limitWarnings(model, null), []);
+});
+
+test('limit text is preserved verbatim and truncated to a bounded length', () => {
+  const payload = JSON.parse(findingsText);
+  const marker = '<img src=x onerror="alert(1)">';
+  payload.limits = { source_gaps: [{ what: 'пробел с разметкой', note: marker + 'x'.repeat(5000) }], closed_modules: [] };
+  const model = Review.limitsModel(payload, { status: 'matched' });
+  assert.equal(model.sourceGaps[0].what, 'пробел с разметкой');
+  assert.equal(model.sourceGaps[0].note.slice(0, marker.length), marker);
+  assert.equal(model.sourceGaps[0].note.length, 4000);
+  assert.deepEqual(Review.limitWarnings(model, { path: 'Documents/ПриходТовара/Ext/ObjectModule.bsl' }), []);
+});

@@ -18,10 +18,13 @@
     binding: { status: 'no-report', expected: null, actual: null },
     joined: null,
     rows: [],
+    limits: null,
     selectedId: null,
     filter: 'all'
   };
   const MAX_FILE_BYTES = 5 * 1024 * 1024;
+  // Bounds untrusted findings.limits growth in #attention; the full list stays in the block above.
+  const LIMIT_WARNING_MAX = 5;
   let importGeneration = 0;
 
   function text(id, value) {
@@ -78,6 +81,72 @@
     return true;
   }
 
+  function clearLimits() {
+    state.limits = null;
+    $('limits-panel').hidden = true;
+    $('limits-details').open = false;
+    $('limits-status').textContent = 'Границы проверки: нет данных';
+    $('limits-note').textContent = '';
+    $('limits-list').replaceChildren();
+  }
+
+  function limitsStatusText(model) {
+    if (model.state === 'absent') return 'Границы проверки: в findings.json не указаны';
+    if (model.state === 'unreadable') return 'Границы проверки: поле limits не разобрано';
+    if (model.state === 'empty') return 'Границы проверки: 0 записей';
+    return 'Границы проверки: ' + model.counts.total + ' записей (пробелы источника: ' +
+      model.counts.sourceGaps + ' · закрытые модули: ' + model.counts.closedModules + ')';
+  }
+
+  function limitsNoteText(model) {
+    const parts = [model.reportBound
+      ? 'Записи ниже — утверждения findings.json. Совпадение SHA-256 связывает только байты двух файлов и не подтверждает полноту обхода.'
+      : 'Записи ниже — утверждения findings.json. Пара файлов не связана по SHA-256, поэтому отчётом эти границы не подтверждены.'];
+    if (model.state === 'absent') parts.push('Отсутствие списка не является доказательством полноты.');
+    if (model.state === 'unreadable') parts.push('Поле limits не является объектом; полнота не подтверждена.');
+    if (model.state === 'empty') parts.push('Пустой список не является доказательством полноты.');
+    if (model.unusable > 0) parts.push('Не разобрано записей: ' + model.unusable + '.');
+    parts.push('Статус паспорта, включая ИТОГОВЫЙ, не является доказательством полного охвата.');
+    return parts.join(' ');
+  }
+
+  function limitsItemText(entry) {
+    if (entry.kind === 'source_gaps') {
+      return 'Пробел источника: ' + (entry.what || 'описание не указано') +
+        (entry.path ? ' · путь: ' + entry.path : '') + (entry.note ? ' — ' + entry.note : '');
+    }
+    return 'Закрытый модуль: ' + (entry.module || 'имя не указано') +
+      (entry.path ? ' · ' + entry.path : '') + (entry.note ? ' — ' + entry.note : '');
+  }
+
+  function limitWarningText(warning, model) {
+    const tail = model && model.reportBound ? '' : ' Отчётом не подтверждено.';
+    if (warning.kind === 'source_gap') {
+      return 'Границы проверки (findings.json): пробел источника «' + (warning.what || 'описание не указано') + '»' +
+        (warning.note ? ' — ' + warning.note : '') + '.' + tail;
+    }
+    return 'Границы проверки (findings.json): закрытый модуль «' + (warning.module || 'имя не указано') + '»' +
+      (warning.path ? ' (' + warning.path + ')' : '') + (warning.note ? ' — ' + warning.note : '') + '.' + tail;
+  }
+
+  // Boundaries always derive from the current findings and the current binding:
+  // nothing is cached across a new import or a failed asynchronous binding.
+  function renderLimits() {
+    if (!state.findings) { clearLimits(); return; }
+    const model = Review.limitsModel(state.findings, state.binding);
+    state.limits = model;
+    $('limits-panel').hidden = false;
+    $('limits-status').textContent = limitsStatusText(model);
+    $('limits-note').textContent = limitsNoteText(model);
+    const list = $('limits-list');
+    list.replaceChildren();
+    for (const entry of model.sourceGaps.concat(model.closedModules)) {
+      const item = document.createElement('li');
+      item.textContent = limitsItemText(entry);
+      list.append(item);
+    }
+  }
+
   function reset() {
     state.findings = null;
     state.findingsBytes = null;
@@ -91,6 +160,7 @@
     state.selectedId = null;
     $('review-screen').hidden = true;
     $('empty-state').hidden = false;
+    clearLimits();
     text('findings-state', 'Обязательный файл');
     $('findings-state').className = 'file-state';
     text('report-state', 'Необязательно · версия 1 + SHA-256');
@@ -352,6 +422,20 @@
       item.textContent = message;
       attention.append(item);
     });
+    if (state.limits) {
+      const warnings = Review.limitWarnings(state.limits, finding);
+      for (const warning of warnings.slice(0, LIMIT_WARNING_MAX)) {
+        const item = document.createElement('li');
+        item.textContent = limitWarningText(warning, state.limits);
+        attention.append(item);
+      }
+      if (warnings.length > LIMIT_WARNING_MAX) {
+        const item = document.createElement('li');
+        item.textContent = 'Границы проверки: ещё ' + (warnings.length - LIMIT_WARNING_MAX) +
+          ' записей — см. блок «Границы проверки» выше.';
+        attention.append(item);
+      }
+    }
 
     renderDecisionEvidence(row, finding);
     renderSubscription(finding);
@@ -379,6 +463,7 @@
     };
     text('snapshot-title', 'Снимок: ' + state.findings.snapshot.id + ' · записей: ' + state.rows.length + (state.report ? ' · ' + reportLabels[state.binding.status] : ' · без отчёта ссылок'));
     renderBinding();
+    renderLimits();
     renderSummary();
     renderList();
     renderDetail();

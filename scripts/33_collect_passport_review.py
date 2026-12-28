@@ -71,6 +71,8 @@ SUBSCRIPTIONS_NAME = "get_event_subscriptions.stdio.json"
 REQUESTS_NAME = "mcp-requests.json"
 REQUESTS_SCHEMA = "1c-passport-mcp-requests"
 EXIT_INDEX_UNAVAILABLE = 2
+# Match DEFAULT_MAX_CODE_FILE_SIZE_BYTES in code-index-core/src/daemon_core/config.rs.
+DEFAULT_MAX_CODE_FILE_SIZE_BYTES = 5 * 1024 * 1024
 DEFAULT_DAEMON_TIMEOUT_SECONDS = 60
 DEFAULT_RPC_TIMEOUT_SECONDS = 20
 MAX_DAEMON_TIMEOUT_SECONDS = 3600
@@ -823,6 +825,28 @@ def _read_saved(
         ) from exc
 
 
+def _replay_coverage_gaps(plan: list[dict[str, Any]], manifest_files: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Check only exact planned targets against the verified capture, without reopening source files."""
+    sizes: dict[str, int | None] = {}
+    for request in plan:
+        path = _candidate_path(request["arguments"].get("path_glob"))
+        if path is not None:
+            sizes[path] = None
+    if not sizes:
+        return []  # A global search gives no evidence that any particular file was targeted.
+    for row in manifest_files:
+        if row["path"] in sizes:
+            sizes[row["path"]] = row["size"]
+
+    gaps = []
+    for target, size in sizes.items():
+        if size is None:
+            gaps.append(_gap("grep_code", f"Модуль {target} отсутствует в проверенном срезе."))
+        elif size > DEFAULT_MAX_CODE_FILE_SIZE_BYTES:
+            gaps.append(_gap("grep_code", f"Размер модуля {target} ({size} байт) превышает стандартный лимит поиска 5 МиБ."))
+    return gaps
+
+
 def _read_grep_responses(
     directory: Path, records: dict[str, Any] | None = None, plan: list[dict[str, Any]] | None = None
 ) -> dict[str, Any]:
@@ -1434,7 +1458,7 @@ def run_live_stdio(
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="33_collect_passport_review.py",
-        description="Одна команда: сохранённые или живые локальные MCP → исходные ответы, draft findings, проверка ссылок и Markdown. Без автоматических подтверждений.",
+        description="Одна команда: сохранённые или живые локальные MCP -> исходные ответы, draft findings, проверка ссылок и Markdown. Без автоматических подтверждений.",
     )
     parser.add_argument("--document", required=True, help="Document.<Имя>")
     parser.add_argument("--export-root", type=Path, required=True, help="Локальная выгрузка; не изменяется")
@@ -1522,13 +1546,15 @@ def main(argv: list[str] | None = None) -> int:
             _progress("snapshot-before-copy", live_log, scan_started)
             if issues:
                 raise ReviewCollectionError("Выгрузка содержит недоступные или небезопасные файлы; индекс не запускался.")
+        source_directory = safe_existing_path(args.saved_responses) if args.saved_responses is not None else None
+        if source_directory is not None and not source_directory.is_dir():
+            raise ReviewCollectionError("--saved-responses должен указывать на существующий каталог.")
         output.mkdir(parents=True, exist_ok=False)
-        mode = "saved-mcp" if args.saved_responses is not None else "live-stdio"
+        mode = "saved-mcp" if source_directory is not None else "live-stdio"
         live_metadata: dict[str, Any] = {}
         captured: dict[str, Any] | None = None
         gaps: list[dict[str, str]] = []
-        if args.saved_responses is not None:
-            source_directory = safe_existing_path(args.saved_responses)
+        if source_directory is not None:
             responses = output / "raw"
             for source in sorted(source_directory.glob("*.stdio.json")):
                 link_checker._create_new_file(responses / source.name, read_verified_file(source))
@@ -1635,6 +1661,12 @@ def main(argv: list[str] | None = None) -> int:
                 grep_code = _read_grep_responses(responses, records, plan)
                 if records is not None:
                     search_binding = "bound"
+                    if args.saved_responses is not None and manifest_files is not None:
+                        coverage_gaps = _replay_coverage_gaps(plan, manifest_files)
+                        if coverage_gaps:
+                            # Downgrade only the aggregate. Keep the bound responses and all available hits.
+                            grep_code["result"]["complete"] = False
+                            gaps.extend(coverage_gaps)
             except ReviewCollectionError as exc:
                 profile = None
                 detail = " ".join(str(exc).splitlines())

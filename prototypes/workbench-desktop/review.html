@@ -70,6 +70,14 @@
           <p id="concepts-key"><strong>Криптопривязка</strong> (зелёная) = SHA-256 фактических байтов findings.json совпал со значением findings_sha256 в отчёте. Это не подтверждает байты или подлинность самого отчёта, свежесть и смысл BSL. <strong>Совпадение цитаты/владельца</strong> = утверждение отчёта. <strong>Экспертное подтверждение</strong> = только ваш журнал ниже.</p>
         </div>
 
+        <div id="limits-panel" class="limits-panel" hidden>
+          <details id="limits-details">
+            <summary id="limits-summary"><span id="limits-status">Границы проверки: нет данных</span></summary>
+            <p id="limits-note" class="limits-note"></p>
+            <ul id="limits-list" class="limits-list"></ul>
+          </details>
+        </div>
+
         <div class="filters" role="group" aria-label="Фильтр находок">
           <button id="filter-all" type="button" aria-pressed="true">Все записи</button>
           <button id="filter-review" type="button" aria-pressed="false">Требует сверки</button>

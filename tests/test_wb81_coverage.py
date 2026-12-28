@@ -192,3 +192,88 @@ def test_module_gap_keeps_hits_and_identifies_unchecked_target():
     assert any(target in gap["note"] for gap in draft["limits"]["source_gaps"] if gap["what"] == "grep_code")
     review = collector.render_review(draft, {"results": []})
     assert "выдача неполна" in review and "код записи в полученной выдаче не найден" not in review
+
+
+@pytest.mark.parametrize(
+    ("size", "reason"),
+    [(None, "отсутствует"), (5_242_881, "превышает"), (5_242_880, None)],
+    ids=["missing", "oversize", "at-limit"],
+)
+def test_bound_replay_checks_exact_targets_against_capture(tmp_path, size, reason):
+    export, raw, out = (tmp_path / name for name in ("export", "raw", "out"))
+    shutil.copytree(FIX / "passport-demo-dump", export)
+    shutil.copytree(FIX / "passport-review-mcp", raw)
+    sidecar = raw / collector.REQUESTS_NAME
+    records = json.loads(sidecar.read_bytes())
+    response = raw / "grep_code.target-002.stdio.json"
+    record = records["responses"][response.name]
+    target = record["request"]["params"]["arguments"]["path_glob"]
+    if size is None:
+        (export / target).unlink()
+    else:
+        (export / target).write_bytes(b"//" + b"x" * (size - 2))
+    outside = "Unrelated.bsl"
+    (export / outside).write_bytes(b"//" + b"x" * 5_242_880)
+    capture = tmp_path / "capture.json"
+    declaration = FIX / "export-preflight/declaration.passport-demo-dump.json"
+    assert (
+        collector.preflight.main(
+            ["capture", "--export-root", str(export), "--declaration", str(declaration), "--output", str(capture)]
+        )
+        == 0
+    )
+
+    # Correctly bound empty answer claiming completeness, with valid hits in other modules.
+    envelope = json.loads(response.read_bytes())
+    content = envelope["result"]["content"][0]
+    payload = json.loads(content["text"])
+    payload["result"].update(files={}, shown=0, complete=True)
+    content["text"] = json.dumps(payload)
+    response.write_bytes(json.dumps(envelope).encode())
+    record["response_sha256"] = hashlib.sha256(response.read_bytes()).hexdigest()
+    sidecar.write_bytes(json.dumps(records).encode())
+    assert (
+        collector.main(
+            [
+                "--document",
+                "Document.ПеремещениеПроб",
+                "--export-root",
+                str(export),
+                "--preflight",
+                str(capture),
+                "--saved-responses",
+                str(raw),
+                "--snapshot-id",
+                "scope",
+                "--snapshot-date",
+                "2026-12-27",
+                "--output",
+                str(out),
+            ]
+        )
+        == 0
+    )
+    run = json.loads((out / "run.json").read_bytes())
+    assert run["grep_request_binding"] == run["profile_request_binding"] == "bound"
+    assert (out / "raw" / response.name).read_bytes() == response.read_bytes()
+    draft = json.loads((out / "findings.json").read_bytes())
+    assert any(
+        row["kind"] == "direct_write_candidate" and row.get("owner") == "base" and row["status"] == "draft"
+        for row in draft["findings"]
+    )
+    assert not draft["limits"]["closed_modules"]
+    notes = [g["note"] for g in draft["limits"]["source_gaps"] if g["what"] == "grep_code"]
+    assert not any(outside in note for note in notes)
+    if reason is None:
+        assert not notes
+        return
+    assert any(target in note and reason in note for note in notes)
+    for name in ("review.md", "passport.md"):
+        text = (out / name).read_text(encoding="utf-8")
+        assert target in text and reason in text and "выдача неполна" in text
+        assert "код записи в полученной выдаче не найден" not in text
+
+
+def test_global_replay_does_not_infer_module_coverage():
+    plan = collector.plan_grep_requests(None, None, "Document.ПеремещениеПроб", "Движения")
+    assert collector._replay_coverage_gaps(plan, [{"path": "Large.bsl", "size": 5_242_881}]) == []

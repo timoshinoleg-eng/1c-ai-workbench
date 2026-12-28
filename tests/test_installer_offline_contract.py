@@ -61,7 +61,7 @@ class InstallerOfflineContract(unittest.TestCase):
         self.assertIn('Verb: "open"', actions[0])
         self.assertIn("START_HERE.md", actions[0])
         flags = actions[0].split("Flags:", 1)[1].split()
-        self.assertTrue({"postinstall", "shellexec", "skipifsilent", "unchecked"} <= set(flags))
+        self.assertLessEqual({"postinstall", "shellexec", "skipifsilent", "unchecked"}, set(flags))
         menus = [line for line in icons.splitlines() if "START_HERE.ps1" in line]
         self.assertEqual(1, len(menus))
         self.assertIn("approved policy", menus[0])

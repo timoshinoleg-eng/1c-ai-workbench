@@ -353,7 +353,7 @@ class WindowsLongPathTests(unittest.TestCase):
         self.assertEqual(result["returncode"], 0, result["stderr"])
         findings = json.loads(_read(output / "findings.json"))
         self.assertEqual(findings["provenance"], "imported-unreviewed")
-        self.assertFalse(findings["findings"][0]["status"] == "confirmed")
+        self.assertNotEqual(findings["findings"][0]["status"], "confirmed")
         link_check = json.loads(_read(output / "link-check.json"))
         self.assertFalse(link_check["scope"]["whole_export_verified"])
         self.assertEqual(link_check["scope"]["manifest_coverage"], "listed_cited_files_only")

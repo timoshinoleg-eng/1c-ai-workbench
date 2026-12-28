@@ -79,6 +79,15 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .binding-panel { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 16px; background: var(--code-bg); border-top: 1px solid var(--line); }
 .binding-panel p { margin: 0; min-width: 0; color: var(--muted); font: 10px/1.3 Consolas, monospace; overflow-wrap: anywhere; }
 .binding-panel #concepts-key { flex: 1 0 100%; color: var(--text-2); font: 10px/1.3 var(--sans); }
+/* WB-82-UI-01: boundaries of the review come from findings.limits and sit next to
+   the binding notes. Collapsed by default so the detail scrollport keeps its
+   source actions; the record list is disclosed on demand. */
+.limits-panel { flex: none; padding: 2px 16px; background: var(--code-bg); border-top: 1px solid var(--line); }
+.limits-panel summary { cursor: pointer; color: var(--text-2); font: 10px/1.3 var(--sans); }
+.limits-panel summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.limits-note { margin: 2px 0 0; color: var(--muted); font-size: 10px; }
+.limits-list { margin: 2px 0 0; padding-left: 18px; font-size: 10px; }
+.limits-list li { margin: 1px 0; overflow-wrap: anywhere; }
 .filters { flex: none; min-height: 40px; display: flex; align-items: center; gap: 7px; padding: 4px 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--panel); }
 .filters button { min-height: 28px; padding: 3px 10px; font-size: 12px; }
 .filters button[aria-pressed="true"] { background: var(--title); color: var(--title-fg); border-color: var(--title); }
@@ -145,20 +154,21 @@ footer { flex: none; min-height: 25px; display: flex; justify-content: space-bet
   .summary-item { min-width: 90px; }
 }
 
-/* Short desktop windows need room for the owner warning AND source actions
-   above the footer. Keep control heights and text sizes; only compact spacing
-   and the independently scrollable quote. All detail content still scrolls. */
+/* Short desktop windows need room for the owner warning, the boundaries block AND
+   source actions above the footer. Keep control heights and text sizes; only compact
+   spacing and the independently scrollable quote. All detail content still scrolls. */
 @media (max-height: 700px) {
   .imports { min-height: 60px; padding-block: 6px; }
   .review-heading { padding-block: 5px; }
   .filters { min-height: 36px; padding-block: 3px; }
-  .detail { padding-block: 8px; }
-  .path { margin-block: 4px; }
-  .statuses { margin-block: 4px; gap: 3px; }
-  .attention { margin-block: 3px 4px; }
-  .detail h3 { margin-top: 5px; }
-  #quote { height: 52px; }
-  .source-block { margin-top: 5px; }
+  .limits-panel { padding-block: 1px; }
+  .detail { padding-block: 6px; }
+  .path { margin-block: 3px; }
+  .statuses { margin-block: 3px; gap: 3px; }
+  .attention { margin-block: 2px 3px; }
+  .detail h3 { margin-top: 4px; }
+  #quote { height: 38px; }
+  .source-block { margin-top: 4px; }
 }
 
 .error-actions { flex: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 16px 0; }

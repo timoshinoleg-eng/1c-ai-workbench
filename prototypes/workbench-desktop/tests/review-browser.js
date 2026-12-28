@@ -377,6 +377,149 @@ async function expectMismatch(page, findingsPath, reportPath, screenshotPath) {
     assert.deepEqual(errorSession.externalRequests, []);
     await errorSession.page.close();
 
+    // WB-82-UI-01: review boundaries from findings.limits. Derived pairs are rebuilt
+    // in a temp directory with a recomputed findings_sha256, so the bundled fixtures
+    // keep their exact bytes.
+    const buildPair = (name, mutate) => {
+      const payload = JSON.parse(fs.readFileSync(fixture('findings.json'), 'utf8'));
+      mutate(payload);
+      const text = JSON.stringify(payload, null, 2) + '\n';
+      const findingsPath = path.join(temp, name + '-findings.json');
+      fs.writeFileSync(findingsPath, text, 'utf8');
+      const reportPayload = JSON.parse(fs.readFileSync(fixture('link-check.json'), 'utf8'));
+      reportPayload.findings_sha256 = sha256(text);
+      return { findingsPath, reportPath: writeJson(name + '-link-check.json', reportPayload), text };
+    };
+    const importPair = async (page, pair) => {
+      await page.locator('#findings-file').setInputFiles(pair.findingsPath);
+      await page.locator('#document-title').waitFor();
+      await page.locator('#report-file').setInputFiles(pair.reportPath);
+      await page.locator('#binding-status').filter({ hasText: 'SHA-256 совпал' }).waitFor();
+    };
+    const htmlNote = '<img src=x onerror="window.__xss=1">';
+    const boundedPair = buildPair('limits-bounded', (payload) => {
+      payload.limits = {
+        source_gaps: [
+          { what: 'модуль менеджера документа', note: 'В просмотренном срезе индекса модуль менеджера не встретился. Это не является утверждением, что модуля нет в конфигурации.' },
+          { what: 'get_event_subscriptions', note: 'Ответ подписок неполон: показано 48 из 96. Отсутствие других обработчиков не доказано.' }
+        ],
+        closed_modules: [
+          { module: 'ObjectModule', path: 'Documents/ПриходТовара/Ext/ObjectModule.bsl', note: 'Модуль не индексирован: превышен порог 5 MiB. Это не доказательство отсутствия движений.' }
+        ]
+      };
+    });
+
+    for (const viewport of [{ width: 900, height: 640 }, { width: 1280, height: 720 }]) {
+      const limitsSession = await openPage(browser, 'ok', false, viewport);
+      const page = limitsSession.page;
+      await importPair(page, boundedPair);
+      assert.equal(await page.locator('#limits-panel').isVisible(), true, 'boundaries block must be visible');
+      const status = await page.locator('#limits-status').textContent();
+      assert.match(status, /Границы проверки: 3 записей/);
+      assert.match(status, /пробелы источника: 2/);
+      assert.match(status, /закрытые модули: 1/);
+      assert.equal(status.includes('%'), false, 'boundaries are counted, never a completeness percentage');
+      assert.doesNotMatch(status + await page.locator('#limits-note').textContent(), /полнота доказана|полнота подтверждена|движений нет/);
+      assert.match(await page.locator('#limits-note').textContent(), /findings\.json/);
+      assert.match(await page.locator('#limits-note').textContent(), /не подтверждает полноту/);
+
+      // Collapsed by default; the record list is disclosed on demand.
+      assert.equal(await page.locator('#limits-details').evaluate((node) => node.open), false);
+      assert.equal(await page.locator('#limits-list').isVisible(), false);
+      await page.locator('#limits-summary').click();
+      assert.equal(await page.locator('#limits-list li').count(), 3);
+      const listText = await page.locator('#limits-list').textContent();
+      assert.match(listText, /модуль менеджера документа/);
+      assert.match(listText, /get_event_subscriptions/);
+      assert.match(listText, /Ответ подписок неполон/);
+      assert.match(listText, /ObjectModule/);
+      assert.match(listText, /Модуль не индексирован/);
+      await page.locator('#limits-summary').click();
+
+      // A boundary that covers the selected finding also surfaces in #attention.
+      await page.locator('#findings-list .finding[data-id="syn-base-write"]').click();
+      const attention = await page.locator('#attention').textContent();
+      assert.match(attention, /Границы проверки/);
+      assert.match(attention, /закрытый модуль/);
+      assert.match(attention, /не доказательство отсутствия движений/);
+      await assertSourceActionsVisible(page);
+
+      // Exact matching only: an unrelated finding gets no boundary warning.
+      await page.locator('#findings-list .finding[data-id="syn-ext-write"]').click();
+      assert.doesNotMatch(await page.locator('#attention').textContent(), /Границы проверки/);
+      assert.deepEqual(limitsSession.externalRequests, []);
+      await page.close();
+    }
+
+    // 32 boundary records are all disclosed; the count is a record count.
+    const manyPair = buildPair('limits-32', (payload) => {
+      payload.limits = {
+        source_gaps: Array.from({ length: 32 }, (unused, index) => ({
+          what: 'пробел-' + (index + 1), note: 'Запись ' + (index + 1) + ' из 32 требует ручной сверки.'
+        })),
+        closed_modules: []
+      };
+    });
+    const manySession = await openPage(browser);
+    await importPair(manySession.page, manyPair);
+    assert.match(await manySession.page.locator('#limits-status').textContent(), /Границы проверки: 32 записей/);
+    await manySession.page.locator('#limits-summary').click();
+    assert.equal(await manySession.page.locator('#limits-list li').count(), 32);
+    assert.match(await manySession.page.locator('#limits-list').textContent(), /пробел-32/);
+
+    // A new import replaces the previous boundaries instead of keeping stale records.
+    const absentPair = buildPair('limits-absent', (payload) => { delete payload.limits; });
+    await importPair(manySession.page, absentPair);
+    assert.equal(await manySession.page.locator('#limits-list li').count(), 0, 'stale boundary records must not survive a new import');
+    const absentStatus = await manySession.page.locator('#limits-status').textContent();
+    assert.match(absentStatus, /не указаны/);
+    assert.doesNotMatch(absentStatus + await manySession.page.locator('#limits-note').textContent(), /полнота доказана|полнота подтверждена/);
+    assert.match(await manySession.page.locator('#limits-note').textContent(), /Отсутствие списка не является доказательством полноты/);
+
+    // A substituted report leaves boundaries visible but never report-confirmed.
+    const tamperedReport = path.join(temp, 'limits-substituted-link-check.json');
+    fs.writeFileSync(tamperedReport, JSON.stringify({ ...JSON.parse(fs.readFileSync(boundedPair.reportPath, 'utf8')), findings_sha256: '0123456789abcdef'.repeat(4) }, null, 2) + '\n', 'utf8');
+    await manySession.page.locator('#findings-file').setInputFiles(boundedPair.findingsPath);
+    await manySession.page.locator('#document-title').waitFor();
+    await manySession.page.locator('#report-file').setInputFiles(tamperedReport);
+    await manySession.page.locator('#binding-status').filter({ hasText: 'SHA-256 не совпал' }).waitFor();
+    assert.match(await manySession.page.locator('#limits-status').textContent(), /Границы проверки: 3 записей/);
+    assert.match(await manySession.page.locator('#limits-note').textContent(), /отчётом эти границы не подтверждены/);
+    assert.deepEqual(manySession.externalRequests, []);
+    await manySession.page.close();
+
+    // Boundary text is rendered literally; no HTML injection, no external request.
+    const htmlPair = buildPair('limits-html', (payload) => {
+      payload.limits = { source_gaps: [{ what: 'пробел с разметкой', note: htmlNote }], closed_modules: [] };
+    });
+    const htmlSession = await openPage(browser);
+    await importPair(htmlSession.page, htmlPair);
+    await htmlSession.page.locator('#limits-summary').click();
+    assert.match(await htmlSession.page.locator('#limits-list').textContent(), /<img src=x onerror="window\.__xss=1">/);
+    assert.equal(await htmlSession.page.locator('#limits-list img').count(), 0);
+    assert.equal(await htmlSession.page.evaluate(() => window.__xss), undefined);
+    assert.deepEqual(htmlSession.externalRequests, []);
+    await htmlSession.page.close();
+
+    // The acceptance gate is untouched: an ordinary direct_write stays acceptable,
+    // a nested record without confirmed procedure boundaries stays refused.
+    const gatePair = buildPair('limits-gate', (payload) => {
+      const nested = payload.findings.find((item) => item.id === 'syn-ext-write');
+      delete nested.procedure;
+    });
+    const gateSession = await openPage(browser);
+    await importPair(gateSession.page, gatePair);
+    await gateSession.page.locator('#prepare-decisions').click();
+    await gateSession.page.locator('#decision-form').waitFor();
+    await gateSession.page.locator('#findings-list .finding[data-id="syn-base-write"]').click();
+    assert.equal(await gateSession.page.locator('#decision-status option[value="accepted"]').isDisabled(), false);
+    assert.equal(await gateSession.page.locator('#decision-kind option[value="direct_write"]').count(), 1);
+    await gateSession.page.locator('#findings-list .finding[data-id="syn-ext-write"]').click();
+    assert.equal(await gateSession.page.locator('#decision-status option[value="accepted"]').isDisabled(), true);
+    assert.match(await gateSession.page.locator('#decision-accept-hint').textContent(), /процедур/);
+    assert.deepEqual(gateSession.externalRequests, []);
+    await gateSession.page.close();
+
     const demo = await browser.newPage({ viewport: { width: 900, height: 640 } });
     await demo.goto(pathToFileURL(path.join(root, 'index.html')).href);
     assert.equal(await demo.getByText('Имитация', { exact: true }).first().isVisible(), true);

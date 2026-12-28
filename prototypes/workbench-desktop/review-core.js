@@ -209,6 +209,93 @@
     });
   }
 
+  // Review boundaries are statements of findings.json only. Nothing here may be
+  // presented as confirmed by link-check.json, and an empty or absent list is
+  // never evidence of completeness.
+  const LIMIT_TEXT_MAX = 4000;
+
+  function limitText(value) {
+    if (typeof value !== 'string') return null;
+    const text = value.trim();
+    return text ? text.slice(0, LIMIT_TEXT_MAX) : null;
+  }
+
+  function limitEntry(raw, kind) {
+    if (!isObject(raw)) return null;
+    const path = typeof raw.path === 'string' ? raw.path : null;
+    if (kind === 'source_gaps') {
+      return { kind, what: limitText(raw.what), note: limitText(raw.note), path };
+    }
+    return { kind, module: limitText(raw.module), path, note: limitText(raw.note) };
+  }
+
+  function limitsModel(findings, binding) {
+    const bindingStatus = binding && typeof binding.status === 'string' ? binding.status : 'no-report';
+    const source = isObject(findings) ? findings : null;
+    const declared = Boolean(source) && Object.prototype.hasOwnProperty.call(source, 'limits');
+    const limits = declared && isObject(source.limits) ? source.limits : null;
+    const sourceGaps = [];
+    const closedModules = [];
+    let unusable = 0;
+    let malformed = false;
+    if (limits) {
+      for (const [key, target] of [['source_gaps', sourceGaps], ['closed_modules', closedModules]]) {
+        if (!Object.prototype.hasOwnProperty.call(limits, key)) continue;
+        const raw = limits[key];
+        if (!Array.isArray(raw)) { malformed = true; unusable += 1; continue; }
+        for (const item of raw) {
+          const entry = limitEntry(item, key);
+          if (entry) target.push(entry);
+          else unusable += 1;
+        }
+      }
+    } else if (declared) {
+      malformed = true;
+    }
+    const total = sourceGaps.length + closedModules.length;
+    let state = 'absent';
+    if (declared && !limits) state = 'unreadable';
+    else if (limits && total > 0) state = 'listed';
+    else if (limits) state = 'empty';
+    return {
+      state,
+      declared,
+      present: Boolean(limits),
+      malformed,
+      sourceGaps,
+      closedModules,
+      counts: { sourceGaps: sourceGaps.length, closedModules: closedModules.length, total },
+      unusable,
+      bindingStatus,
+      reportBound: bindingStatus === 'matched'
+    };
+  }
+
+  // Only exact path/name equality: no fuzzy matching, no guessing of intent.
+  function limitWarnings(model, finding) {
+    if (!model || model.state !== 'listed' || !isObject(finding)) return [];
+    const findingPath = normalizedPath(finding.path);
+    const register = typeof finding.register === 'string' ? finding.register.trim() : '';
+    const moduleName = typeof finding.module === 'string' ? finding.module.trim() : '';
+    const warnings = [];
+    for (const gap of model.sourceGaps) {
+      const gapPath = normalizedPath(gap.path);
+      const what = gap.what ? gap.what.trim() : '';
+      const whatPath = what ? normalizedPath(what) : null;
+      const byPath = Boolean(gapPath && findingPath && gapPath === findingPath) ||
+        Boolean(whatPath && findingPath && whatPath === findingPath);
+      const byName = Boolean(what) && [register, moduleName].some((value) => value && what === value);
+      if (byPath || byName) warnings.push({ kind: 'source_gap', what: gap.what, note: gap.note, path: gap.path });
+    }
+    for (const closed of model.closedModules) {
+      const closedPath = normalizedPath(closed.path);
+      if (closedPath && findingPath && closedPath === findingPath) {
+        warnings.push({ kind: 'closed_module', module: closed.module, path: closed.path, note: closed.note });
+      }
+    }
+    return warnings;
+  }
+
   function summary(rows) {
     return {
       quoteMatched: rows.filter((row) => row.quoteMatched).length,
@@ -226,6 +313,8 @@
     normalizedPath,
     sourceLink,
     viewModel,
+    limitsModel,
+    limitWarnings,
     summary
   };
 }));

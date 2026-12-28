@@ -6,11 +6,51 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from test_passport_review_materials import DUMP, OBJECT, RESPONSES, collector, saved_args
+
+
+@pytest.mark.parametrize("encoding", ["cp1251", "utf-8"])
+def test_collector_help_with_redirected_stdout(encoding: str) -> None:
+    result = subprocess.run(
+        [sys.executable, "-B", collector.__file__, "--help"],
+        env={**os.environ, "PYTHONIOENCODING": encoding},
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    help_text = result.stdout.decode(encoding)
+    assert "--saved-responses" in help_text and "--binary" in help_text and "сохранённые" in help_text
+
+
+@pytest.mark.parametrize("kind", ["missing", "file", "link"])
+def test_invalid_saved_directory_creates_no_output(tmp_path: Path, kind: str) -> None:
+    saved = tmp_path / "saved"
+    if kind == "file":
+        saved.write_bytes(b"regular file")
+    elif kind == "link":
+        target = shutil.copytree(RESPONSES, tmp_path / "target")
+        if os.name == "nt":
+            junction = subprocess.run(
+                ["cmd.exe", "/d", "/c", "mklink", "/J", saved.name, target.name],
+                cwd=tmp_path,
+                capture_output=True,
+            )
+            if junction.returncode:
+                pytest.skip("Directory junction unavailable")
+        else:
+            saved.symlink_to(target, target_is_directory=True)
+
+    existing = tmp_path / "unrelated.txt"
+    existing.write_bytes(b"preserve")
+    output = tmp_path / "new" / "report"
+    assert collector.main(saved_args(output, saved)) == 1
+    assert not output.parent.exists()
+    assert existing.read_bytes() == b"preserve"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX symlink regression; junction requires Windows")

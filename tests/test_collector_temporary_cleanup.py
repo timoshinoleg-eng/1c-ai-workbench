@@ -154,9 +154,14 @@ def test_cleanup_failure_does_not_replace_original_exception(
     try:
         with monkeypatch.context() as scoped:
             scoped.setattr(shutil, "rmtree", failed)
-            with pytest.raises(ValueError, match="analysis original") as error, collector._temporary_home(log, []) as home:
-                raise original
-            assert error.value is original
+            caught: ValueError | None = None
+            try:
+                with collector._temporary_home(log, []) as home:
+                    raise original
+            except ValueError as exc:
+                caught = exc
+            assert caught is original
+            assert "analysis original" in str(caught)
             assert home is not None and home.exists()
             assert any(home.name in item and "Очистка" in item for item in log)
             assert home.name in capsys.readouterr().err
