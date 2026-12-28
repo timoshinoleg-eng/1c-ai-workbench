@@ -93,6 +93,31 @@ fn register_sql_functions(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+enum GrepContent {
+    Blob(Vec<u8>),
+    Skipped(&'static str),
+}
+
+#[derive(Default)]
+pub(crate) struct GrepScan {
+    pub matches: Vec<GrepTextMatch>,
+    pub truncated: bool,
+    pub warnings: Vec<String>,
+}
+
+impl GrepScan {
+    pub fn complete(&self) -> bool {
+        !self.truncated && self.warnings.is_empty()
+    }
+
+    // A broad glob can match thousands of unavailable files. Only give examples.
+    fn skipped(&mut self, reason: &str, path: &str) {
+        if self.warnings.len() < 10 {
+            self.warnings.push(format!("{reason}: {path:.256}"));
+        }
+    }
+}
+
 /// Основная структура хранилища — обёртка над SQLite-соединением
 pub struct Storage {
     conn: Connection,
@@ -125,6 +150,22 @@ impl Storage {
                 .execute_batch(ddl)
                 .with_context(|| format!("DDL-расширение схемы упало: {}", ddl))?;
         }
+        Ok(())
+    }
+
+    pub(crate) fn index_unfinished(&self) -> Result<bool> {
+        let sql = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='_index_unfinished')";
+        Ok(self.conn.query_row(sql, [], |r| r.get(0))?)
+    }
+    pub(crate) fn begin_index_epoch(&self) -> Result<()> {
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS _index_unfinished (id INTEGER PRIMARY KEY)",
+        )?;
+        Ok(())
+    }
+    pub(crate) fn finish_index_epoch(&self) -> Result<()> {
+        self.conn
+            .execute_batch("DROP TABLE IF EXISTS _index_unfinished")?;
         Ok(())
     }
 
@@ -775,37 +816,37 @@ impl Storage {
         }
     }
 
-    /// grep_code: regex-поиск по содержимому **code-файлов** через `file_contents`.
-    /// Содержимое хранится сжатым zstd, поэтому SQL делает только pre-filter
-    /// по path_glob/language; сам regex применяется к разжатому тексту в Rust.
-    /// Файлы oversize=1 (без content) пропускаются.
-    ///
-    /// Параметры идентичны `grep_text_filtered` для совместимости в MCP-слое.
     /// Общий пост-процессинг для grep_code/grep_text: стримом по строкам
     /// (path, zstd-blob) разжимает контент, ищет regex построчно, набирает
     /// context_lines, соблюдает потолки limit и max_total_bytes. Возвращает
-    /// (совпадения, truncated). Стриминговый вход — без материализации всех
+    /// совпадения и сведения о покрытии. Стриминговый вход — без материализации всех
     /// blob'ов в память: ранний выход по лимитам не читает остаток.
     fn grep_zstd_stream(
-        rows: impl Iterator<Item = rusqlite::Result<(String, Vec<u8>)>>,
+        rows: impl Iterator<Item = rusqlite::Result<(String, GrepContent)>>,
         compiled: &regex::Regex,
         limit: usize,
         context_lines: usize,
         max_total_bytes: usize,
-    ) -> Result<(Vec<GrepTextMatch>, bool)> {
-        let mut results: Vec<GrepTextMatch> = Vec::new();
+    ) -> Result<GrepScan> {
+        let mut scan = GrepScan::default();
         let mut total_bytes: usize = 0;
         for row in rows {
             // Безопасный decode zstd с лимитом размера (защита от zstd-bomb).
             // Битые blob'ы или превышение лимита пропускаем — не валим весь поиск.
-            let (path, blob) = row?;
-            let bytes = match Self::decode_zstd_safe(&blob) {
-                Ok(b) => b,
-                Err(_) => continue,
+            let (path, source) = row?;
+            let blob = match source {
+                GrepContent::Blob(blob) => blob,
+                GrepContent::Skipped(reason) => {
+                    scan.skipped(reason, &path);
+                    continue;
+                }
             };
-            let content = match String::from_utf8(bytes) {
-                Ok(s) => s,
-                Err(_) => continue,
+            let Some(content) = Self::decode_zstd_safe(&blob)
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+            else {
+                scan.skipped("unreadable_content", &path);
+                continue;
             };
             // Быстрый отказ: если в файле нет ни одного совпадения — не
             // тратим время на построчный обход.
@@ -836,23 +877,26 @@ impl Storage {
                 total_bytes = total_bytes.saturating_add(row_bytes);
                 if total_bytes > max_total_bytes {
                     // Упёрлись в байтовый потолок ответа — результат обрезан.
-                    return Ok((results, true));
+                    scan.truncated = true;
+                    return Ok(scan);
                 }
-                results.push(GrepTextMatch {
+                scan.matches.push(GrepTextMatch {
                     path: path.clone(),
                     line: line_no,
                     content: line.to_string(),
                     context,
                 });
-                if results.len() >= limit {
+                if scan.matches.len() >= limit {
                     // Достигнут лимит совпадений — возможно, есть ещё.
-                    return Ok((results, true));
+                    scan.truncated = true;
+                    return Ok(scan);
                 }
             }
         }
-        Ok((results, false))
+        Ok(scan)
     }
 
+    /// Совместимость с API, где единственный флаг означает неполную выдачу.
     pub fn grep_code_filtered(
         &self,
         regex_pattern: &str,
@@ -862,43 +906,80 @@ impl Storage {
         context_lines: usize,
         max_total_bytes: usize,
     ) -> Result<(Vec<GrepTextMatch>, bool)> {
-        let compiled = regex::Regex::new(regex_pattern).context("grep_code: невалидный regex")?;
+        let scan = self.grep_code_with_coverage(
+            regex_pattern,
+            path_glob,
+            language,
+            limit,
+            context_lines,
+            max_total_bytes,
+        )?;
+        let incomplete = !scan.complete();
+        Ok((scan.matches, incomplete))
+    }
 
-        let mut conds: Vec<String> = vec![
-            "fc.oversize = 0".to_string(),
-            "fc.content_blob IS NOT NULL".to_string(),
-        ];
-        let mut params_dyn: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+    /// Use the same path and language scope for matches and gaps. The BSL
+    /// extension also knows paths excluded from the generic files index,
+    /// e.g. protected modules. Never open those files or bypass the blob cap.
+    pub(crate) fn grep_code_with_coverage(
+        &self,
+        regex_pattern: &str,
+        path_glob: Option<&str>,
+        language: Option<&str>,
+        limit: usize,
+        context_lines: usize,
+        max_total_bytes: usize,
+    ) -> Result<GrepScan> {
+        let compiled = regex::Regex::new(regex_pattern).context("grep_code: невалидный regex")?;
+        let mut args = Vec::new();
+        let mut conds = vec!["fi.language <> 'text'".to_string()];
         if let Some(g) = path_glob {
-            // W12-mini: brace-альтернативы `{a,b}` → OR-группа GLOB-условий.
-            let variants = expand_glob_braces(g);
-            conds.push(format!(
-                "({})",
-                vec!["fi.path GLOB ?"; variants.len()].join(" OR ")
-            ));
-            for v in variants {
-                params_dyn.push(Box::new(normalize_glob(&v)));
+            let mut paths = Vec::new();
+            for variant in expand_glob_braces(g) {
+                args.push(normalize_glob(&variant));
+                paths.push(format!("fi.path GLOB ?{}", args.len()));
             }
+            conds.push(format!("({})", paths.join(" OR ")));
         }
         if let Some(l) = language {
-            conds.push("fi.language = ?".to_string());
-            params_dyn.push(Box::new(l.to_string()));
+            args.push(l.to_string());
+            conds.push(format!("fi.language = ?{}", args.len()));
         }
-        let sql = format!(
-            "SELECT fi.path, fc.content_blob
-             FROM file_contents fc
-             JOIN files fi ON fi.id = fc.file_id
-             WHERE {}
-             ORDER BY fi.path",
-            conds.join(" AND ")
+        let scope = conds.join(" AND ");
+        let mut sql = format!(
+            "SELECT fi.path, fi.id, fc.oversize, fc.content_blob
+             FROM files fi LEFT JOIN file_contents fc ON fi.id = fc.file_id
+             WHERE {scope}"
         );
+        let has_modules: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='metadata_modules')",
+            [],
+            |r| r.get(0),
+        )?;
+        if has_modules {
+            // Per-repository BSL databases store the internal repo key 'default'.
+            // Reuse numbered parameters and keep the file scan in path order.
+            sql.push_str(&format!(
+                " UNION ALL
+                  SELECT fi.path, NULL, NULL, NULL
+                  FROM (SELECT code_path AS path, 'bsl' AS language
+                        FROM metadata_modules WHERE repo='default' AND code_path <> '') fi
+                  WHERE {scope} AND NOT EXISTS (SELECT 1 FROM files f WHERE f.path = fi.path)"
+            ));
+        }
+        sql.push_str(" ORDER BY 1");
         let mut stmt = self.conn.prepare(&sql)?;
-        let params_refs: Vec<&dyn rusqlite::ToSql> = params_dyn
-            .iter()
-            .map(|b| &**b as &dyn rusqlite::ToSql)
-            .collect();
-        let rows = stmt.query_map(params_refs.as_slice(), |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        let rows = stmt.query_map(rusqlite::params_from_iter(&args), |r| {
+            let source = match (r.get::<_, Option<i64>>(1)?, r.get::<_, Option<i64>>(2)?) {
+                (None, _) => GrepContent::Skipped("missing_module"),
+                (_, None) => GrepContent::Skipped("missing_content"),
+                (_, Some(0)) => match r.get::<_, Option<Vec<u8>>>(3)? {
+                    Some(blob) => GrepContent::Blob(blob),
+                    None => GrepContent::Skipped("missing_content"),
+                },
+                _ => GrepContent::Skipped("oversize"),
+            };
+            Ok((r.get(0)?, source))
         })?;
         Self::grep_zstd_stream(rows, &compiled, limit, context_lines, max_total_bytes)
     }
@@ -2242,9 +2323,10 @@ impl Storage {
             .map(|b| &**b as &dyn rusqlite::ToSql)
             .collect();
         let rows = stmt.query_map(params_refs.as_slice(), |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+            Ok((r.get(0)?, GrepContent::Blob(r.get(1)?)))
         })?;
-        Self::grep_zstd_stream(rows, &compiled, limit, context_lines, max_total_bytes)
+        let scan = Self::grep_zstd_stream(rows, &compiled, limit, context_lines, max_total_bytes)?;
+        Ok((scan.matches, scan.truncated))
     }
 
     /// grep_body с поддержкой context_lines. Существующий `grep_body` без
@@ -4567,11 +4649,92 @@ mod tests {
             .upsert_file_content(id2, "TARGET_PATTERN in oversize", 1)
             .unwrap();
 
-        let (m, _truncated) = storage
+        let (m, incomplete) = storage
             .grep_code_filtered("TARGET_PATTERN", None, None, 100, 0, 1_000_000)
             .unwrap();
+        assert!(incomplete);
         assert_eq!(m.len(), 1, "oversize-файл должен быть пропущен");
         assert_eq!(m[0].path, "/normal.py");
+    }
+
+    #[test]
+    fn grep_code_gaps_follow_glob_language_and_module_inventory() -> Result<()> {
+        let st = Storage::open_in_memory()?;
+        st.conn.execute_batch(
+            "CREATE TABLE metadata_modules(repo TEXT, code_path TEXT);
+             INSERT INTO metadata_modules VALUES
+               ('default', 'Docs/ok.bsl'), ('default', 'Docs/closed.bsl'),
+               ('default', 'Other/closed.bsl'), ('foreign', 'Docs/foreign.bsl');",
+        )?;
+        let ok = st.upsert_file(&make_file_full("Docs/ok.bsl", "bsl", 1))?;
+        st.upsert_file_content(ok, "needle", 1024)?;
+        let large = st.upsert_file(&make_file_full("Docs/large.bsl", "bsl", 1))?;
+        st.upsert_file_content(large, "needle", 1)?;
+        st.upsert_file(&make_file_full("Docs/readme.txt", "text", 1))?;
+
+        let scan = st.grep_code_with_coverage("needle", Some("Docs/*"), None, 100, 0, 1024)?;
+        assert!(!scan.complete());
+        assert!(!scan.truncated);
+        assert_eq!(scan.matches.len(), 1);
+        assert_eq!(scan.matches[0].path, "Docs/ok.bsl");
+        assert_eq!(
+            scan.warnings,
+            [
+                "missing_module: Docs/closed.bsl",
+                "oversize: Docs/large.bsl"
+            ]
+        );
+        for (glob, language) in [("Docs/{ok,absent}.bsl", "bsl"), ("Docs/*", "rust")] {
+            let scan =
+                st.grep_code_with_coverage("none", Some(glob), Some(language), 100, 0, 1024)?;
+            assert!(scan.complete(), "{:?}", scan.warnings);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn grep_code_missing_and_unreadable_blobs_are_not_negative_results() -> Result<()> {
+        let st = Storage::open_in_memory()?;
+        st.conn.execute_batch(
+            "INSERT INTO files(id, path, content_hash, language) VALUES
+                (1, 'missing.bsl', 'a', 'bsl'),
+                (2, 'null.bsl', 'b', 'bsl'),
+                (3, 'broken.bsl', 'c', 'bsl');
+             INSERT INTO file_contents(file_id, content_blob, oversize) VALUES
+                (2, NULL, 0), (3, X'01', 0);",
+        )?;
+        for (path, reason) in [
+            ("missing.bsl", "missing_content"),
+            ("null.bsl", "missing_content"),
+            ("broken.bsl", "unreadable_content"),
+        ] {
+            let scan = st.grep_code_with_coverage("x", Some(path), None, 100, 0, 1024)?;
+            assert!(!scan.complete());
+            assert!(scan.matches.is_empty());
+            assert_eq!(scan.warnings, [format!("{reason}: {path}")]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn grep_code_bounds_gap_examples_and_marks_limit_incomplete() -> Result<()> {
+        let st = Storage::open_in_memory()?;
+        for i in 0..12 {
+            let path = format!("{i}-{}.bsl", "Я".repeat(300));
+            st.upsert_file(&make_file_full(&path, "bsl", 1))?;
+        }
+        let scan = st.grep_code_with_coverage("x", None, None, 100, 0, 1024)?;
+        assert_eq!(scan.warnings.len(), 10);
+        assert!(scan.warnings.iter().all(|w| w.chars().count() <= 280));
+
+        let ok = st.upsert_file(&make_file_full("ok.bsl", "bsl", 101))?;
+        st.upsert_file_content(ok, &"x\n".repeat(101), 1024)?;
+        let scan = st.grep_code_with_coverage("x", Some("ok.bsl"), None, 100, 0, 1024)?;
+        assert_eq!(scan.matches.len(), 100);
+        assert!(scan.truncated);
+        assert!(scan.warnings.is_empty());
+        assert!(!scan.complete());
+        Ok(())
     }
 
     /// path_glob сужает поиск до подходящих путей.

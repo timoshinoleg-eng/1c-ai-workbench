@@ -1,0 +1,80 @@
+{
+  "schema": "1c-document-passport-link-check",
+  "schema_version": 1,
+  "snapshot_id": "defined-type-2026-12-22",
+  "provenance": "imported-unreviewed",
+  "findings_sha256": "f674c75a1a84d544ca65b96538d9e5190f879b6b6c069420d7a53dd2713e4205",
+  "scope": {
+    "text_coverage": "findings_with_citations_only",
+    "manifest_coverage": "listed_cited_files_only",
+    "whole_export_verified": false,
+    "semantic_confirmation": "unchanged_operator_only",
+    "configurator_line_numbers": "not_inferred_for_ambiguous_line_endings"
+  },
+  "results": [
+    {
+      "id": "subscription-001",
+      "path": null,
+      "text": {
+        "status": "invalid_reference",
+        "message": "Некорректная относительная ссылка, цитата или диапазон строк."
+      },
+      "files": {
+        "status": "invalid_reference",
+        "message": "Относительный путь некорректен или выходит за корень выгрузки."
+      },
+      "owner": {
+        "status": "invalid_reference",
+        "message": "Владелец не проверен: некорректный относительный путь."
+      }
+    },
+    {
+      "id": "subscription-002",
+      "path": null,
+      "text": {
+        "status": "invalid_reference",
+        "message": "Некорректная относительная ссылка, цитата или диапазон строк."
+      },
+      "files": {
+        "status": "invalid_reference",
+        "message": "Относительный путь некорректен или выходит за корень выгрузки."
+      },
+      "owner": {
+        "status": "invalid_reference",
+        "message": "Владелец не проверен: некорректный относительный путь."
+      }
+    },
+    {
+      "id": "subscription-003",
+      "path": null,
+      "text": {
+        "status": "invalid_reference",
+        "message": "Некорректная относительная ссылка, цитата или диапазон строк."
+      },
+      "files": {
+        "status": "invalid_reference",
+        "message": "Относительный путь некорректен или выходит за корень выгрузки."
+      },
+      "owner": {
+        "status": "invalid_reference",
+        "message": "Владелец не проверен: некорректный относительный путь."
+      }
+    },
+    {
+      "id": "subscription-004",
+      "path": null,
+      "text": {
+        "status": "invalid_reference",
+        "message": "Некорректная относительная ссылка, цитата или диапазон строк."
+      },
+      "files": {
+        "status": "invalid_reference",
+        "message": "Относительный путь некорректен или выходит за корень выгрузки."
+      },
+      "owner": {
+        "status": "invalid_reference",
+        "message": "Владелец не проверен: некорректный относительный путь."
+      }
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns:v8="http://v8.1c.ru/8.3/data/core">
+  <DefinedType uuid="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaa105">
+    <Properties>
+      <Name>ВложенныйПроверяемыйДокумент</Name>
+      <Type>
+        <v8:TypeSet>cfg:DefinedType.ПроверяемыйДокументРеглУчета</v8:TypeSet>
+      </Type>
+    </Properties>
+  </DefinedType>
+</MetaDataObject>

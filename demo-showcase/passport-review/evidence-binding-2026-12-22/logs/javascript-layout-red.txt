@@ -1,0 +1,56 @@
+
+> workbench-desktop-offline-review@0.0.0 test
+> node --test tests/review-core.test.js
+
+✔ imports the published normal findings and link-check artifacts (24.7119ms)
+✔ a legacy report imports only as unverified assertions (2.8117ms)
+✔ keeps quote match separate from operator review (1.0704ms)
+✖ an ambiguous owner requires review even when text and operator status match (4.8042ms)
+✔ rejects empty and malformed JSON with a readable error (2.0222ms)
+✔ rejects unsupported findings and report versions (0.9634ms)
+✔ rejects wrong schemas and invalid roots (0.8348ms)
+✔ joins only a complete exact id set without duplicates (1.1965ms)
+✔ refuses a report from another snapshot or provenance (1.1449ms)
+✔ refuses a report row whose path does not match its finding (0.9014ms)
+✔ does not create links for arbitrary protocols, absolute paths or traversal (0.3687ms)
+✔ normalizes safe Windows separators without opening the path (0.1626ms)
+✔ a missing report never confirms a citation (0.4257ms)
+✔ public invalid references remain visible but cannot produce a link (0.4223ms)
+✔ altered quote, lines and owner cannot keep positive statuses on a hash mismatch (13.3688ms)
+✔ reordered or reserialized JSON rows have a different byte binding (2.4592ms)
+✔ mixing two runs cannot establish a content binding (1.4662ms)
+✔ a present invalid findings hash is rejected (1.3229ms)
+✔ unavailable local SHA-256 is explicit and never counts as a match (1.3464ms)
+✔ UTF-8 and LF versus CRLF are hashed as exact bytes (5.9727ms)
+✔ a draft subscription without a quote never completes review (1.7196ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 20
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 313.8376
+
+✖ failing tests:
+
+test at tests\review-core.test.js:63:1
+✖ an ambiguous owner requires review even when text and operator status match (4.8042ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /несколько владельцев/i. Input:
+
+  'Формат отчёта версии 1 не содержит SHA-256 исходных байтов findings.json: совпадение id/path не подтверждает текущее содержимое находок.'
+
+      at TestContext.<anonymous> (C:\Users\Имярек\Documents\kimi\tasks\2026-12-22\12-56-51-57360b8f\1c-ai-workbench\prototypes\workbench-desktop\tests\review-core.test.js:76:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Формат отчёта версии 1 не содержит SHA-256 исходных байтов findings.json: совпадение id/path не подтверждает текущее содержимое находок.',
+    expected: /несколько владельцев/i,
+    operator: 'match',
+    diff: 'simple'
+  }

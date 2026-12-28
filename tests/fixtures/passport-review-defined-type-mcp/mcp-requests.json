@@ -1,0 +1,89 @@
+{
+  "schema": "1c-passport-mcp-requests",
+  "schema_version": 1,
+  "origin": "synthetic-fixture",
+  "responses": {
+    "get_event_subscriptions.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "id": 4,
+        "params": {
+          "name": "get_event_subscriptions",
+          "arguments": {
+            "repo": "onec",
+            "source": "Document.ЦелевойДокумент",
+            "limit": 50
+          }
+        }
+      },
+      "response_sha256": "fcf549c7b22a52da9f1f6f76f0e3c162c407555089a194597ad4d4e816af9440"
+    },
+    "get_object_profile.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {
+          "name": "get_object_profile",
+          "arguments": {
+            "repo": "onec",
+            "full_name": "Document.ЦелевойДокумент"
+          }
+        }
+      },
+      "response_sha256": "11a7ca584a3f9482e9f794c7f195072d1dafb163bf42d5156721dd0e26d37bf0"
+    },
+    "grep_code.target-001.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 10,
+        "method": "tools/call",
+        "params": {
+          "name": "grep_code",
+          "arguments": {
+            "repo": "onec",
+            "regex": "(?i:Движения|Регистры|Выполнить|Вычислить)",
+            "limit": 100,
+            "path_glob": "CommonModules/ПроверкаДокументовСервер/Ext/Module.bsl"
+          }
+        }
+      },
+      "response_sha256": "ca81aad1abac54bf5b0d6df875c597b452068342528ed5768ffffe5e06350931"
+    },
+    "grep_code.target-002.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 11,
+        "method": "tools/call",
+        "params": {
+          "name": "grep_code",
+          "arguments": {
+            "repo": "onec",
+            "regex": "(?i:Движения|Регистры|Выполнить|Вычислить)",
+            "limit": 100,
+            "path_glob": "CommonModules/ПрямыеПодписки/Ext/Module.bsl"
+          }
+        }
+      },
+      "response_sha256": "28598c58075d681b576ad4dae6318a28a0895677b5ce7a907bf7fc81605aa956"
+    },
+    "grep_code.target-003.stdio.json": {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 12,
+        "method": "tools/call",
+        "params": {
+          "name": "grep_code",
+          "arguments": {
+            "repo": "onec",
+            "regex": "(?i:Движения|Регистры|Выполнить|Вычислить)",
+            "limit": 100,
+            "path_glob": "extensions/Расш_Проверка/CommonModules/ПроверкаРасширения/Ext/Module.bsl"
+          }
+        }
+      },
+      "response_sha256": "61354ba1ebf9a1730bc8df6f8c0d6d103adeee83e49ca413b3d3782013effc77"
+    }
+  }
+}
