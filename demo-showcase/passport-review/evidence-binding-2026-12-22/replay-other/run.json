@@ -1,0 +1,11 @@
+{
+  "schema": "1c-document-passport-review-run",
+  "schema_version": 1,
+  "mode": "saved-mcp",
+  "document": "Document.ПеремещениеПроб",
+  "snapshot_id": "evidence-binding-other-2026-12-22",
+  "snapshot_date": "2026-12-22",
+  "automatic_confirmations": 0,
+  "whole_export_verified": false,
+  "full_call_graph": false
+}

@@ -1,0 +1,229 @@
+{
+  "schema": "1c-document-passport-findings",
+  "schema_version": 1,
+  "provenance": "imported-unreviewed",
+  "snapshot": {
+    "id": "evidence-binding-2026-12-22",
+    "reviewed_on": "2026-12-22"
+  },
+  "object": {
+    "full_name": "Document.ПеремещениеПроб",
+    "synonym": "Перемещение проб"
+  },
+  "declared_registers": [],
+  "extensions": [
+    "extensions/Расш_Пробы"
+  ],
+  "findings": [
+    {
+      "id": "grep-001",
+      "status": "draft",
+      "kind": "manual_review_candidate",
+      "path": "AccumulationRegisters/ОстаткиПроб.xml",
+      "line_start": 5,
+      "line_end": 5,
+      "quote": "      <Name>ОстаткиПроб</Name>"
+    },
+    {
+      "id": "grep-002",
+      "status": "draft",
+      "kind": "direct_write_candidate",
+      "path": "CommonModules/ПроведениеПоПодписке/Ext/Module.bsl",
+      "line_start": 2,
+      "line_end": 2,
+      "quote": "    Движение = Источник.Движения.ОстаткиПроб.Добавить();",
+      "register": "AccumulationRegister.ОстаткиПроб",
+      "review_note": "Текст похож на добавление движения. Это кандидат по grep_code, а не подтверждённая семантика записи."
+    },
+    {
+      "id": "grep-003",
+      "status": "draft",
+      "kind": "dynamic_call_candidate",
+      "path": "CommonModules/ПроведениеПоПодписке/Ext/Module.bsl",
+      "line_start": 3,
+      "line_end": 3,
+      "quote": "    Выполнить(ИмяМетода);"
+    },
+    {
+      "id": "grep-004",
+      "status": "draft",
+      "kind": "manual_review_candidate",
+      "path": "Documents/ПеремещениеПроб.xml",
+      "line_start": 14,
+      "line_end": 14,
+      "quote": "        <xr:Item xsi:type=\"xr:MDObjectRef\">AccumulationRegister.ОстаткиПроб</xr:Item>"
+    },
+    {
+      "id": "grep-005",
+      "status": "draft",
+      "kind": "manual_review_candidate",
+      "path": "Documents/ПеремещениеПроб.xml",
+      "line_start": 15,
+      "line_end": 15,
+      "quote": "        <xr:Item xsi:type=\"xr:MDObjectRef\">InformationRegister.ЦеныПроб</xr:Item>"
+    },
+    {
+      "id": "grep-006",
+      "status": "draft",
+      "kind": "manual_review_candidate",
+      "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "line_start": 2,
+      "line_end": 2,
+      "quote": "    Движения.ОстаткиПроб.Записывать = Истина;",
+      "owner": "base",
+      "extension_name": "",
+      "module": "ObjectModule"
+    },
+    {
+      "id": "grep-007",
+      "status": "draft",
+      "kind": "direct_write_candidate",
+      "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "line_start": 3,
+      "line_end": 3,
+      "quote": "    Движение = Движения.ОстаткиПроб.Добавить();",
+      "owner": "base",
+      "extension_name": "",
+      "module": "ObjectModule",
+      "register": "AccumulationRegister.ОстаткиПроб",
+      "review_note": "Текст похож на добавление движения. Это кандидат по grep_code, а не подтверждённая семантика записи."
+    },
+    {
+      "id": "grep-008",
+      "status": "draft",
+      "kind": "dynamic_call_candidate",
+      "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "line_start": 5,
+      "line_end": 5,
+      "quote": "    Выполнить(ИмяМетода);",
+      "owner": "base",
+      "extension_name": "",
+      "module": "ObjectModule"
+    },
+    {
+      "id": "grep-009",
+      "status": "draft",
+      "kind": "manual_review_candidate",
+      "path": "InformationRegisters/ЦеныПроб.xml",
+      "line_start": 5,
+      "line_end": 5,
+      "quote": "      <Name>ЦеныПроб</Name>"
+    },
+    {
+      "id": "grep-010",
+      "status": "draft",
+      "kind": "manual_review_candidate",
+      "path": "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "line_start": 2,
+      "line_end": 2,
+      "quote": "    Движения.ОстаткиПроб.Записывать = Истина;",
+      "owner": "extension",
+      "extension_name": "extensions/Расш_Пробы",
+      "module": "ObjectModule"
+    },
+    {
+      "id": "grep-011",
+      "status": "draft",
+      "kind": "direct_write_candidate",
+      "path": "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+      "line_start": 3,
+      "line_end": 3,
+      "quote": "    Движение = Движения.ОстаткиПроб.ДобавитьПриход();",
+      "owner": "extension",
+      "extension_name": "extensions/Расш_Пробы",
+      "module": "ObjectModule",
+      "register": "AccumulationRegister.ОстаткиПроб",
+      "review_note": "Текст похож на добавление движения. Это кандидат по grep_code, а не подтверждённая семантика записи."
+    },
+    {
+      "id": "register-012",
+      "status": "draft",
+      "kind": "register_declaration",
+      "register": "AccumulationRegister.ОстаткиПроб"
+    },
+    {
+      "id": "register-013",
+      "status": "draft",
+      "kind": "register_declaration",
+      "register": "InformationRegister.ЦеныПроб"
+    },
+    {
+      "id": "subscription-001",
+      "status": "draft",
+      "kind": "subscription_handler_candidate",
+      "subscription": "ПроведениеПоПодписке",
+      "event": "ОбработкаПроведения",
+      "source": "Document.ПеремещениеПроб",
+      "handler_module": "ПроведениеПоПодписке",
+      "handler_proc": "ПроведениеПоПодпискеОбработкаПроведения",
+      "module": "CommonModule",
+      "procedure": "ПроведениеПоПодпискеОбработкаПроведения",
+      "review_note": "Строка соответствует документу по matched_source/matches_source. Ответ не содержит проверяемые путь и границы строк процедуры; цитата не присоединена. Владелец, модуль, процедура и строки требуют ручной проверки.",
+      "owner": "base",
+      "extension_name": "",
+      "matched_source": "cfg:DocumentObject.ПеремещениеПроб",
+      "matched_via": "exact"
+    }
+  ],
+  "limits": {
+    "dynamic_calls": [
+      {
+        "what": "grep-003: динамический вызов",
+        "note": "Цель вызова по сохранённой строке не определена. Нужна ручная сверка; переход не угадан.",
+        "path": "CommonModules/ПроведениеПоПодписке/Ext/Module.bsl",
+        "line_start": 3,
+        "line_end": 3,
+        "quote": "    Выполнить(ИмяМетода);"
+      },
+      {
+        "what": "grep-008: динамический вызов",
+        "note": "Цель вызова по сохранённой строке не определена. Нужна ручная сверка; переход не угадан.",
+        "owner": "base",
+        "extension_name": "",
+        "module": "ObjectModule",
+        "path": "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl",
+        "line_start": 5,
+        "line_end": 5,
+        "quote": "    Выполнить(ИмяМетода);"
+      }
+    ],
+    "closed_modules": [],
+    "source_gaps": [
+      {
+        "what": "AccumulationRegisters/ОстаткиПроб.xml",
+        "note": "Ручная сверка: путь без однозначного владельца. Владелец не угадан и не записан. Разобранные цитаты остаются в черновике без подтверждения."
+      },
+      {
+        "what": "CommonModules/ПроведениеПоПодписке/Ext/Module.bsl",
+        "note": "Ручная сверка: путь без однозначного владельца. Владелец не угадан и не записан. Разобранные цитаты остаются в черновике без подтверждения."
+      },
+      {
+        "what": "Documents/ПеремещениеПроб.xml",
+        "note": "Ручная сверка: путь без однозначного владельца. Владелец не угадан и не записан. Разобранные цитаты остаются в черновике без подтверждения."
+      },
+      {
+        "what": "InformationRegisters/ЦеныПроб.xml",
+        "note": "Ручная сверка: путь без однозначного владельца. Владелец не угадан и не записан. Разобранные цитаты остаются в черновике без подтверждения."
+      },
+      {
+        "what": "AccumulationRegister.ОстаткиПроб",
+        "note": "Имя есть в get_object_profile.result.data_links.writes_to_registers. Это объявление состава движений, не доказательство записи. Владелец, путь и цитата в ответе отсутствуют и не достроены."
+      },
+      {
+        "what": "InformationRegister.ЦеныПроб",
+        "note": "Имя есть в get_object_profile.result.data_links.writes_to_registers. Это объявление состава движений, не доказательство записи. Владелец, путь и цитата в ответе отсутствуют и не достроены."
+      },
+      {
+        "what": "get_event_subscriptions",
+        "note": "В ответе нет проверяемых путей и диапазонов строк обработчиков. Цитаты grep_code не присоединены к переходам только по совпадению пути; нужна ручная проверка владельца, модуля, процедуры и строк."
+      },
+      {
+        "what": "область анализа",
+        "note": "Собраны только материалы полученных ответов MCP; это не полный граф вызовов и не доказательство отсутствия других путей."
+      }
+    ],
+    "configurator_steps": [
+      "Сверьте черновые цитаты с модулем в Конфигураторе и только затем поставьте status confirmed у полной находки."
+    ]
+  }
+}

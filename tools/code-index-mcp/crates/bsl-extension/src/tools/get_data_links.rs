@@ -127,7 +127,9 @@ impl IndexTool for GetDataLinksTool {
             };
             let conn = storage.conn();
 
-            let mut result = json!({ "object": object, "depth": depth, "limit": limit });
+            // Как find_data_path: data_links не хранит владельца рёбер.
+            let mut result = json!({ "object": object, "depth": depth, "limit": limit,
+                "warnings": ["data_links не хранит владельца: принадлежность рёбер не доказана"] });
 
             if direction == "out" || direction == "both" {
                 match query_links(conn, &object, depth, Direction::Out, limit) {

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject>
+  <Configuration uuid="dddddddd-dddd-dddd-dddd-ddddddddddd2">
+    <Properties>
+      <Name>Расш_Склад</Name>
+      <Synonym>Расширение склада</Synonym>
+    </Properties>
+    <ChildObjects>
+      <Document>ПриходТовара</Document>
+    </ChildObjects>
+  </Configuration>
+</MetaDataObject>

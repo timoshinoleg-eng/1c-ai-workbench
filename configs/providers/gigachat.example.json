@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "provider": "gigachat",
+  "cloud_mode": false,
+  "wire": "gigachat_functions",
+  "chat_base_url": "https://api.giga.chat/v1",
+  "oauth_url": "https://ngw.devices.sberbank.ru:9443/api/v2/oauth",
+  "model": "GigaChat",
+  "scope": "GIGACHAT_API_PERS",
+  "secret_env": "GIGACHAT_AUTHORIZATION_KEY",
+  "allowed_tools": ["read_fixture_line"],
+  "contracts": [
+    "https://developers.sber.ru/docs/ru/gigachat/api/authorization",
+    "https://developers.sber.ru/docs/ru/gigachat/api/reference/rest/post-token",
+    "https://developers.sber.ru/docs/ru/gigachat/guides/compatible-openai",
+    "https://developers.sber.ru/docs/ru/gigachat/guides/functions/generating-arguments-for-custom-functions",
+    "https://developers.sber.ru/docs/ru/gigachat/guides/functions/function-calling-modes",
+    "https://developers.sber.ru/docs/ru/gigachat/api/errors-description",
+    "https://developers.sber.ru/docs/ru/gigachain/tools/python/gigachat",
+    "https://developers.sber.ru/docs/ru/gigachat/certificates"
+  ]
+}

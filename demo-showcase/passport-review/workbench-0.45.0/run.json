@@ -1,0 +1,23 @@
+{
+  "schema": "1c-document-passport-review-run",
+  "schema_version": 1,
+  "mode": "live-stdio",
+  "document": "Document.ПеремещениеПроб",
+  "snapshot_id": "synthetic-overflow-045",
+  "snapshot_date": "2026-12-21",
+  "automatic_confirmations": 0,
+  "whole_export_verified": false,
+  "full_call_graph": false,
+  "binary_version": "code-index 0.45.0",
+  "binary_sha256": "1b746b1496dfeacab4f988c526f64879282d874954784298c79a23bbedc33051",
+  "binary_origin": "Workbench-0.45.0-from-PR25",
+  "pattern": "ОстаткиПроб|ЦеныПроб|Выполнить",
+  "exit_code": 2,
+  "log": [
+    "isolated daemon ready",
+    "tools/list: 20 tools; grep_code is available; get_object_profile and get_event_subscriptions are missing",
+    "grep_code.stdio.json: global request; limit=100; shown=100; truncated=true",
+    "diagnostic artifacts saved; index unavailable for this scenario",
+    "owned daemon and stdio stopped"
+  ]
+}

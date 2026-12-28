@@ -1,0 +1,14 @@
+{
+  "schema": "1c-document-passport-citation-files",
+  "schema_version": 1,
+  "snapshot_id": "evidence-binding-other-2026-12-22",
+  "scope": "existing_cited_files_only_not_whole_export",
+  "files": {
+    "AccumulationRegisters/ОстаткиПроб.xml": "555c641636228417f08f719cd477aad8ca60ed473cc0578fabeeaf707c940c9d",
+    "CommonModules/ПроведениеПоПодписке/Ext/Module.bsl": "4982262859805bb691df0e085652ef34f4bbd195f63dd8366dcde4869125bd8d",
+    "Documents/ПеремещениеПроб.xml": "fe83b7b4a28a8352796c58f397674fd3a04aab272b08657dcf76470dffcf59ca",
+    "Documents/ПеремещениеПроб/Ext/ObjectModule.bsl": "afc86bf3a9eb6bd8b0ba74a51aa9a288cc0dc40bed0b62553c68a534fed44531",
+    "InformationRegisters/ЦеныПроб.xml": "0adb6a9d175cf7699c41172331c429b5bf104b1ff0193a3c9f01f9e142f5f007",
+    "extensions/Расш_Пробы/Documents/ПеремещениеПроб/Ext/ObjectModule.bsl": "f2a0ba2957b05fc536ba4db303ee4d1b46e03998a520aa5825ea58d791cd3035"
+  }
+}
