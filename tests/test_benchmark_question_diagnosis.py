@@ -123,6 +123,86 @@ def _bundle(**overrides: Any) -> dict[str, Any]:
     return payload
 
 
+_OWNER_OMITTED = object()
+READ_FILE_PATH = "synthetic/Module.bsl"
+READ_FILE_LINE = "    SyntheticResult = True;"
+
+
+def _read_file_bundle(
+    *,
+    control_owner: object = _OWNER_OMITTED,
+    agent_owner: object = _OWNER_OMITTED,
+    etalon_owner: str = "база",
+    map_owner: str = "база",
+    extension_name: str = "",
+) -> dict[str, Any]:
+    arguments = {"repo": "public-demo", "path": READ_FILE_PATH, "line_start": 2, "line_end": 2}
+
+    def response(owner: object) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "path": READ_FILE_PATH,
+            "line_start": 2,
+            "content": READ_FILE_LINE,
+        }
+        if owner is not _OWNER_OMITTED:
+            payload["owner"] = owner
+        return {"result": payload}
+
+    def call(owner: object) -> dict[str, Any]:
+        return {
+            "status": "RUN",
+            "tool": "read_file",
+            "arguments": dict(arguments),
+            "response": response(owner),
+        }
+
+    return {
+        "schema": "1c-benchmark-question-bundle",
+        "schema_version": 1,
+        "etalon": {
+            "question_id": "synthetic-owner-semantics",
+            "owner": etalon_owner,
+            "path": READ_FILE_PATH,
+            "line_start": 2,
+            "line_end": 2,
+            "quote": READ_FILE_LINE,
+            "needed_tool": "read_file",
+            "needed_arguments": dict(arguments),
+        },
+        "control": call(control_owner),
+        "trace": {
+            "steps": [
+                {
+                    "id": "first-read",
+                    "tool": "read_file",
+                    "arguments": dict(arguments),
+                    "response": response(agent_owner),
+                }
+            ]
+        },
+        "verdict": {
+            "question_id": "synthetic-owner-semantics",
+            "correct": True,
+            "critical": False,
+            "search_seconds": 7,
+            "review_seconds": 2,
+            "fix_seconds": 0,
+            "aggregator_verdict": "NOT_SCORED",
+        },
+        "fallback": {"used": False, "rg_hit": False},
+        "module_map": {
+            "modules": [
+                {
+                    "code_path": READ_FILE_PATH,
+                    "extension_name": extension_name,
+                    "owner": map_owner,
+                    "module_type": "ObjectModule",
+                }
+            ]
+        },
+    }
+
+
 class BenchmarkQuestionDiagnosisTests(unittest.TestCase):
     def test_published_replay_matches_expected_reason(self) -> None:
         actual, expected = diagnosis.replay_published()
@@ -302,6 +382,74 @@ class BenchmarkQuestionDiagnosisTests(unittest.TestCase):
         result = diagnosis.diagnose(_bundle(module_map=None, verdict=_verdict(correct=False)))
         self.assertEqual(result["reason"], diagnosis.REASON_UNDETERMINED)
         self.assertIn("карта владельца или ручная сверка", result["missing"])
+
+    def test_unknown_explicit_owner_in_control_is_undetermined(self) -> None:
+        bundle = _read_file_bundle(control_owner="unrecognized-owner", agent_owner="unrecognized-owner")
+        original_verdict = dict(bundle["verdict"])
+        result = diagnosis.diagnose(bundle)
+        self.assertEqual(result["reason"], diagnosis.REASON_UNDETERMINED)
+        self.assertEqual(result["trace_step"], "control")
+        self.assertFalse(result["indexer_defect"])
+        self.assertEqual(bundle["verdict"], original_verdict)
+        self.assertEqual(result["preserved_verdict"]["correct"], True)
+        self.assertEqual(result["preserved_verdict"]["search_seconds"], 7)
+        self.assertEqual(result["preserved_verdict"]["review_seconds"], 2)
+        self.assertEqual(result["preserved_verdict"]["fix_seconds"], 0)
+        self.assertEqual(result["preserved_verdict"]["aggregator_verdict"], "NOT_SCORED")
+        self.assertEqual(result["real_20_question_benchmark"], "NOT_RUN")
+
+    def test_unknown_explicit_owner_in_first_read_is_undetermined(self) -> None:
+        result = diagnosis.diagnose(_read_file_bundle(agent_owner="unrecognized-owner"))
+        self.assertEqual(result["reason"], diagnosis.REASON_UNDETERMINED)
+        self.assertEqual(result["trace_step"], "first-read")
+
+    def test_missing_and_null_read_file_owner_use_unique_map(self) -> None:
+        for owner in (_OWNER_OMITTED, None):
+            for resolved_owner, extension_name in (("база", ""), ("расширение", "SyntheticExtension")):
+                with self.subTest(
+                    owner="missing" if owner is _OWNER_OMITTED else "null",
+                    resolved_owner=resolved_owner,
+                ):
+                    result = diagnosis.diagnose(
+                        _read_file_bundle(
+                            control_owner=owner,
+                            agent_owner=owner,
+                            etalon_owner=resolved_owner,
+                            map_owner=resolved_owner,
+                            extension_name=extension_name,
+                        )
+                    )
+                    self.assertEqual(result["reason"], diagnosis.REASON_EVIDENCE_KEPT)
+
+    def test_explicit_matching_read_file_owner_is_accepted(self) -> None:
+        result = diagnosis.diagnose(_read_file_bundle(control_owner="база", agent_owner="база"))
+        self.assertEqual(result["reason"], diagnosis.REASON_EVIDENCE_KEPT)
+
+    def test_explicit_matching_extension_owner_is_accepted(self) -> None:
+        result = diagnosis.diagnose(
+            _read_file_bundle(
+                control_owner="расширение",
+                agent_owner="расширение",
+                etalon_owner="расширение",
+                map_owner="расширение",
+                extension_name="SyntheticExtension",
+            )
+        )
+        self.assertEqual(result["reason"], diagnosis.REASON_EVIDENCE_KEPT)
+
+    def test_explicit_conflicting_read_file_owner_is_not_overridden_by_map(self) -> None:
+        result = diagnosis.diagnose(_read_file_bundle(control_owner="расширение", agent_owner="расширение"))
+        self.assertEqual(result["reason"], diagnosis.REASON_UNDETERMINED)
+
+    def test_nonstring_and_empty_explicit_read_file_owner_are_not_overridden(self) -> None:
+        for owner in (False, ""):
+            with self.subTest(owner=owner):
+                result = diagnosis.diagnose(_read_file_bundle(control_owner=owner, agent_owner=owner))
+                self.assertEqual(result["reason"], diagnosis.REASON_UNDETERMINED)
+
+    def test_ownerless_grep_findings_remain_compatible_with_unique_map(self) -> None:
+        result = diagnosis.diagnose(_bundle())
+        self.assertEqual(result["reason"], diagnosis.REASON_EVIDENCE_KEPT)
 
     def test_quote_match_does_not_rewrite_correct(self) -> None:
         bundle = _bundle(verdict=_verdict(correct=False))

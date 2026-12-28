@@ -573,8 +573,10 @@ def _extract_findings(payload: dict[str, Any], tool: object) -> list[dict[str, A
         lines = {}
         for offset, text in enumerate(content.splitlines()):
             lines[start + offset] = text
-        owner = payload.get("owner") if isinstance(payload.get("owner"), str) else None
-        return [{"index": 0, "path": _slash(path), "lines": lines, "owner": owner}]
+        finding = {"index": 0, "path": _slash(path), "lines": lines}
+        if "owner" in payload:
+            finding["owner"] = payload["owner"]
+        return [finding]
     return None
 
 
@@ -667,6 +669,9 @@ def _match_etalon(etalon: dict[str, Any], findings: list[dict[str, Any]], module
 def _resolve_owner(finding: dict[str, Any], module_map: object) -> tuple[str | None, str]:
     explicit = finding.get("owner")
     explicit_ok = isinstance(explicit, str) and explicit in {"база", "расширение"}
+    explicit_non_null = "owner" in finding and explicit is not None
+    if explicit_non_null and not explicit_ok:
+        return None, "conflict"
     mapped, map_source = _map_owner_result(finding["path"], module_map)
     if map_source == "ambiguous":
         return None, "conflict"

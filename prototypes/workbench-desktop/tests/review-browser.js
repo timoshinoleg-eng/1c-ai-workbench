@@ -455,11 +455,55 @@ async function expectMismatch(page, findingsPath, reportPath, screenshotPath) {
     const manyPair = buildPair('limits-32', (payload) => {
       payload.limits = {
         source_gaps: Array.from({ length: 32 }, (unused, index) => ({
-          what: 'пробел-' + (index + 1), note: 'Запись ' + (index + 1) + ' из 32 требует ручной сверки.'
+          what: 'пробел-' + (index + 1),
+          note: 'Запись ' + (index + 1) + ' из 32 требует ручной сверки.' +
+            (index === 15 ? ' Длинное пояснение о границе проверки.'.repeat(30) : '')
         })),
         closed_modules: []
       };
     });
+    // An opened details element is not enough: all rows must be reachable
+    // by actual user scrolling, not only programmatic scrollIntoView.
+    for (const viewport of [{ width: 900, height: 640 }, { width: 1280, height: 720 }]) {
+      const scrollSession = await openPage(browser, 'ok', false, viewport);
+      const page = scrollSession.page;
+      await importPair(page, manyPair);
+      const summary = page.locator('#limits-summary');
+      await summary.click();
+      const list = page.locator('#limits-list');
+      const last = list.locator('li').last();
+      assert.equal(await list.locator('li').count(), 32);
+      const before = await list.boundingBox();
+      await page.mouse.move(before.x + 20, before.y + 12);
+      await page.mouse.wheel(0, 10000);
+      await page.waitForFunction(() => document.querySelector('#limits-list').scrollTop > 0,
+        null, { timeout: 1500 });
+      const after = await last.boundingBox();
+      const bounds = await list.boundingBox();
+      const footer = await page.locator('footer').boundingBox();
+      assert.ok(after.y >= bounds.y - 1 && after.y + after.height <= Math.min(bounds.y + bounds.height, footer.y) + 1,
+        'wheel must bring the last boundary within the list viewport above the footer');
+
+      await summary.focus();
+      await page.keyboard.press('Tab');
+      assert.equal(await list.evaluate(node => node === document.activeElement), true,
+        'expanded scrollable boundary list must be keyboard reachable');
+      await page.keyboard.press('Home');
+      await page.waitForFunction(() => document.querySelector('#limits-list').scrollTop === 0);
+      await page.keyboard.press('End');
+      await page.waitForFunction(() => {
+        const node = document.querySelector('#limits-list');
+        return node.scrollTop > 0 && node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
+      }, null, { timeout: 1500 });
+      await summary.focus();
+      await page.keyboard.press('Space');
+      assert.equal(await page.locator('#limits-details').evaluate(node => node.open), false);
+      await page.locator('#findings-list .finding[data-id="syn-base-write"]').click();
+      await assertSourceActionsVisible(page);
+      assert.deepEqual(scrollSession.externalRequests, []);
+      await page.close();
+    }
+
     const manySession = await openPage(browser);
     await importPair(manySession.page, manyPair);
     assert.match(await manySession.page.locator('#limits-status').textContent(), /Границы проверки: 32 записей/);

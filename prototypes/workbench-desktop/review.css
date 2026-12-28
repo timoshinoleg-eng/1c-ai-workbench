@@ -86,7 +86,15 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .limits-panel summary { cursor: pointer; color: var(--text-2); font: 10px/1.3 var(--sans); }
 .limits-panel summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .limits-note { margin: 2px 0 0; color: var(--muted); font-size: 10px; }
-.limits-list { margin: 2px 0 0; padding-left: 18px; font-size: 10px; }
+.limits-list {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  font-size: 10px;
+  max-height: min(18vh, 144px);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.limits-list:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
 .limits-list li { margin: 1px 0; overflow-wrap: anywhere; }
 .filters { flex: none; min-height: 40px; display: flex; align-items: center; gap: 7px; padding: 4px 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--panel); }
 .filters button { min-height: 28px; padding: 3px 10px; font-size: 12px; }
